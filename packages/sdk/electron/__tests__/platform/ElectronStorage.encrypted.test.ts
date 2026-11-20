@@ -16,14 +16,16 @@ let cacheDir: string;
 const mockState = {
   appReady: true,
   encryptionAvailable: true,
-  storageBackend: 'gnome_libsecret',
 };
-const originalPlatform = process.platform;
-
-function setPlatform(platform: NodeJS.Platform) {
-  Object.defineProperty(process, 'platform', { value: platform });
-}
 const mockWhenReady = jest.fn(() => Promise.resolve());
+
+// The rename passes through to the real one. A test can hold one write.
+jest.mock('fs/promises', () => {
+  const actual = jest.requireActual('fs/promises');
+  return { ...actual, rename: jest.fn(actual.rename) };
+});
+const realRename = jest.requireActual('fs/promises').rename;
+const renameMock = fs.rename as jest.Mock;
 
 // A reversible stand-in for safeStorage. It adds a marker prefix and reverses the UTF-8 bytes.
 // That is enough to show that the file on disk is not the plain JSON and that reads go through
@@ -36,7 +38,6 @@ jest.mock('electron', () => ({
   },
   safeStorage: {
     isEncryptionAvailable: jest.fn(() => mockState.encryptionAvailable),
-    getSelectedStorageBackend: jest.fn(() => mockState.storageBackend),
     encryptString: jest.fn((plainText: string) =>
       Buffer.concat([Buffer.from('ENC:'), Buffer.from(plainText, 'utf8').reverse()]),
     ),
@@ -55,13 +56,13 @@ beforeEach(async () => {
   cacheDir = path.join(tmpRoot, 'ldclient-user-cache');
   mockState.appReady = true;
   mockState.encryptionAvailable = true;
-  mockState.storageBackend = 'gnome_libsecret';
   mockWhenReady.mockClear();
+  renameMock.mockReset();
+  renameMock.mockImplementation(realRename);
   (safeStorage.isEncryptionAvailable as jest.Mock).mockClear();
 });
 
 afterEach(async () => {
-  setPlatform(originalPlatform);
   resetElectronStorage();
   await fs.rm(tmpRoot, { recursive: true, force: true });
 });
@@ -114,45 +115,6 @@ it('keeps flags in memory only and writes no file when encryption is unavailable
   await expect(fs.readdir(cacheDir)).resolves.toEqual([]);
 });
 
-it('keeps flags in memory only when Linux safeStorage uses the basic_text backend', async () => {
-  setPlatform('linux');
-  mockState.storageBackend = 'basic_text';
-  const logger = createMockLogger();
-  const storage = new ElectronStorage(logger, { encrypt: true });
-
-  await storage.set('alpha', 'one');
-  await expect(storage.get('alpha')).resolves.toBe('one');
-
-  expect(logger.warn).toHaveBeenCalledTimes(1);
-  expect(logger.warn).toHaveBeenCalledWith(
-    expect.stringContaining('safeStorage uses the Linux basic_text backend'),
-  );
-  await expect(fs.readdir(cacheDir)).resolves.toEqual([]);
-});
-
-it('uses the encrypted cache on Linux with a real secret store', async () => {
-  setPlatform('linux');
-  const logger = createMockLogger();
-  const storage = new ElectronStorage(logger, { encrypt: true });
-
-  await storage.set('alpha', 'one');
-
-  expect(logger.warn).not.toHaveBeenCalled();
-  await expect(fs.readdir(cacheDir)).resolves.toEqual(['ldcache.enc']);
-});
-
-it('ignores the storage backend on platforms other than Linux', async () => {
-  setPlatform('darwin');
-  mockState.storageBackend = 'basic_text';
-  const logger = createMockLogger();
-  const storage = new ElectronStorage(logger, { encrypt: true });
-
-  await storage.set('alpha', 'one');
-
-  expect(logger.warn).not.toHaveBeenCalled();
-  await expect(fs.readdir(cacheDir)).resolves.toEqual(['ldcache.enc']);
-});
-
 it('deletes the plain-text cache even when encryption is unavailable', async () => {
   mockState.encryptionAvailable = false;
   await fs.mkdir(cacheDir, { recursive: true });
@@ -185,32 +147,6 @@ it('waits for the app ready event before using safeStorage', async () => {
   await pendingSet;
 
   expect(safeStorage.isEncryptionAvailable).toHaveBeenCalledTimes(1);
-  await expect(fs.access(path.join(cacheDir, 'ldcache.enc'))).resolves.toBeUndefined();
-});
-
-it('waits for the app ready event before it reads the Linux storage backend', async () => {
-  setPlatform('linux');
-  mockState.appReady = false;
-  (safeStorage.getSelectedStorageBackend as jest.Mock).mockClear();
-  let resolveReady: () => void = () => {};
-  mockWhenReady.mockReturnValueOnce(
-    new Promise<void>((resolve) => {
-      resolveReady = resolve;
-    }),
-  );
-  const storage = new ElectronStorage(createMockLogger(), { encrypt: true });
-
-  // Let initialization run as far as it can while the app is not ready.
-  const pendingSet = storage.set('alpha', 'one');
-  await new Promise((resolve) => {
-    setImmediate(resolve);
-  });
-  expect(safeStorage.getSelectedStorageBackend).not.toHaveBeenCalled();
-
-  resolveReady();
-  await pendingSet;
-
-  expect(safeStorage.getSelectedStorageBackend).toHaveBeenCalledTimes(1);
   await expect(fs.access(path.join(cacheDir, 'ldcache.enc'))).resolves.toBeUndefined();
 });
 
@@ -262,6 +198,35 @@ it('discards an encrypted cache file that cannot be decrypted and keeps working'
 it('keeps writing the plain-text file when encryption is off', async () => {
   const storage = new ElectronStorage(createMockLogger(), { encrypt: false });
   await storage.set('alpha', 'one');
+
+  const onDisk = await fs.readFile(path.join(cacheDir, 'ldcache'), 'utf8');
+  expect(JSON.parse(onDisk)).toEqual({ alpha: 'one' });
+});
+
+it('does not delete the files of a plain storage in the same process during its write', async () => {
+  const plain = getElectronStorage(createMockLogger(), { encrypt: false });
+  await plain.get('init');
+
+  let releaseRename!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseRename = resolve;
+  });
+  let renameEntered!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    renameEntered = resolve;
+  });
+  renameMock.mockImplementationOnce(async (...args: [string, string]) => {
+    renameEntered();
+    await gate;
+    return realRename(...args);
+  });
+
+  const write = plain.set('alpha', 'one');
+  await entered;
+  const encrypted = getElectronStorage(createMockLogger(), { encrypt: true });
+  await encrypted.get('init');
+  releaseRename();
+  await write;
 
   const onDisk = await fs.readFile(path.join(cacheDir, 'ldcache'), 'utf8');
   expect(JSON.parse(onDisk)).toEqual({ alpha: 'one' });

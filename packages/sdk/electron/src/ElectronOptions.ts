@@ -77,11 +77,16 @@ export interface ElectronOptions extends LDOptionsBase {
    * written to its own file. A plain-text cache from an earlier run is deleted and never read.
    *
    * When `safeStorage` reports that encryption is not available, the SDK logs a warning and keeps
-   * flags in memory only. It never writes a plain-text cache while this option is `true`. On
-   * Linux, the SDK also keeps flags in memory only when `safeStorage` uses the `basic_text`
-   * backend, because that backend encrypts with a hardcoded password.
+   * flags in memory only. It never writes a plain-text cache while this option is `true`.
+   * On Linux without a secret store, `safeStorage` uses its `basic_text` backend, which encrypts
+   * with a hardcoded password. The SDK still writes the encrypted cache in that case.
    * `safeStorage` is usable only after the Electron `ready` event on Windows and Linux. The cache
-   * waits for that event on every platform.
+   * waits for that event on every platform, so cached flags are not available before `ready`. Do
+   * not wait for the client to start before `ready`, for example with a top-level `await` in an
+   * ES module main entry.
+   *
+   * The setting applies to each client. If another client in the same process does not set this
+   * option, that client keeps its own plain-text cache file.
    *
    * This option has no effect when {@link ElectronOptions.storage} is set.
    *

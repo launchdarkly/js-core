@@ -31,8 +31,7 @@ export default class ElectronPlatform implements platform.Platform {
       wrapperName: options.wrapperName,
       wrapperVersion: options.wrapperVersion,
     });
-    // A custom storage is application code, so every call is guarded and errors are logged. The
-    // built-in singleton is created only when no custom storage is given.
+    // A custom storage is application code, so every call is guarded and errors are logged.
     this.storage = options.storage
       ? createSafeStorage(options.storage, logger)
       : getElectronStorage(logger, { encrypt: !!options.encryptStorage });

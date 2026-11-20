@@ -129,6 +129,10 @@ it('filters to base options', () => {
     plugins: [],
     useClientSideId: true,
     namespace: 'test-ns',
+    storage: { get: jest.fn(), set: jest.fn(), clear: jest.fn() },
+    encryptStorage: true,
+    wrapperName: 'wrapper',
+    wrapperVersion: '1.0.0',
   };
 
   const baseOpts = filterToBaseOptions(opts);

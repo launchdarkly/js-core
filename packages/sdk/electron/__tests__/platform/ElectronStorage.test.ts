@@ -12,13 +12,24 @@ let tmpRoot: string;
 let userDataPath: string;
 let cacheDir: string;
 
+// The rename passes through to the real one. A test can hold or fail one write.
+jest.mock('fs/promises', () => {
+  const actual = jest.requireActual('fs/promises');
+  return { ...actual, rename: jest.fn(actual.rename) };
+});
+
 jest.mock('electron', () => ({
   app: {
     getPath: jest.fn(() => userDataPath),
   },
 }));
 
+const realRename = jest.requireActual('fs/promises').rename;
+const renameMock = fs.rename as jest.Mock;
+
 beforeEach(async () => {
+  renameMock.mockReset();
+  renameMock.mockImplementation(realRename);
   tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'electron-storage-test-'));
   userDataPath = tmpRoot;
   cacheDir = path.join(tmpRoot, 'ldclient-user-cache');
@@ -64,16 +75,28 @@ it('persists writes atomically to ldcache in an SDK-owned subdirectory of userDa
 });
 
 // Windows does not use POSIX permission bits.
-(process.platform === 'win32' ? it.skip : it)(
-  'creates the cache directory readable only by the owner',
-  async () => {
-    const storage = new ElectronStorage();
-    await storage.set('alpha', 'one');
+const itOnPosix = process.platform === 'win32' ? it.skip : it;
 
-    // eslint-disable-next-line no-bitwise
-    expect((await fs.stat(cacheDir)).mode & 0o777).toBe(0o700);
-  },
-);
+itOnPosix('creates the cache directory readable only by the owner', async () => {
+  const storage = new ElectronStorage();
+  await storage.set('alpha', 'one');
+
+  // The lint rule does not know that itOnPosix is a test block.
+  // eslint-disable-next-line no-bitwise, jest/no-standalone-expect
+  expect((await fs.stat(cacheDir)).mode & 0o777).toBe(0o700);
+});
+
+itOnPosix('restricts an existing cache directory to the owner', async () => {
+  await fs.mkdir(cacheDir, { recursive: true });
+  await fs.chmod(cacheDir, 0o777);
+
+  const storage = new ElectronStorage();
+  await storage.get('init');
+
+  // The lint rule does not know that itOnPosix is a test block.
+  // eslint-disable-next-line no-bitwise, jest/no-standalone-expect
+  expect((await fs.stat(cacheDir)).mode & 0o777).toBe(0o700);
+});
 
 it('loads prior contents from the storage file on construction', async () => {
   await fs.mkdir(cacheDir, { recursive: true });
@@ -114,17 +137,18 @@ it('does not preemptively write the cache file on first run', async () => {
   });
 });
 
-it('warns when the cache file is not valid JSON', async () => {
+it('warns without cache content when the cache file is not valid JSON', async () => {
   await fs.mkdir(cacheDir, { recursive: true });
-  await fs.writeFile(path.join(cacheDir, 'ldcache'), 'not json', 'utf8');
+  await fs.writeFile(path.join(cacheDir, 'ldcache'), '{"email":"secret@example.com",', 'utf8');
 
   const logger = createMockLogger();
   const storage = new ElectronStorage(logger);
   await expect(storage.get('anything')).resolves.toBeNull();
 
   expect(logger.warn).toHaveBeenCalledWith(
-    expect.stringContaining('Discarding malformed flag cache'),
+    `Discarding malformed flag cache at ${path.join(cacheDir, 'ldcache')}: the file is not valid JSON`,
   );
+  expect(JSON.stringify((logger.warn as jest.Mock).mock.calls)).not.toContain('secret');
 });
 
 it('ignores non-string values when loading the cache', async () => {
@@ -153,7 +177,7 @@ it('does not follow a symlink planted at the temp file path', async () => {
 
   await storage.set('alpha', 'one');
 
-  // The exclusive open removes the symlink and writes a fresh file, so the victim is untouched.
+  // The write unlinks the planted symlink before an exclusive open, so the victim is untouched.
   await expect(fs.readFile(victim, 'utf8')).resolves.toBe('protected');
   await expect(storage.get('alpha')).resolves.toBe('one');
 });
@@ -223,8 +247,7 @@ it('falls back to in-memory storage and warns once when the cache directory cann
 });
 
 it('falls back to in-memory storage when a file occupies the cache directory path', async () => {
-  // No prerelease (v0) installation has customer data to migrate, so a plain file sitting at
-  // the cache directory path is just treated as a generic, unrecoverable init failure.
+  // A file at the cache directory path is an init failure.
   await fs.writeFile(cacheDir, 'not a directory', 'utf8');
 
   const logger = createMockLogger();
@@ -265,6 +288,82 @@ it('falls back to in-memory storage when rewriting a discarded malformed cache f
 
   // Persistence is disabled, so the untouched malformed file on disk proves no flush was attempted.
   await expect(fs.readFile(path.join(cacheDir, 'ldcache'), 'utf8')).resolves.toBe('not json');
+});
+
+it('coalesces sets made before a write starts into one write', async () => {
+  const storage = new ElectronStorage();
+  await storage.get('init');
+  renameMock.mockClear();
+
+  await Promise.all([storage.set('a', '1'), storage.set('b', '2'), storage.set('a', '3')]);
+
+  expect(renameMock).toHaveBeenCalledTimes(1);
+  const onDisk = await fs.readFile(path.join(cacheDir, 'ldcache'), 'utf8');
+  expect(JSON.parse(onDisk)).toEqual({ a: '3', b: '2' });
+});
+
+it('writes again when set is called while a write is in progress', async () => {
+  const storage = new ElectronStorage();
+  await storage.get('init');
+  renameMock.mockClear();
+
+  let releaseRename!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseRename = resolve;
+  });
+  let renameEntered!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    renameEntered = resolve;
+  });
+  renameMock.mockImplementationOnce(async (...args: [string, string]) => {
+    renameEntered();
+    await gate;
+    return realRename(...args);
+  });
+
+  const first = storage.set('a', '1');
+  await entered;
+  const second = storage.set('a', '2');
+  releaseRename();
+  await Promise.all([first, second]);
+
+  expect(renameMock).toHaveBeenCalledTimes(2);
+  const onDisk = await fs.readFile(path.join(cacheDir, 'ldcache'), 'utf8');
+  expect(JSON.parse(onDisk)).toEqual({ a: '2' });
+});
+
+it('logs a failed write with the key and leaves no temp file', async () => {
+  const logger = createMockLogger();
+  const storage = new ElectronStorage(logger);
+  await storage.get('init');
+  renameMock.mockRejectedValueOnce(new Error('disk full'));
+
+  await storage.set('alpha', 'one');
+
+  expect(logger.error).toHaveBeenCalledWith(
+    'Error setting key in storage: alpha, reason: Error: disk full',
+  );
+  await expect(fs.access(path.join(cacheDir, 'ldcache.tmp'))).rejects.toMatchObject({
+    code: 'ENOENT',
+  });
+  await expect(storage.get('alpha')).resolves.toBe('one');
+});
+
+it('logs a failed write once for each key that shared it', async () => {
+  const logger = createMockLogger();
+  const storage = new ElectronStorage(logger);
+  await storage.get('init');
+  renameMock.mockRejectedValueOnce(new Error('disk full'));
+
+  await Promise.all([storage.set('a', '1'), storage.set('b', '2')]);
+
+  expect(logger.error).toHaveBeenCalledTimes(2);
+  expect(logger.error).toHaveBeenCalledWith(
+    'Error setting key in storage: a, reason: Error: disk full',
+  );
+  expect(logger.error).toHaveBeenCalledWith(
+    'Error setting key in storage: b, reason: Error: disk full',
+  );
 });
 
 it('returns the same singleton across getElectronStorage calls', () => {

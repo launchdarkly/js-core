@@ -25,6 +25,15 @@ export interface ElectronStorageOptions {
   encrypt?: boolean;
 }
 
+// Storage is a singleton per mode to support multiple instances of the SDK. This has the same
+// limitations as the browser SDK using the shared localStorage cache. The plain and encrypted
+// caches use different files, so a client that asks for encryption never gets the plain cache.
+// An encrypted storage deletes the plain cache file at init. It does not do this when a plain
+// storage exists in this process, because that storage writes its file again on its next flush.
+// Each instance logs to the logger of the client that created it, also for later clients.
+let plainInstance: ElectronStorage | undefined;
+let encryptedInstance: ElectronStorage | undefined;
+
 export default class ElectronStorage implements Storage {
   private readonly _storageDir: string;
   private readonly _storageFile: string;
@@ -37,6 +46,7 @@ export default class ElectronStorage implements Storage {
   private _cache: Map<string, string> = new Map();
   private _flushPending: boolean = false;
   private _flushQueue: Promise<void> = Promise.resolve();
+  private _pendingFlush: Promise<void> = Promise.resolve();
 
   constructor(logger?: LDLogger, options: ElectronStorageOptions = {}) {
     this._encrypt = !!options.encrypt;
@@ -63,20 +73,22 @@ export default class ElectronStorage implements Storage {
         );
       }
 
+      // mkdir sets the mode only on a directory that it creates.
+      await fs.chmod(this._storageDir, 0o700);
+
       try {
         await fs.unlink(this._tempFile);
       } catch {
-        // Ignore if temp file does not exist.
+        // Any other failure also makes the first write fail, and that write reports it.
       }
 
       if (this._encrypt) {
         // A plain-text cache is never read or kept once encryption is requested.
         await this._removePlainCache();
-        const unavailableReason = await this._encryptionUnavailableReason();
-        if (unavailableReason) {
+        if (!(await this._isEncryptionAvailable())) {
           this._persistenceDisabled = true;
           this._logger?.warn(
-            `Encrypted flag cache requested, but ${unavailableReason}. Using in-memory storage - flags will not persist across restarts and no plain-text cache is written.`,
+            'Encrypted flag cache requested, but safeStorage encryption is not available on this system. Using in-memory storage - flags will not persist across restarts and no plain-text cache is written.',
           );
           return;
         }
@@ -98,9 +110,12 @@ export default class ElectronStorage implements Storage {
         }
       } catch (error) {
         if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-          this._logger?.warn(
-            `Discarding malformed flag cache at ${this._storageFile}: ${error instanceof Error ? error.message : error}`,
-          );
+          // A JSON syntax error message quotes part of the file, which can hold flag or context data.
+          let reason: unknown = error instanceof Error ? error.message : error;
+          if (error instanceof SyntaxError) {
+            reason = 'the file is not valid JSON';
+          }
+          this._logger?.warn(`Discarding malformed flag cache at ${this._storageFile}: ${reason}`);
           await this._atomicWriteToFile(this._cache);
         }
       }
@@ -113,25 +128,18 @@ export default class ElectronStorage implements Storage {
   }
 
   // On Windows and Linux, safeStorage answers only after the app `ready` event.
-  private async _encryptionUnavailableReason(): Promise<string | undefined> {
+  private async _isEncryptionAvailable(): Promise<boolean> {
     if (!electron.app.isReady()) {
       await electron.app.whenReady();
     }
-    if (!electron.safeStorage.isEncryptionAvailable()) {
-      return 'safeStorage encryption is not available on this system';
-    }
-    // Without a secret store, Linux safeStorage encrypts with a hardcoded password. That does not
-    // protect the cache, so the SDK does not use it.
-    if (
-      process.platform === 'linux' &&
-      electron.safeStorage.getSelectedStorageBackend() === 'basic_text'
-    ) {
-      return 'safeStorage uses the Linux basic_text backend, which encrypts with a hardcoded password';
-    }
-    return undefined;
+    return electron.safeStorage.isEncryptionAvailable();
   }
 
   private async _removePlainCache(): Promise<void> {
+    // A plain storage in this process owns these files and writes them again.
+    if (plainInstance) {
+      return;
+    }
     // The temp file covers a plain-mode write that a crash interrupted.
     await this._removePlainFile(this._plainFile);
     await this._removePlainFile(`${this._plainFile}.tmp`);
@@ -190,7 +198,7 @@ export default class ElectronStorage implements Storage {
       try {
         await fs.unlink(this._tempFile);
       } catch {
-        // Ignore cleanup errors.
+        // The original write error is the one to report.
       }
       throw error;
     }
@@ -235,7 +243,7 @@ export default class ElectronStorage implements Storage {
 
   private _scheduleFlush(): Promise<void> {
     if (this._flushPending) {
-      return this._flushQueue;
+      return this._pendingFlush;
     }
     this._flushPending = true;
 
@@ -244,18 +252,11 @@ export default class ElectronStorage implements Storage {
       await this._atomicWriteToFile(new Map(this._cache));
     });
 
+    this._pendingFlush = flush;
     this._flushQueue = flush.catch(() => {});
     return flush;
   }
 }
-
-// Storage is a singleton per mode to support multiple instances of the SDK. This has the same
-// limitations as the browser SDK using the shared localStorage cache. The plain and encrypted
-// caches use different files, so a client that asks for encryption never gets the plain cache.
-// An encrypted storage deletes the plain cache file at init, and a plain storage writes its
-// file again on its next flush.
-let plainInstance: ElectronStorage | undefined;
-let encryptedInstance: ElectronStorage | undefined;
 
 // Returns `Storage`, not the concrete `ElectronStorage` class. The package entry point does not
 // export the class. An exported function that returns the class breaks the generated type
