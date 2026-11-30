@@ -38,6 +38,7 @@
   "devDependencies": {
     "@launchdarkly/node-server-sdk": "9.17.1",
     "@types/jest": "^29.4.0",
+    "@types/redis-errors": "^1.2.3",
     "ioredis-v5": "npm:ioredis@^5.3.2",
     "jest": "^29.5.0",
     "oxfmt": "0.63.0",
