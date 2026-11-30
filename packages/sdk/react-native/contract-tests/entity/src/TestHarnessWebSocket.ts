@@ -20,6 +20,8 @@ const CAPABILITIES = [
   'client-per-context-summaries',
   'track-hooks',
   'fdv1-fallback',
+  'flag-change-listeners',
+  'experiment-exposure-change',
   'client-event-source-http-errors',
   'retry-conformance-fdv1-streaming',
   'retry-conformance-fdv1-polling',

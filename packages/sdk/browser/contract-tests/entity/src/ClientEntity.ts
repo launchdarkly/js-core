@@ -167,6 +167,15 @@ function makeSdkConfig(options: SDKConfigParams, tag: string) {
         : false;
 
       if (connMode.customConnectionModes) {
+        const modes = Object.values(connMode.customConnectionModes);
+        if (
+          connMode.initialConnectionMode === 'polling' &&
+          connMode.customConnectionModes.polling?.synchronizers?.some((sync) => sync.polling) &&
+          !modes.some((mode) => mode.synchronizers?.some((sync) => sync.streaming))
+        ) {
+          cf.streaming = false;
+        }
+
         const { fdv1Fallback } = options.dataSystem;
         const connectionModes: Record<string, any> = {};
         Object.entries(connMode.customConnectionModes).forEach(([modeName, modeDef]) => {
@@ -251,12 +260,16 @@ function makeDefaultInitialContext() {
 }
 
 export class ClientEntity {
+  private readonly _listeners = new Map<string, (context: unknown, flagKeys: string[]) => void>();
+
   constructor(
     private readonly _client: LDClient,
     private readonly _logger: LDLogger,
   ) {}
 
   close() {
+    this._listeners.forEach((listener) => this._client.off('change', listener));
+    this._listeners.clear();
     this._client.close();
     this._logger.info('Test ended');
   }
@@ -355,6 +368,44 @@ export class ClientEntity {
       case CommandType.FlushEvents:
         this._client.flush();
         return undefined;
+
+      case CommandType.RegisterFlagChangeListener: {
+        const registration = params.registerFlagChangeListener;
+        if (!registration) {
+          throw malformedCommand;
+        }
+        const { listenerId, callbackUri } = registration;
+        const previous = this._listeners.get(listenerId);
+        if (previous) {
+          this._client.off('change', previous);
+        }
+        const listener = (_context: unknown, flagKeys: string[]) => {
+          flagKeys.forEach((flagKey) => {
+            fetch(callbackUri, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ listenerId, flagKey }),
+            }).catch(() => {});
+          });
+        };
+        this._listeners.set(listenerId, listener);
+        this._client.on('change', listener);
+        return undefined;
+      }
+
+      case CommandType.UnregisterListener: {
+        const unregistration = params.unregisterListener;
+        if (!unregistration) {
+          throw malformedCommand;
+        }
+        const { listenerId } = unregistration;
+        const listener = this._listeners.get(listenerId);
+        if (listener) {
+          this._client.off('change', listener);
+          this._listeners.delete(listenerId);
+        }
+        return undefined;
+      }
 
       default:
         throw badCommandError;
