@@ -46,6 +46,7 @@ app.get('/', (req: Request, res: Response) => {
       'strongly-typed',
       'event-gzip',
       'flag-change-listeners',
+      'experiment-exposure-change',
       'tls:skip-verify-peer',
       'tls:custom-ca',
       'wrapper',
@@ -56,6 +57,7 @@ app.get('/', (req: Request, res: Response) => {
       'bootstrap',
       'client-independence',
       'optional-event-gzip',
+      'diagnostic-events',
       'client-use-post',
     ],
   });

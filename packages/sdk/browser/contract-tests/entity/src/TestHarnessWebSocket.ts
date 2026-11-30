@@ -22,7 +22,10 @@ const BASE_CAPABILITIES = [
   'secure-mode-hash',
   'polling-gzip',
   'fdv1-fallback',
+  'flag-change-listeners',
+  'experiment-exposure-change',
   'bootstrap',
+  'diagnostic-events',
   // The FDv1 streaming data source retries every HTTP error. On the
   // fetch transport an unexpected status retries after the extended
   // delay of minutes, which is longer than the legacy permanent-stop

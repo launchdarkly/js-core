@@ -149,6 +149,15 @@ export function makeSdkConfig(options: SDKConfigParams, tag: string): LDOptions 
         : false;
 
       if (connMode.customConnectionModes) {
+        const modes = Object.values(connMode.customConnectionModes);
+        if (
+          connMode.initialConnectionMode === 'polling' &&
+          connMode.customConnectionModes.polling?.synchronizers?.some((sync) => sync.polling) &&
+          !modes.some((mode) => mode.synchronizers?.some((sync) => sync.streaming))
+        ) {
+          cf.streaming = false;
+        }
+
         const { fdv1Fallback } = options.dataSystem;
         const connectionModes: Record<string, any> = {};
         Object.entries(connMode.customConnectionModes).forEach(([modeName, modeDef]) => {
@@ -220,7 +229,13 @@ export function makeSdkConfig(options: SDKConfigParams, tag: string): LDOptions 
   return cf;
 }
 
-export async function doCommand(client: LDReactClient, params: CommandParams): Promise<unknown> {
+type FlagChangeListener = (context: unknown, flagKeys: string[]) => void;
+
+async function doCommand(
+  client: LDReactClient,
+  listeners: Map<string, FlagChangeListener>,
+  params: CommandParams,
+): Promise<unknown> {
   const logger = makeLogger('doCommand');
   logger.info(`Received command: ${params.command}`);
 
@@ -311,6 +326,44 @@ export async function doCommand(client: LDReactClient, params: CommandParams): P
       client.flush();
       return undefined;
 
+    case CommandType.RegisterFlagChangeListener: {
+      const registration = params.registerFlagChangeListener;
+      if (!registration) {
+        throw malformedCommand;
+      }
+      const { listenerId, callbackUri } = registration;
+      const previous = listeners.get(listenerId);
+      if (previous) {
+        client.off('change', previous);
+      }
+      const listener = (_context: unknown, flagKeys: string[]) => {
+        flagKeys.forEach((flagKey) => {
+          fetch(callbackUri, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ listenerId, flagKey }),
+          }).catch(() => {});
+        });
+      };
+      listeners.set(listenerId, listener);
+      client.on('change', listener);
+      return undefined;
+    }
+
+    case CommandType.UnregisterListener: {
+      const unregistration = params.unregisterListener;
+      if (!unregistration) {
+        throw malformedCommand;
+      }
+      const { listenerId } = unregistration;
+      const listener = listeners.get(listenerId);
+      if (listener) {
+        client.off('change', listener);
+        listeners.delete(listenerId);
+      }
+      return undefined;
+    }
+
     default:
       throw badCommandError;
   }
@@ -330,10 +383,13 @@ export function ClientInstance({
   const client = useLDClient();
 
   useEffect(() => {
-    handlers.set(clientId, (params) => doCommand(client, params));
+    const listeners = new Map<string, FlagChangeListener>();
+    handlers.set(clientId, (params) => doCommand(client, listeners, params));
     onReady(clientId);
     return () => {
       handlers.delete(clientId);
+      listeners.forEach((listener) => client.off('change', listener));
+      listeners.clear();
     };
   }, [client, clientId, handlers, onReady]);
 

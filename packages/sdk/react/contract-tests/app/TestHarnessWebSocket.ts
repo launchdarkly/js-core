@@ -22,7 +22,10 @@ const CAPABILITIES = [
   'secure-mode-hash',
   'polling-gzip',
   'fdv1-fallback',
+  'flag-change-listeners',
+  'experiment-exposure-change',
   'bootstrap',
+  'diagnostic-events',
 ];
 
 export default class TestHarnessWebSocket extends BaseTestHarnessWebSocket {
