@@ -46,6 +46,7 @@ app.get('/', (req: Request, res: Response) => {
       'strongly-typed',
       'event-gzip',
       'flag-change-listeners',
+      'experiment-exposure-change',
       'tls:skip-verify-peer',
       'tls:custom-ca',
       'wrapper',
