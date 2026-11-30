@@ -18,14 +18,6 @@ describe('given the example application', () => {
     await expect(element(by.text(/sample-feature: false/i))).toBeVisible();
   });
 
-  it('includes a locale in the auto-env application context', async () => {
-    // The context panel renders the evaluation context as JSON. The
-    // auto-env ld_application block must carry a non-empty locale.
-    await waitFor(element(by.text(/"locale": ".+"/)))
-      .toBeVisible()
-      .withTimeout(10000);
-  });
-
   it('can identify and evaluate with non-default values', async () => {
     const featureFlagKey = process.env.LAUNCHDARKLY_FLAG_KEY ?? 'sample-feature';
     await element(by.id('userKey')).typeText('example-user-key');
@@ -35,6 +27,15 @@ describe('given the example application', () => {
     await waitFor(element(by.text(new RegExp(`${featureFlagKey}: true`))))
       .toBeVisible()
       .withTimeout(2000);
+  });
+
+  it('includes a locale in the auto-env application context', async () => {
+    // The context panel renders the evaluation context as JSON once a
+    // context is active. The auto-env ld_application block must carry a
+    // non-empty locale.
+    await waitFor(element(by.text(/"ld_application"[\s\S]*"locale": ".+"/)))
+      .toBeVisible()
+      .withTimeout(10000);
   });
 
   it('can set a flag and has defaults for a non-existent flag', async () => {
