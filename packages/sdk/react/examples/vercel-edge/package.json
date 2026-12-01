@@ -24,7 +24,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "oxfmt": "0.79.0",
-    "oxlint": "1.93.0",
+    "oxlint": "1.95.0",
     "typescript": "6.0.3"
   }
 }
