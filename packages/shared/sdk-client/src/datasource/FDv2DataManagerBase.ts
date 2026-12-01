@@ -591,6 +591,10 @@ export function createFDv2DataManagerBase(
         pendingIdentifyResolve = undefined;
         pendingIdentifyReject = undefined;
 
+        // Record the mode, also when no data source starts. The reconcile
+        // compares the next mode with this value.
+        currentResolvedMode = mode;
+
         // Only create a data source if the mode has synchronizers.
         // For one-shot (no synchronizers), there's nothing more to do.
         const modeDef = getModeDefinition(mode);
@@ -643,7 +647,8 @@ export function createFDv2DataManagerBase(
 
     setConnectionMode(mode?: FDv2ConnectionMode): void {
       // The pending state does not hold the override, so an override change schedules the
-      // reconcile itself. A repeated call does not, so it cannot hold back a pending transition.
+      // reconcile itself. A call that repeats the current override does nothing, so repeated
+      // calls do not delay a pending transition.
       if (connectionModeOverride === mode) {
         return;
       }
