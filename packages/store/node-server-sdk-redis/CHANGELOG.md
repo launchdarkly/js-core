@@ -1,5 +1,21 @@
 # Changelog
 
+## [4.5.2](https://github.com/launchdarkly/js-core/compare/node-server-sdk-redis-v4.5.1...node-server-sdk-redis-v4.5.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* Restore the redis store build with ioredis 6.1.0 ([#2253](https://github.com/launchdarkly/js-core/issues/2253)) ([86dcf22](https://github.com/launchdarkly/js-core/commit/86dcf22d269daaddc8d96ef5a61a7172c8c93047))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @launchdarkly/node-server-sdk bumped from 9.17.1 to 9.17.2
+  * peerDependencies
+    * @launchdarkly/node-server-sdk bumped from >=9.14.1 to >=9.17.2
+
 ## [4.5.1](https://github.com/launchdarkly/js-core/compare/node-server-sdk-redis-v4.5.0...node-server-sdk-redis-v4.5.1) (2026-11-20)
 
 
