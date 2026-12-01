@@ -127,13 +127,21 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     statusManager.requestStateUpdate('VALID');
   }
 
+  /**
+   * A terminal error is not permanent while FDv2 recovery is pending, so it is
+   * reported as recoverable. The directive check covers a result that arms the
+   * deadline itself, because the deadline is armed after this report.
+   */
   function reportStatusError(result: StatusResult) {
     if (result.errorInfo) {
+      const recoveryPending =
+        recoveryTimer.promise !== undefined ||
+        (result.fdv1Fallback && synchronizerSlots.length > 0);
       statusManager.reportError(
         result.errorInfo.kind,
         result.errorInfo.message,
         result.errorInfo.statusCode,
-        result.state === 'interrupted',
+        result.state === 'interrupted' || recoveryPending,
       );
     }
   }

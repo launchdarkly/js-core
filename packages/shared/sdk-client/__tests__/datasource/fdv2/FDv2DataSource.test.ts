@@ -427,6 +427,8 @@ it('blocks synchronizer on terminal error and moves to next', async () => {
 
   expect(logger.error).toHaveBeenCalled();
   expect(statusManager.reportError).toHaveBeenCalled();
+  // No FDv2 recovery is pending, so the terminal error is not recoverable.
+  expect(statusManager.reportError.mock.calls[0][3]).toBe(false);
   expect(dataCallback).toHaveBeenCalledWith(payload);
   ds.close();
 });
@@ -1790,6 +1792,45 @@ it('does not act on a background recovery continuation if close is called first'
   expect(logger.info).not.toHaveBeenCalledWith(
     'Fallback TTL elapsed, restarting FDv2 data sources.',
   );
+});
+
+it('reports a terminal error as recoverable while an fdv2 recovery is pending', async () => {
+  // The FDv2 synchronizer directs a fallback with a long TTL. The FDv1
+  // fallback synchronizer then fails terminally, so every slot stays blocked
+  // until the TTL elapses. FDv2 restarts at that time, so neither error is
+  // permanent.
+  const statusManager = makeStatusManager();
+
+  const slots: SynchronizerSlot[] = [
+    createSynchronizerSlot({
+      create: () =>
+        makeMockSynchronizer([
+          terminalError(makeErrorInfo(), { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 }),
+        ]),
+    }),
+    createSynchronizerSlot(
+      {
+        create: () =>
+          makeMockSynchronizer([terminalError(makeErrorInfo(), { fdv1Fallback: false })]),
+      },
+      { isFDv1Fallback: true },
+    ),
+  ];
+
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: slots,
+    dataCallback: jest.fn(),
+    statusManager,
+    selectorGetter: noSelector,
+    logger: makeLogger(),
+  });
+
+  await expect(ds.start()).rejects.toThrow('All data sources exhausted without receiving data.');
+
+  const recoverable = statusManager.reportError.mock.calls.map((call) => call[3]);
+  expect(recoverable).toEqual([true, true]);
+  ds.close();
 });
 
 it('does not arm a recovery deadline with zero synchronizer slots', async () => {
