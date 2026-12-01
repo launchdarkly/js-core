@@ -15,7 +15,7 @@ test('feature flag evaluates to true', async () => {
 
   try {
     const electronApp = await electron.launch({
-      args: [path.join(__dirname, '../.vite/build/main.js'), `--user-data-dir=${userDataDir}`],
+      args: [path.join(__dirname, '../.vite/build/main.cjs'), `--user-data-dir=${userDataDir}`],
       env: {
         ...process.env,
         CI: 'true',

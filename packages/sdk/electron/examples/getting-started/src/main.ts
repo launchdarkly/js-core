@@ -14,7 +14,7 @@ if (started) {
 }
 
 // This is a workaround so we can use electron-forge to "build" the application without
-// actually launching it. This is necessary because electron-forge v7 does not have a
+// actually launching it. This is necessary because electron-forge does not have a
 // build command.
 if (process.argv.includes('--build')) {
   process.exit(0);
@@ -47,7 +47,7 @@ const createWindow = () => {
     width: 800,
     height: 600,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'preload.cjs'),
     },
   });
 

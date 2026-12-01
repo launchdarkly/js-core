@@ -5,7 +5,7 @@ import express from 'express';
 import ClientFactory from './ClientFactory';
 
 // This is a workaround so we can use electron-forge to "build" the application without
-// actually launching it. This is necessary because electron-forge v7 does not have a
+// actually launching it. This is necessary because electron-forge does not have a
 // build command.
 if (process.argv.includes('--build')) {
   process.exit(0);
