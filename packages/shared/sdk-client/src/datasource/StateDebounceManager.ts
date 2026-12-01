@@ -68,7 +68,6 @@ export interface StateDebounceManager {
   setRequestedMode(mode: FDv2ConnectionMode): void;
 
   /**
-  /**
    * Schedules a reconcile without a change to the pending state. Resets the debounce timer.
    * Use it when an input that the pending state does not hold, such as the connection mode
    * override, changes.
