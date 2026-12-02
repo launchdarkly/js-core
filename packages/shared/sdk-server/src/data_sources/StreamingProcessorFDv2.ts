@@ -1,7 +1,10 @@
 import {
+  classifyHttpStatus,
+  classifyTransportFailure,
   ClientContext,
   DataSourceErrorKind,
   EventSource,
+  forStreaming,
   getStreamingUri,
   httpErrorMessage,
   HttpErrorResponse,
@@ -15,6 +18,7 @@ import {
   shouldRetry,
   subsystem as subsystemCommon,
 } from '@launchdarkly/js-sdk-common';
+import type { EventSourceRetryDelayStrategy, RetryState } from '@launchdarkly/js-sdk-common';
 
 import { Flag } from '../evaluation/data/Flag';
 import { Segment } from '../evaluation/data/Segment';
@@ -25,6 +29,9 @@ export default class StreamingProcessorFDv2
   implements subsystemCommon.DataSource, internal.Synchronizer
 {
   private _pullSynchronizer?: internal.Synchronizer;
+
+  private _pullMode = false;
+  private readonly _retryState: RetryState;
 
   private readonly _serviceEndpoints: ServiceEndpoints;
   private readonly _headers: { [key: string]: string | string[] };
@@ -58,6 +65,7 @@ export default class StreamingProcessorFDv2
     this._serviceEndpoints = serviceEndpointsOverride ?? serviceEndpoints;
     this._logger = logger;
     this._requests = requests;
+    this._retryState = forStreaming(1000 * this._streamInitialReconnectDelay);
   }
 
   private _logConnectionAttempt() {
@@ -89,6 +97,14 @@ export default class StreamingProcessorFDv2
     err: HttpErrorResponse,
     statusCallback: (status: subsystemCommon.DataSourceState, err?: any) => void,
   ) {
+    if (this._pullMode) {
+      this._retryState.recordFailure(
+        typeof err.status === 'number'
+          ? classifyHttpStatus(err.status)
+          : classifyTransportFailure(),
+      );
+    }
+
     // this is a short term error and will be removed once FDv2 adoption is sufficient.
     if (err.headers?.[`x-ld-fd-fallback`] === `true`) {
       const fallbackErr = new LDFlagDeliveryFallbackError(
@@ -138,6 +154,14 @@ export default class StreamingProcessorFDv2
     const uri = buildStreamUri();
     this._logger?.debug(`Streaming processor opening event source to uri: ${uri}`);
 
+    // Pull mode drives reconnection delays from the retry state, so the event
+    // source's own delay bookkeeping is disabled.
+    const retryDelayStrategy: EventSourceRetryDelayStrategy = {
+      nextRetryDelay: () => this._retryState.nextDelay,
+      setGoodSince: () => {},
+      setBaseDelay: () => {},
+    };
+
     // Set when the most recent successful connection carried `x-ld-fd-fallback: true`. We
     // finish applying the next payload before emitting the fallback signal so evaluations
     // can serve the server-provided data while the FDv1 synchronizer takes over.
@@ -146,9 +170,13 @@ export default class StreamingProcessorFDv2
     const eventSource = this._requests.createEventSource(uri, {
       headers: this._headers,
       errorFilter: (error: HttpErrorResponse) => this._retryAndHandleError(error, statusCallback),
-      initialRetryDelayMillis: 1000 * this._streamInitialReconnectDelay,
+      ...(this._pullMode
+        ? { retryDelayStrategy }
+        : {
+            initialRetryDelayMillis: 1000 * this._streamInitialReconnectDelay,
+            retryResetIntervalMillis: 60 * 1000,
+          }),
       readTimeoutMillis: 5 * 60 * 1000,
-      retryResetIntervalMillis: 60 * 1000,
       urlBuilder: buildStreamUri,
     });
     this._eventSource = eventSource;
@@ -209,6 +237,9 @@ export default class StreamingProcessorFDv2
           this._logger?.warn(fallbackErr.message);
           statusCallback(subsystemCommon.DataSourceState.Closed, fallbackErr);
         } else {
+          if (this._pullMode) {
+            this._retryState.recordFailure('normal');
+          }
           statusCallback(
             subsystemCommon.DataSourceState.Interrupted,
             new LDStreamingError(errorKind, message),
@@ -253,10 +284,12 @@ export default class StreamingProcessorFDv2
   }
 
   next(): Promise<internal.FDv2SourceResult> {
+    this._pullMode = true;
     this._pullSynchronizer ??= createLegacySynchronizer(
       this,
       'streaming',
       this._pullSelectorGetter,
+      this._retryState,
     );
     return this._pullSynchronizer.next();
   }

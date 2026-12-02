@@ -82,3 +82,103 @@ it('closes the active source before selecting another', () => {
 
   expect(close).toHaveBeenCalledTimes(1);
 });
+
+it('parks only the current slot and selects the next eligible slot', () => {
+  const nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [synchronizerFactory('primary'), synchronizerFactory('fallback')],
+    undefined,
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer()).toBe(300000);
+  expect(manager.eligibleCount).toBe(1);
+  expect(manager.getNextSynchronizer()).toBeDefined();
+  expect(manager.currentName).toBe('fallback');
+  manager.close();
+});
+
+it('waits for the earliest unpark and reports the unparked source', () => {
+  let nowMs = 0;
+  const info = jest.fn();
+  const manager = createSourceManager(
+    [],
+    [synchronizerFactory('primary'), synchronizerFactory('fallback')],
+    undefined,
+    () => undefined,
+    {
+      now: () => nowMs,
+      random: () => 0,
+      logger: { error: jest.fn(), warn: jest.fn(), info, debug: jest.fn() },
+    },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+
+  expect(manager.getNextSynchronizer()).toBeUndefined();
+  expect(manager.earliestUnpark()).toBe(300000);
+  nowMs = 300000;
+  manager.unparkExpired();
+
+  expect(info).toHaveBeenCalledWith("Synchronizer 'primary' is eligible to run again.");
+  expect(manager.selectPreferredSynchronizer()).toBeDefined();
+  expect(manager.currentName).toBe('primary');
+  manager.close();
+});
+
+it('preserves park escalation across source reconstruction', () => {
+  let nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [synchronizerFactory('primary'), synchronizerFactory('fallback')],
+    undefined,
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  manager.getNextSynchronizer();
+  nowMs = 300000;
+  manager.selectPreferredSynchronizer();
+
+  expect(manager.currentName).toBe('primary');
+  expect(manager.parkCurrentSynchronizer()).toBe(600000);
+  manager.close();
+});
+
+it('resets only the current slot park count', () => {
+  let nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [synchronizerFactory('primary'), synchronizerFactory('fallback')],
+    undefined,
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  nowMs = 300000;
+  manager.selectPreferredSynchronizer();
+  manager.resetCurrentParkCount();
+
+  expect(manager.parkCurrentSynchronizer()).toBe(300000);
+  manager.close();
+});
+
+it('uses the jittered failover delay', () => {
+  const manager = createSourceManager(
+    [],
+    [synchronizerFactory('primary')],
+    undefined,
+    () => undefined,
+    { random: () => 0.5 },
+  );
+
+  expect(manager.failoverDelay()).toBe(750);
+  manager.close();
+});

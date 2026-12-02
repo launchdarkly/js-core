@@ -1,14 +1,27 @@
-import type { internal } from '@launchdarkly/js-sdk-common';
+import { internal } from '@launchdarkly/js-sdk-common';
+import type { LDLogger } from '@launchdarkly/js-sdk-common';
+
+const { failoverDelayMs, parkDelayMs } = internal;
 
 type Initializer = internal.Initializer;
 type InitializerFactory = internal.InitializerFactory;
 type Synchronizer = internal.Synchronizer;
 type SynchronizerFactory = internal.SynchronizerFactory;
 
+// Park state lives in the slot, not in the synchronizer. Sources are
+// recreated on every selection, so the backoff must survive them.
 interface SynchronizerSlot {
   readonly factory: SynchronizerFactory;
   readonly isFDv1Fallback: boolean;
-  blocked: boolean;
+  excluded: boolean;
+  parkedUntil?: number;
+  parkCount: number;
+}
+
+export interface SourceManagerOptions {
+  now?: () => number;
+  random?: () => number;
+  logger?: LDLogger;
 }
 
 export interface SourceManager {
@@ -19,7 +32,11 @@ export interface SourceManager {
   getNextInitializer(): Initializer | undefined;
   getNextSynchronizer(): Synchronizer | undefined;
   selectPreferredSynchronizer(): Synchronizer | undefined;
-  blockCurrentSynchronizer(): void;
+  parkCurrentSynchronizer(): number;
+  resetCurrentParkCount(): void;
+  earliestUnpark(): number | undefined;
+  failoverDelay(): number;
+  unparkExpired(): void;
   hasMorePreferredEligible(): boolean;
   fdv1Fallback(): void;
   closeActive(): void;
@@ -31,15 +48,29 @@ export function createSourceManager(
   synchronizerFactories: SynchronizerFactory[],
   fdv1FallbackFactory: SynchronizerFactory | undefined,
   selectorGetter: () => string | undefined,
+  options: SourceManagerOptions = {},
 ): SourceManager {
+  const now = options.now ?? Date.now;
+  const random = options.random ?? Math.random;
+  const logger = options.logger;
   const slots: SynchronizerSlot[] = [
     ...synchronizerFactories.map((factory) => ({
       factory,
       isFDv1Fallback: false,
-      blocked: false,
+      excluded: false,
+      parkCount: 0,
     })),
+    // The FDv1 fallback source is excluded until a fallback directive engages
+    // it.
     ...(fdv1FallbackFactory
-      ? [{ factory: fdv1FallbackFactory, isFDv1Fallback: true, blocked: true }]
+      ? [
+          {
+            factory: fdv1FallbackFactory,
+            isFDv1Fallback: true,
+            excluded: true,
+            parkCount: 0,
+          },
+        ]
       : []),
   ];
   let initializerIndex = -1;
@@ -54,14 +85,36 @@ export function createSourceManager(
     activeName = undefined;
   }
 
+  function unparkExpired(): void {
+    slots.forEach((slot) => {
+      if (slot.parkedUntil !== undefined && now() >= slot.parkedUntil) {
+        slot.parkedUntil = undefined;
+        if (!slot.excluded) {
+          logger?.info(`Synchronizer '${slot.factory.name}' is eligible to run again.`);
+        }
+      }
+    });
+  }
+
+  // A parked slot holds a deadline, not a timer. Every check compares against
+  // now(), so unparking needs no scheduled wakeups.
+  function isParked(slot: SynchronizerSlot): boolean {
+    return slot.parkedUntil !== undefined && now() < slot.parkedUntil;
+  }
+
+  function isEligible(slot: SynchronizerSlot): boolean {
+    return !slot.excluded && !isParked(slot);
+  }
+
   function getNextSynchronizer(): Synchronizer | undefined {
     if (closed || slots.length === 0) {
       return undefined;
     }
+    unparkExpired();
     for (let visited = 0; visited < slots.length; visited += 1) {
       const index = (currentIndex + 1 + visited) % slots.length;
       const slot = slots[index];
-      if (slot.blocked) {
+      if (!isEligible(slot)) {
         continue;
       }
       closeActive();
@@ -85,7 +138,8 @@ export function createSourceManager(
     },
 
     get eligibleCount(): number {
-      return slots.filter((slot) => !slot.blocked).length;
+      unparkExpired();
+      return slots.filter(isEligible).length;
     },
 
     get hasFDv1Fallback(): boolean {
@@ -115,24 +169,51 @@ export function createSourceManager(
       return getNextSynchronizer();
     },
 
-    blockCurrentSynchronizer(): void {
+    parkCurrentSynchronizer(): number {
+      const slot = slots[currentIndex];
+      if (!slot) {
+        throw new Error('No current synchronizer to park.');
+      }
+      slot.parkCount += 1;
+      const delayMs = parkDelayMs(slot.parkCount, random);
+      slot.parkedUntil = now() + delayMs;
+      return delayMs;
+    },
+
+    resetCurrentParkCount(): void {
       const slot = slots[currentIndex];
       if (slot) {
-        slot.blocked = true;
+        slot.parkCount = 0;
       }
     },
 
+    earliestUnpark(): number | undefined {
+      unparkExpired();
+      const times = slots
+        .filter((slot) => !slot.excluded && isParked(slot))
+        .map((slot) => slot.parkedUntil!);
+      return times.length > 0 ? Math.min(...times) : undefined;
+    },
+
+    failoverDelay(): number {
+      return failoverDelayMs(random);
+    },
+
+    unparkExpired,
+
+    // Preferred sources are the slots ordered before the current one.
     hasMorePreferredEligible(): boolean {
       if (currentIndex < 0) {
         return false;
       }
-      return slots.slice(0, currentIndex).some((slot) => !slot.blocked);
+      unparkExpired();
+      return slots.slice(0, currentIndex).some(isEligible);
     },
 
     fdv1Fallback(): void {
       closeActive();
       slots.forEach((slot) => {
-        slot.blocked = !slot.isFDv1Fallback;
+        slot.excluded = !slot.isFDv1Fallback;
       });
       currentIndex = -1;
     },
