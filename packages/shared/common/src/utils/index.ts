@@ -3,6 +3,7 @@ import clone from './clone';
 import { secondsToMillis } from './date';
 import debounce from './debounce';
 import deepCompact from './deepCompact';
+import { errorMessage, safeString } from './errorMessage';
 import fastDeepEqual from './fast-deep-equal';
 import { base64UrlEncode, defaultHeaders, httpErrorMessage, LDHeaders, shouldRetry } from './http';
 import noop from './noop';
@@ -17,11 +18,13 @@ export {
   debounce,
   deepCompact,
   defaultHeaders,
+  errorMessage,
   fastDeepEqual,
   httpErrorMessage,
   monotonicNow,
   noop,
   LDHeaders,
+  safeString,
   shouldRetry,
   secondsToMillis,
   sleep,
