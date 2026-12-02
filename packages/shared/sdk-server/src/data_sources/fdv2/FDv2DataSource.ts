@@ -10,8 +10,14 @@ import {
 import type { CancelableDelay, ConditionConfig } from './Conditions';
 import { createSourceManager } from './SourceManager';
 import type { SourceManager } from './SourceManager';
-const { errorInfoFromError, errorInfoFromInvalidData, hasPayloadData, interrupted, NO_FALLBACK } =
-  internal;
+const {
+  createFDv2RecoveryTimer,
+  errorInfoFromError,
+  errorInfoFromInvalidData,
+  hasPayloadData,
+  interrupted,
+  NO_FALLBACK,
+} = internal;
 
 type FDv2SourceResult = internal.FDv2SourceResult;
 type DataSourceStatusErrorInfo = internal.DataSourceStatusErrorInfo;
@@ -35,7 +41,11 @@ export interface FDv2DataSource extends subsystem.DataSource {
   readonly initializing: boolean;
 }
 
-type SyncEvent = { type: 'result'; result: FDv2SourceResult } | { type: 'tick' };
+type SyncEvent =
+  | { type: 'result'; result: FDv2SourceResult }
+  | { type: 'tick' }
+  | { type: 'unpark' }
+  | { type: 'recovery'; source?: Promise<void> };
 
 function callbackData(result: internal.ChangeSetResult): DataCallbackContainer {
   return {
@@ -62,6 +72,7 @@ function statusErrorFromInfo(errorInfo: DataSourceStatusErrorInfo): Error {
 export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSource {
   const now = config.now ?? Date.now;
   const logger = config.logger;
+  const recoveryTimer = createFDv2RecoveryTimer();
   let sourceManager: SourceManager | undefined;
   let running: Promise<void> | undefined;
   let currentDelay: CancelableDelay | undefined;
@@ -69,6 +80,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   let initializing = true;
   let dataReceived = false;
   let lastError: DataSourceStatusErrorInfo | undefined;
+  let recoveryDeadline: number | undefined;
 
   function report(
     statusCallback: (status: subsystem.DataSourceState, err?: any) => void,
@@ -116,6 +128,35 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       currentDelay = undefined;
     }
     return outcome === 'elapsed' && !closed;
+  }
+
+  function scheduleFdv2Recovery(result: FDv2SourceResult): void {
+    const ttlMs = result.fdv1FallbackTtlMs ?? internal.resolveFallbackTtlMs(undefined);
+    recoveryTimer.schedule(ttlMs);
+    recoveryDeadline = now() + ttlMs;
+    logger?.info(`FDv2 retry scheduled in ${Math.round(ttlMs / 1000)}s.`);
+  }
+
+  function applyFdv2Recovery(manager: SourceManager): void {
+    recoveryTimer.clear();
+    recoveryDeadline = undefined;
+    logger?.info('Fallback TTL elapsed, restarting FDv2 data sources.');
+    manager.fdv2Recovery();
+  }
+
+  function engageFDv1Fallback(
+    manager: SourceManager,
+    result: FDv2SourceResult,
+    statusCallback: (status: subsystem.DataSourceState, err?: any) => void,
+  ): void {
+    scheduleFdv2Recovery(result);
+    manager.fdv1Fallback();
+    if (manager.hasFDv1Fallback) {
+      logger?.info('Falling back to FDv1 fallback synchronizer.');
+    } else {
+      const errorInfo = result.type === 'status' ? result.errorInfo : undefined;
+      report(statusCallback, subsystem.DataSourceState.Interrupted, errorInfo);
+    }
   }
 
   function parkCurrentSynchronizer(manager: SourceManager, name: string, cause: Error): void {
@@ -171,8 +212,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         if (result.fdv1Fallback) {
           // The directive is honored, but a non-full payload is never applied.
           initializing = false;
-          manager.fdv1Fallback();
-          logger?.info('Falling back to FDv1 fallback synchronizer.');
+          engageFDv1Fallback(manager, result, statusCallback);
           return true;
         }
         logger?.warn(
@@ -191,8 +231,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       }
       if (result.fdv1Fallback) {
         initializing = false;
-        manager.fdv1Fallback();
-        logger?.info('Falling back to FDv1 fallback synchronizer.');
+        engageFDv1Fallback(manager, result, statusCallback);
         return true;
       }
       if (result.type === 'changeSet' && result.payload.type === 'full' && !!result.payload.state) {
@@ -245,10 +284,12 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         logger?.error(`Error running synchronizer '${name}': ${cause.message}`);
         report(statusCallback, subsystem.DataSourceState.Interrupted, errorInfoFromError(cause));
         parkCurrentSynchronizer(manager, name, cause);
-        // Construction failures use the same park and failover path as result failures.
-        // eslint-disable-next-line no-await-in-loop
-        if (!(await wait(manager.failoverDelay()))) {
-          return;
+        if (!manager.isCurrentFDv1Fallback) {
+          // Construction failures of ordinary FDv2 sources use the failover delay.
+          // eslint-disable-next-line no-await-in-loop
+          if (!(await wait(manager.failoverDelay()))) {
+            return;
+          }
         }
         selectPreferred = false;
         continue;
@@ -256,7 +297,8 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       selectPreferred = false;
       if (!synchronizer) {
         const earliestUnpark = manager.earliestUnpark();
-        if (earliestUnpark === undefined) {
+        const recoveryAt = recoveryDeadline;
+        if (earliestUnpark === undefined && recoveryAt === undefined) {
           const error = new Error(
             'CompositeDataSource has exhausted all configured initializers and synchronizers.',
           );
@@ -267,14 +309,46 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         }
 
         report(statusCallback, subsystem.DataSourceState.Interrupted, lastError);
-        const delayMs = Math.max(earliestUnpark - now(), 0);
-        logger?.warn(
-          `All synchronizers are backing off; the next attempt is in ${Math.round(delayMs / 1000)}s.`,
-        );
-        // The wait ends at the earliest unpark or immediately on stop.
-        // eslint-disable-next-line no-await-in-loop
-        if (!(await wait(delayMs))) {
+        let unparkDelay: CancelableDelay | undefined;
+        let recoveryDelay: CancelableDelay | undefined;
+        const waiters: Promise<SyncEvent>[] = [];
+        if (earliestUnpark !== undefined) {
+          const delayMs = Math.max(earliestUnpark - now(), 0);
+          logger?.warn(
+            `All synchronizers are backing off; the next attempt is in ${Math.round(delayMs / 1000)}s.`,
+          );
+          unparkDelay = createCancelableDelay(delayMs);
+          currentDelay = unparkDelay;
+          waiters.push(unparkDelay.promise.then((): SyncEvent => ({ type: 'unpark' })));
+        }
+        if (recoveryAt !== undefined) {
+          // The deadline also runs as a cancelable delay so stop can interrupt a
+          // recovery-only wait.
+          recoveryDelay = createCancelableDelay(Math.max(recoveryAt - now(), 0));
+          if (unparkDelay === undefined) {
+            currentDelay = recoveryDelay;
+          }
+          waiters.push(recoveryDelay.promise.then((): SyncEvent => ({ type: 'recovery' })));
+        }
+        if (closed) {
+          unparkDelay?.cancel();
+          recoveryDelay?.cancel();
+          currentDelay = undefined;
           return;
+        }
+        // The nearest unpark and the directed-fallback deadline race in the same loop.
+        // eslint-disable-next-line no-await-in-loop
+        const event = await Promise.race(waiters);
+        unparkDelay?.cancel();
+        recoveryDelay?.cancel();
+        if (currentDelay === unparkDelay || currentDelay === recoveryDelay) {
+          currentDelay = undefined;
+        }
+        if (closed) {
+          return;
+        }
+        if (event.type === 'recovery') {
+          applyFdv2Recovery(manager);
         }
         selectPreferred = true;
         continue;
@@ -283,11 +357,13 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       const name = manager.currentName ?? 'unknown';
       logger?.info(`Synchronizer '${name}' is starting.`);
       const conditions = createConditionTracker(now(), config.conditions);
+      const wasFDv1 = manager.isCurrentFDv1Fallback;
 
       // Long-lived promises are subscribed to exactly once for their lifetime.
-      // The read pushes its settled events into a queue, and the loop wakes on
-      // short-lived per-tick promises. Racing the read promise directly on
-      // every tick would accumulate a reaction per tick.
+      // The read and the recovery deadline push their settled events into a
+      // queue, and the loop wakes on short-lived per-tick promises. Racing
+      // either long-lived promise directly on every tick would accumulate a
+      // reaction per tick.
       const eventQueue: SyncEvent[] = [];
       let eventNotify: (() => void) | undefined;
       // The waiter carries no payload. It only wakes the loop, which drains the
@@ -308,7 +384,8 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         });
       };
       const dropStaleResults = (): void => {
-        // Results queued while another result was being applied are stale.
+        // Results queued while another result was being applied are stale; a
+        // queued recovery event must survive so the deadline is not lost.
         for (let i = eventQueue.length - 1; i >= 0; i -= 1) {
           if (eventQueue[i].type === 'result') {
             eventQueue.splice(i, 1);
@@ -317,9 +394,10 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       };
 
       let pendingNext: Promise<FDv2SourceResult> | undefined;
+      let recoveryEventSource: Promise<void> | undefined;
       let requestHasBasis = false;
       let active = true;
-      let parked = false;
+      let failoverAfterPark = false;
       let lastReported: subsystem.DataSourceState | undefined;
 
       while (!closed && active) {
@@ -358,10 +436,22 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         const tick = createCancelableDelay(CONDITION_CHECK_INTERVAL_MS);
         currentDelay = tick;
         const tickPromise = tick.promise.then((): SyncEvent => ({ type: 'tick' }));
+        const recoverySource = recoveryTimer.promise;
+        // A new schedule call replaces the promise, so an identity change
+        // means a new deadline to watch.
+        if (recoverySource !== recoveryEventSource) {
+          recoveryEventSource = recoverySource;
+          // One subscription per scheduled timer. Its settlement pushes the
+          // event into the queue instead of racing a derived promise on every
+          // tick.
+          recoverySource?.then((): void => {
+            pushEvent({ type: 'recovery', source: recoverySource });
+          });
+        }
         // Every waiter is short-lived. Each iteration builds a fresh tick and
         // a fresh queue wake.
         const waiters: Promise<SyncEvent | undefined>[] = [tickPromise, takeEvent()];
-        // One pending read stays alive across condition ticks.
+        // One pending read stays alive across ticks and the recovery deadline.
         // eslint-disable-next-line no-await-in-loop
         const woken = await Promise.race(waiters);
         tick.cancel();
@@ -378,6 +468,16 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         while (!closed && active && eventQueue.length > 0) {
           const event = eventQueue.shift()!;
           drained = true;
+          if (event.type === 'recovery') {
+            // A recovery event from a timer that was since cleared or replaced is
+            // stale; the replacement directive or deadline governs instead.
+            if (!event.source || recoveryTimer.promise === event.source) {
+              applyFdv2Recovery(manager);
+              selectPreferred = true;
+              active = false;
+            }
+            continue;
+          }
           if (event.type !== 'result') {
             continue;
           }
@@ -421,19 +521,33 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
               result.state === 'shutdown' ||
               result.failureClass === 'unexpected');
 
+          // A directive is honored even when the result is also an unexpected
+          // failure. The source parks for the failure, and the fallback
+          // engages for the directive. A repeated directive on the FDv1
+          // source only refreshes the recovery deadline.
           if (result.fdv1Fallback) {
-            manager.fdv1Fallback();
-            logger?.info('Falling back to FDv1 fallback synchronizer.');
-            active = false;
+            if (unexpected) {
+              parkCurrentSynchronizer(manager, name, unexpectedCause(result));
+            }
+
+            if (wasFDv1) {
+              scheduleFdv2Recovery(result);
+              if (unexpected) {
+                active = false;
+              }
+            } else {
+              engageFDv1Fallback(manager, result, statusCallback);
+              active = false;
+            }
           } else if (unexpected) {
             parkCurrentSynchronizer(manager, name, unexpectedCause(result));
-            parked = true;
+            failoverAfterPark = !wasFDv1;
             active = false;
           }
 
           // Conditions are evaluated after results as well as on ticks, so a
           // source that reports frequently cannot starve the checks.
-          if (active) {
+          if (active && !recoveryTimer.promise) {
             if (conditions.shouldRecover(now(), manager.hasMorePreferredEligible())) {
               logger?.info(`Recovery condition met, moving from synchronizer '${name}'.`);
               selectPreferred = true;
@@ -453,6 +567,9 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           continue;
         }
         if (woken?.type === 'tick') {
+          if (recoveryTimer.promise) {
+            continue;
+          }
           if (conditions.shouldRecover(now(), manager.hasMorePreferredEligible())) {
             logger?.info(`Recovery condition met, moving from synchronizer '${name}'.`);
             selectPreferred = true;
@@ -464,8 +581,8 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         }
       }
       manager.closeActive();
-      if (parked) {
-        // Eligibility is evaluated again when this delay ends.
+      if (failoverAfterPark) {
+        // Directed fallback and FDv1 parking never start another source here.
         // eslint-disable-next-line no-await-in-loop
         if (!(await wait(manager.failoverDelay()))) {
           return;
@@ -500,6 +617,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       );
       report(statusCallback, subsystem.DataSourceState.Closed, errorInfoFromError(cause));
     } finally {
+      recoveryTimer.close();
       manager.close();
     }
   }
@@ -525,6 +643,8 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       closed = true;
       currentDelay?.cancel();
       currentDelay = undefined;
+      recoveryTimer.close();
+      recoveryDeadline = undefined;
       sourceManager?.close();
     },
   };

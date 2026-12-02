@@ -25,6 +25,17 @@ import { Segment } from '../evaluation/data/Segment';
 import { processFlag, processSegment } from '../store/serialization';
 import { createLegacySynchronizer } from './fdv2/LegacySourceAdapter';
 
+function streamFallbackDirective(
+  headers: { [key: string]: string } | undefined,
+): internal.FallbackDirective {
+  return internal.readFallbackDirective({
+    get(name: string): string | null {
+      const key = Object.keys(headers ?? {}).find((candidate) => candidate.toLowerCase() === name);
+      return key ? (headers?.[key] ?? null) : null;
+    },
+  });
+}
+
 export default class StreamingProcessorFDv2
   implements subsystemCommon.DataSource, internal.Synchronizer
 {
@@ -106,11 +117,13 @@ export default class StreamingProcessorFDv2
     }
 
     // this is a short term error and will be removed once FDv2 adoption is sufficient.
-    if (err.headers?.[`x-ld-fd-fallback`] === `true`) {
+    const fallbackDirective = streamFallbackDirective(err.headers);
+    if (fallbackDirective.fdv1Fallback) {
       const fallbackErr = new LDFlagDeliveryFallbackError(
         DataSourceErrorKind.ErrorResponse,
         `Response header indicates to fallback to FDv1`,
         err.status,
+        fallbackDirective.fdv1FallbackTtlMs,
       );
       statusCallback(subsystemCommon.DataSourceState.Closed, fallbackErr);
       return false;
@@ -165,7 +178,7 @@ export default class StreamingProcessorFDv2
     // Set when the most recent successful connection carried `x-ld-fd-fallback: true`. We
     // finish applying the next payload before emitting the fallback signal so evaluations
     // can serve the server-provided data while the FDv1 synchronizer takes over.
-    let fallbackRequested = false;
+    let fallbackDirective: internal.FallbackDirective = { fdv1Fallback: false };
 
     const eventSource = this._requests.createEventSource(uri, {
       headers: this._headers,
@@ -200,9 +213,10 @@ export default class StreamingProcessorFDv2
       this._logger?.info('Opened LaunchDarkly stream connection');
       this._initMetadata = internal.initMetadataFromHeaders(e.headers);
       // The fallback signal is captured here from the connection-open response headers and
-      // is honored by the payload listener above once the next payload has been applied.
-      if (e.headers?.[`x-ld-fd-fallback`] === `true`) {
-        fallbackRequested = true;
+      // is honored by the payload listener once the next payload has been applied.
+      const directive = streamFallbackDirective(e.headers);
+      if (directive.fdv1Fallback) {
+        fallbackDirective = directive;
       }
       statusCallback(subsystemCommon.DataSourceState.Valid);
     };
@@ -225,14 +239,15 @@ export default class StreamingProcessorFDv2
       },
       (errorKind: DataSourceErrorKind, message: string) => {
         // If a parse error fires while the fallback directive is in flight, route it
-        // through the LDFlagDeliveryFallbackError path so CompositeDataSource still engages
-        // FDv1. Otherwise the directive would be lost: the composite's status handler would
-        // treat the LDStreamingError as an ordinary failure and fall through to the next
-        // FDv2 source.
-        if (fallbackRequested) {
+        // through the LDFlagDeliveryFallbackError path so the orchestrator still engages
+        // FDv1. An ordinary LDStreamingError reports a plain interruption, so the
+        // directive would be lost.
+        if (fallbackDirective.fdv1Fallback) {
           const fallbackErr = new LDFlagDeliveryFallbackError(
             DataSourceErrorKind.ErrorResponse,
             `Response header indicates to fallback to FDv1`,
+            undefined,
+            fallbackDirective.fdv1FallbackTtlMs,
           );
           this._logger?.warn(fallbackErr.message);
           statusCallback(subsystemCommon.DataSourceState.Closed, fallbackErr);
@@ -256,25 +271,55 @@ export default class StreamingProcessorFDv2
 
       // The server may signal FDv1 fallback alongside a valid streaming payload via the
       // response headers on the initial connection. Attach a fallbackToFDv1 marker to the
-      // data callback so the directive is delivered atomically with the payload --
-      // CompositeDataSource will swap its synchronizer list to FDv1 before resolving the
-      // switchToSync transition. A separate status callback after the data callback would
-      // be silently dropped because the basis-during-init auto-transition disables the
-      // composite's callback handler.
-      const data: { initMetadata: any; payload: any; fallbackToFDv1?: boolean } = {
+      // data callback so the directive is delivered atomically with the payload. The
+      // legacy adapter carries the marker into the source result, and the orchestrator
+      // engages the FDv1 fallback in the same step as the payload.
+      const data: {
+        initMetadata: any;
+        payload: any;
+        fallbackToFDv1?: boolean;
+        fdv1FallbackTtlMs?: number;
+      } = {
         initMetadata: this._initMetadata,
         payload,
       };
-      if (fallbackRequested) {
+      if (fallbackDirective.fdv1Fallback) {
         data.fallbackToFDv1 = true;
+        data.fdv1FallbackTtlMs = fallbackDirective.fdv1FallbackTtlMs;
         this._logger?.warn(`Response header indicates to fallback to FDv1`);
       }
       dataCallback(payload.type === 'full' && !!payload.state, data);
 
-      if (fallbackRequested) {
+      if (fallbackDirective.fdv1Fallback) {
         // Stop consuming the FDv2 stream now that the directive has been delivered.
         this.stop();
       }
+    });
+
+    eventSource.addEventListener('goodbye', (event) => {
+      if (!event?.data) {
+        return;
+      }
+      let data: unknown;
+      try {
+        data = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      const directive = internal.readGoodbyeFallbackDirective(data);
+      if (!directive.fdv1Fallback) {
+        return;
+      }
+      fallbackDirective = directive;
+      const fallbackError = new LDFlagDeliveryFallbackError(
+        DataSourceErrorKind.Unknown,
+        'Goodbye message indicates to fallback to FDv1',
+        undefined,
+        directive.fdv1FallbackTtlMs,
+      );
+      this._logger?.warn(fallbackError.message);
+      statusCallback(subsystemCommon.DataSourceState.Closed, fallbackError);
+      this.stop();
     });
   }
 

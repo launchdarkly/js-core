@@ -217,7 +217,7 @@ describe('given a polling processor', () => {
   });
 
   // On a 200 with the fallback header, the payload and the directive must arrive atomically
-  // on the same dataCallback so CompositeDataSource can swap to FDv1 without losing either.
+  // on the same dataCallback so the orchestrator can engage FDv1 without losing either.
   it('attaches fallback marker to data callback when fallback header rides along on a 200', async () => {
     requestor.requestAllData = jest.fn((cb) => cb(undefined, fdv2JsonData, headers, true));
 
@@ -298,17 +298,112 @@ describe('given a polling processor', () => {
 
     await new Promise<void>((resolve) => setImmediate(resolve));
 
-    // The terminal status emitted to the composite must be the FDv1-fallback error so that
-    // CompositeDataSource engages FDv1 instead of falling through to the next FDv2 source.
+    // The terminal status must be the FDv1-fallback error so the orchestrator engages
+    // FDv1 instead of moving on to the next FDv2 source.
     const errorCalls = statusCallback.mock.calls.filter((call: any[]) => call[1] !== undefined);
     expect(errorCalls.length).toBeGreaterThan(0);
     expect(errorCalls[errorCalls.length - 1][1]).toBeInstanceOf(LDFlagDeliveryFallbackError);
 
-    // No LDPollingError must be reported -- that path would let the composite treat the
-    // failure as an ordinary error and fall through to the next FDv2 source.
+    // No LDPollingError must be reported -- that path would let the orchestrator treat
+    // the failure as an ordinary error and move on to the next FDv2 source.
     statusCallback.mock.calls.forEach((call: any[]) => {
       expect(call[1]).not.toBeInstanceOf(LDPollingError);
     });
+  });
+
+  // A fallback-marked payload goes through the same all-or-nothing buffering as
+  // any other payload. A trailing actionable error in the same poll must
+  // suppress the payload instead of delivering it alongside the fallback signal.
+  it('suppresses a fallback-marked payload when the same poll ends in an actionable error', async () => {
+    const mixedEvents = {
+      events: [
+        {
+          event: 'server-intent',
+          data: { payloads: [{ intentCode: 'xfer-full', id: 'mockId' }] },
+        },
+        {
+          event: 'put-object',
+          data: {
+            kind: 'flag',
+            key: 'flagA',
+            version: 123,
+            object: { objectFieldA: 'objectValueA' },
+          },
+        },
+        {
+          event: 'payload-transferred',
+          data: { state: 'mockState', version: 1 },
+        },
+        // An empty payloads array is an actionable MISSING_PAYLOAD error.
+        {
+          event: 'server-intent',
+          data: { payloads: [] },
+        },
+      ],
+    };
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(undefined, JSON.stringify(mixedEvents), headers, true),
+    );
+
+    const dataCallback = jest.fn();
+    const statusCallback = jest.fn();
+    processor.start(dataCallback, statusCallback);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(dataCallback).not.toHaveBeenCalled();
+    expect(statusCallback).toHaveBeenCalledWith(
+      subsystem.DataSourceState.Closed,
+      expect.any(LDFlagDeliveryFallbackError),
+    );
+    expect(statusCallback).not.toHaveBeenCalledWith(subsystem.DataSourceState.Valid);
+  });
+
+  // A valid body that produces zero payloads (e.g. a heartbeat-only response) has no data
+  // callback to carry the directive, so the fallback must be surfaced explicitly instead of
+  // being silently dropped while the processor waits forever.
+  it('signals fallback on a zero-payload response with the fallback directive', async () => {
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, '{"events":[]}', headers, true));
+
+    const dataCallback = jest.fn();
+    const statusCallback = jest.fn();
+    processor.start(dataCallback, statusCallback);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(dataCallback).not.toHaveBeenCalled();
+    const errorCalls = statusCallback.mock.calls.filter(
+      (call: any[]) => call[0] !== subsystem.DataSourceState.Initializing,
+    );
+    expect(errorCalls.length).toBeGreaterThan(0);
+    expect(errorCalls[0][0]).toBe(subsystem.DataSourceState.Closed);
+    expect(errorCalls[0][1]).toBeInstanceOf(LDFlagDeliveryFallbackError);
+
+    // The processor must not schedule another poll after handing off to FDv1.
+    expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+  });
+
+  // The FDv1 fallback source must keep its own polling cadence when a response carries a
+  // repeated directive, even one that arrives on a body with no flag or segment content.
+  it('keeps polling in FDv1 mode when a zero-event body carries the directive', async () => {
+    jest.useFakeTimers();
+    const fdv1Processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      1,
+      new TestLogger(),
+      true,
+    );
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, '{"events":[]}', headers, true));
+
+    const dataCallback = jest.fn();
+    const statusCallback = jest.fn();
+    fdv1Processor.start(dataCallback, statusCallback);
+    await jest.advanceTimersByTimeAsync(2500);
+
+    expect(dataCallback).toHaveBeenCalled();
+    expect(requestor.requestAllData.mock.calls.length).toBeGreaterThanOrEqual(3);
+    fdv1Processor.stop();
+    jest.useRealTimers();
   });
 
   // Error response + directive: emit the directive and don't reschedule a poll, even
@@ -397,6 +492,20 @@ describe('given a polling processor', () => {
     processor.close();
   });
 
+  it('returns the server TTL with a polling directive', async () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(undefined, fdv2JsonData, headers, true, {
+        fdv1Fallback: true,
+        fdv1FallbackTtlMs: 45000,
+      }),
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({ fdv1Fallback: true, fdv1FallbackTtlMs: 45000 });
+    processor.close();
+  });
+
   describe('with pull-mode retry scheduling', () => {
     let pullProcessor: PollingProcessorFDv2;
 
@@ -449,6 +558,64 @@ describe('given a polling processor', () => {
       await second;
 
       expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+    });
+
+    it('reports one failure outcome for a poll with an actionable protocol error', async () => {
+      // A payload-transferred without a preceding server-intent is an actionable
+      // protocol error; the valid transfer that follows must not rescue the poll.
+      const protocolErrorEvents = {
+        events: [
+          {
+            event: 'payload-transferred',
+            data: { state: 'mockState', version: 1 },
+          },
+          {
+            event: 'server-intent',
+            data: { payloads: [{ intentCode: 'xfer-full', id: 'mockId' }] },
+          },
+          {
+            event: 'put-object',
+            data: {
+              kind: 'flag',
+              key: 'flagA',
+              version: 123,
+              object: { objectFieldA: 'objectValueA' },
+            },
+          },
+          {
+            event: 'payload-transferred',
+            data: { state: 'mockState', version: 1 },
+          },
+        ],
+      };
+      const requestor = {
+        requestAllData: jest.fn((cb) =>
+          cb(undefined, JSON.stringify(protocolErrorEvents), headers),
+        ),
+      };
+      pullProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        longInterval,
+        new TestLogger(),
+      );
+
+      const first = await pullProcessor.next();
+
+      expect(first).toMatchObject({ type: 'status', state: 'interrupted' });
+
+      // The same poll must not also deliver its payload or report valid.
+      const second = pullProcessor.next();
+      let settled = false;
+      void second.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(settled).toBe(false);
     });
   });
 });

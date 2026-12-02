@@ -1,3 +1,5 @@
+import { DataSourceErrorKind } from '../src/datasource/DataSourceErrorKinds';
+import { LDFlagDeliveryFallbackError } from '../src/datasource/errors';
 import { classifyHttpStatus, classifyTransportFailure, isHttpRecoverable } from '../src/errors';
 
 it.each([400, 408, 429])('classifies %i as a normal failure', (status) => {
@@ -36,3 +38,14 @@ it.each([401, 403, 404, 451])(
     expect(isHttpRecoverable(status)).toEqual(false);
   },
 );
+
+it('carries the fallback TTL on a fallback error', () => {
+  const error = new LDFlagDeliveryFallbackError(
+    DataSourceErrorKind.ErrorResponse,
+    'fallback requested',
+    401,
+    60000,
+  );
+
+  expect(error.fdv1FallbackTtlMs).toBe(60000);
+});

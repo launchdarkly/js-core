@@ -39,6 +39,7 @@ export interface SourceManager {
   unparkExpired(): void;
   hasMorePreferredEligible(): boolean;
   fdv1Fallback(): void;
+  fdv2Recovery(): void;
   closeActive(): void;
   close(): void;
 }
@@ -214,6 +215,14 @@ export function createSourceManager(
       closeActive();
       slots.forEach((slot) => {
         slot.excluded = !slot.isFDv1Fallback;
+      });
+      currentIndex = -1;
+    },
+
+    fdv2Recovery(): void {
+      closeActive();
+      slots.forEach((slot) => {
+        slot.excluded = slot.isFDv1Fallback;
       });
       currentIndex = -1;
     },

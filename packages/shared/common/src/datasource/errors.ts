@@ -43,7 +43,12 @@ export class LDFlagDeliveryFallbackError extends Error {
   public readonly code?: number;
   public readonly recoverable: boolean;
 
-  constructor(kind: DataSourceErrorKind, message: string, code?: number) {
+  constructor(
+    kind: DataSourceErrorKind,
+    message: string,
+    code?: number,
+    public readonly fdv1FallbackTtlMs?: number,
+  ) {
     super(message);
     this.kind = kind;
     this.code = code;

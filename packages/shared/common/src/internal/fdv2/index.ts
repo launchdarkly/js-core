@@ -8,6 +8,8 @@ import {
 } from './fallbackDirective';
 import type { FallbackDirective } from './fallbackDirective';
 import { fdv1PayloadAdaptor as FDv1PayloadAdaptor } from './FDv1PayloadAdaptor';
+import { createFDv2RecoveryTimer } from './FDv2RecoveryTimer';
+import type { FDv2RecoveryTimer } from './FDv2RecoveryTimer';
 import {
   changeSet,
   errorInfoFromError,
@@ -47,7 +49,6 @@ import type {
   ProtocolState,
   Update,
 } from './protocolHandler';
-import type { Synchronizer, SynchronizerFactory } from './Synchronizer';
 import {
   FAILOVER_BASE_DELAY_MS,
   PARK_INITIAL_DELAY_MS,
@@ -55,19 +56,21 @@ import {
   failoverDelayMs,
   parkDelayMs,
 } from './Retry';
+import type { Synchronizer, SynchronizerFactory } from './Synchronizer';
 
 export {
   changeSet,
   createAsyncQueue,
+  createFDv2RecoveryTimer,
   createProtocolHandler,
   DEFAULT_FDV1_FALLBACK_TTL_MS,
+  FAILOVER_BASE_DELAY_MS,
+  FDv1PayloadAdaptor,
   errorInfoFromError,
   errorInfoFromHttpError,
   errorInfoFromInvalidData,
   errorInfoFromNetworkError,
   errorInfoFromUnknown,
-  FAILOVER_BASE_DELAY_MS,
-  FDv1PayloadAdaptor,
   failoverDelayMs,
   goodbye,
   hasPayloadData,
@@ -94,6 +97,7 @@ export type {
   FallbackDirective,
   FDv2Event,
   FDv2EventsCollection,
+  FDv2RecoveryTimer,
   FDv2SourceResult,
   Initializer,
   InitializerFactory,

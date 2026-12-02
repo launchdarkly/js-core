@@ -9,6 +9,7 @@ import {
   Requests,
   Response,
   ServiceEndpoints,
+  internal,
 } from '@launchdarkly/js-sdk-common';
 
 import { LDFeatureRequestor } from '../api/subsystems';
@@ -83,7 +84,13 @@ export default class Requestor implements LDFeatureRequestor {
   }
 
   async requestAllData(
-    cb: (err: any, body: any, headers: any, fallbackToFDv1?: boolean) => void,
+    cb: (
+      err: any,
+      body: any,
+      headers: any,
+      fallbackToFDv1: boolean,
+      fallbackDirective: internal.FallbackDirective,
+    ) => void,
     queryParams: { key: string; value: string }[] = [],
   ) {
     const options: Options = {
@@ -99,11 +106,17 @@ export default class Requestor implements LDFeatureRequestor {
       const { res, body } = await this._requestWithETagCache(uri, options);
       this._logger?.debug(`Requestor got (possibly cached) body: ${JSON.stringify(body)}`);
 
-      // Per the FDv2 spec, x-ld-fd-fallback signals that the SDK should switch to FDv1
-      // for the remainder of the lifetime. The signal can ride along on either a successful
+      // x-ld-fd-fallback signals that the SDK should switch to FDv1 for the
+      // remainder of the lifetime. The signal can ride along on either a successful
       // response or an error response -- in both cases callers must apply any accompanying
       // payload before honoring the directive.
-      const fallbackToFDv1 = res.headers.get(`x-ld-fd-fallback`) === `true`;
+      // The shared parser requires a null-returning accessor, but some header
+      // implementations (including Map-based test mocks) yield undefined for a
+      // missing header.
+      const fallbackDirective = internal.readFallbackDirective({
+        get: (name) => res.headers.get(name) ?? null,
+      });
+      const fallbackToFDv1 = fallbackDirective.fdv1Fallback;
       const responseHeaders = Object.fromEntries(res.headers.entries());
 
       if (res.status !== 200 && res.status !== 304) {
@@ -112,17 +125,24 @@ export default class Requestor implements LDFeatureRequestor {
               DataSourceErrorKind.ErrorResponse,
               `Response header indicates to fallback to FDv1.`,
               res.status,
+              fallbackDirective.fdv1FallbackTtlMs,
             )
           : new LDPollingError(
               DataSourceErrorKind.ErrorResponse,
               `Unexpected status code: ${res.status}`,
               res.status,
             );
-        return cb(err, undefined, responseHeaders, fallbackToFDv1);
+        return cb(err, undefined, responseHeaders, fallbackToFDv1, fallbackDirective);
       }
-      return cb(undefined, res.status === 304 ? null : body, responseHeaders, fallbackToFDv1);
+      return cb(
+        undefined,
+        res.status === 304 ? null : body,
+        responseHeaders,
+        fallbackToFDv1,
+        fallbackDirective,
+      );
     } catch (err) {
-      return cb(err, undefined, undefined, false);
+      return cb(err, undefined, undefined, false, { fdv1Fallback: false });
     }
   }
 }

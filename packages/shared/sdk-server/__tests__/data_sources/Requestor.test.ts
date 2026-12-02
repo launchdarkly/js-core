@@ -7,6 +7,7 @@ import {
   Requests,
   Response,
 } from '@launchdarkly/js-sdk-common';
+import type { internal } from '@launchdarkly/js-sdk-common';
 
 import promisify from '../../src/async/promisify';
 import Requestor from '../../src/data_sources/Requestor';
@@ -274,5 +275,35 @@ describe('given a requestor', () => {
     expect(requestsMade.length).toBe(1);
     // timeout: 10 (seconds) must be converted to milliseconds before being passed to fetch.
     expect(requestsMade[0].options.timeout).toBe(10000);
+  });
+
+  it('passes the parsed server TTL to the callback without adding jitter', async () => {
+    testStatus = 200;
+    testResponse = 'a response';
+    testHeaders = {
+      'x-ld-fd-fallback': 'true',
+      'x-ld-fd-fallback-ttl': '60',
+    };
+
+    const res = await promisify<{ directive: internal.FallbackDirective }>((cb) => {
+      requestor.requestAllData((_err, _body, _headers, _fallback, directive) => cb({ directive }));
+    });
+
+    expect(res.directive).toEqual({ fdv1Fallback: true, fdv1FallbackTtlMs: 60000 });
+  });
+
+  it('attaches the TTL to a fallback error response', async () => {
+    testStatus = 401;
+    testHeaders = {
+      'x-ld-fd-fallback': 'true',
+      'x-ld-fd-fallback-ttl': '30',
+    };
+
+    const res = await promisify<{ err: any }>((cb) => {
+      requestor.requestAllData((err) => cb({ err }));
+    });
+
+    expect(res.err).toBeInstanceOf(LDFlagDeliveryFallbackError);
+    expect(res.err.fdv1FallbackTtlMs).toBe(30000);
   });
 });
