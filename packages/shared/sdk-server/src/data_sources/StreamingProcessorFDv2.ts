@@ -88,7 +88,7 @@ export default class StreamingProcessorFDv2
   private _sseRetryDelayMs?: number;
 
   // The configured reconnect delay in milliseconds, substituted with the
-  // default when invalid. Both the retry state and the transport receive it.
+  // default when invalid. The retry state uses it as the normal initial delay.
   private readonly _streamInitialReconnectDelayMillis: number;
 
   private _eventSource?: EventSource;
@@ -191,6 +191,14 @@ export default class StreamingProcessorFDv2
     if (serverDirectedDelay === 0 && this._sseRetryDelayMs === 0) {
       this._sseRetryDelayMs = undefined;
     }
+    // Transport and parse failures share one retry state, so the next
+    // reconnect delay continues the same sequence.
+    const kind: FailureKind =
+      error.status !== undefined ? classifyHttpStatus(error.status) : classifyTransportFailure();
+    if (serverDirectedDelay !== undefined) {
+      this._retryState.applyServerDirectedRetry(serverDirectedDelay);
+    }
+    this._retryState.recordFailure(kind);
 
     // This short-term error remains until FDv2 adoption is sufficient.
     if (hasFallbackHeader(error.headers)) {
@@ -232,12 +240,6 @@ export default class StreamingProcessorFDv2
     this._logger?.warn(httpErrorMessage(error, 'streaming request', 'will retry'));
     this._logConnectionResult(false);
     this._logConnectionAttempt();
-    const kind: FailureKind =
-      error.status !== undefined ? classifyHttpStatus(error.status) : classifyTransportFailure();
-    if (serverDirectedDelay !== undefined) {
-      this._retryState.applyServerDirectedRetry(serverDirectedDelay);
-    }
-    this._retryState.recordFailure(kind);
     // Report the error detail so the orchestrator can classify the failure.
     statusCallback(
       subsystemCommon.DataSourceState.Interrupted,
@@ -631,6 +633,7 @@ export default class StreamingProcessorFDv2
       'streaming',
       this._orchestratorSelectorGetter,
       this._logger,
+      this._retryState,
     );
     return this._orchestratorSynchronizer.next();
   }
@@ -643,6 +646,7 @@ export default class StreamingProcessorFDv2
       'streaming',
       this._orchestratorSelectorGetter,
       this._logger,
+      this._retryState,
     );
     this._orchestratorSynchronizer.close();
   }

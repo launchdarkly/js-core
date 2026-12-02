@@ -10,7 +10,9 @@ const EXTENDED_CEILING_MS = 60 * 60 * 1000;
 
 // The bounds, reset window, and default initial delay of streaming's normal regime.
 const STREAMING_NORMAL_CEILING_MS = 30 * 1000;
-const STREAMING_RESET_INTERVAL_MS = 60 * 1000;
+
+/** Healthy streaming time, in milliseconds, that satisfies the reset policy. */
+export const STREAMING_RESET_INTERVAL_MS = 60 * 1000;
 const DEFAULT_STREAMING_INITIAL_DELAY_MS = 1000;
 
 // Polling's reset condition and default cadence.
@@ -100,6 +102,13 @@ export interface RetryState {
   readonly nextDelay: number;
 
   /**
+   * Reports whether the current healthy streak meets the reset policy's
+   * condition. It stays true until a failure or a healthy-interval restart
+   * clears the streak. Reading it has no side effects.
+   */
+  readonly resetSatisfied: boolean;
+
+  /**
    * Records a failed attempt and decides the wait before the next one.
    *
    * The state advances before the wait is computed, so {@link RetryState.nextDelay}
@@ -183,6 +192,10 @@ export function createRetryState(config: RetryStateConfig): RetryState {
   return {
     get nextDelay(): number {
       return nextDelayMs;
+    },
+
+    get resetSatisfied(): boolean {
+      return resetPolicy.isSatisfied();
     },
 
     recordFailure(kind: FailureKind): void {

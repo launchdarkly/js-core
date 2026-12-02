@@ -1326,8 +1326,12 @@ describe('given a stream processor with mock event source', () => {
       );
       streamingProcessor.start(mockDataCallback, mockStatusCallback);
 
-      // The retry state caps a normal failure at its 30 second ceiling.
-      expect(firstRetryDelayAfterFailure()).toBe(30000);
+      // An unexpected failure uses the extended regime, which the configured
+      // delay raises to the largest delay a timer can honor.
+      simulateError({ status: 401, message: 'unauthorized' });
+      const delay = mockEventSource.options.retryDelayStrategy.nextRetryDelay(0);
+      expect(delay).toBeGreaterThan(2 ** 30);
+      expect(delay).toBeLessThanOrEqual(2 ** 31 - 1);
       streamingProcessor.close();
     } finally {
       random.mockRestore();
@@ -1351,9 +1355,12 @@ describe('given a stream processor with mock event source', () => {
       );
       streamingProcessor.start(jest.fn(), jest.fn());
 
+      simulateError({ status: 401, message: 'unauthorized' });
+      const delay = mockEventSource.options.retryDelayStrategy.nextRetryDelay(0);
+      expect(delay).toBeGreaterThan(2 ** 30);
+      expect(delay).toBeLessThanOrEqual(2 ** 31 - 1);
       // The seconds value itself is valid, so no warning fires at construction.
       expect(logger.warn).not.toBeCalled();
-      expect(firstRetryDelayAfterFailure()).toBe(30000);
       streamingProcessor.close();
     } finally {
       random.mockRestore();
@@ -2653,6 +2660,56 @@ describe('given a stream processor with mock event source', () => {
     expect(streams.length).toBe(2);
     streamingProcessor.stop();
     expect(streams[1].close).toHaveBeenCalled();
+  });
+
+  it('restarts an orchestrator stream after malformed event data', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+    // Dispatch only the malformed intent event. simulateEvents would also
+    // deliver undefined data on the other listeners, compounding the backoff.
+    mockEventSource.addEventListener.mock.calls[0][1]({
+      data: '{"payloads": [invalid',
+    });
+
+    await expect(pending).resolves.toMatchObject({ state: 'interrupted', failureClass: 'normal' });
+    const callsBeforeRestart = basicPlatform.requests.createEventSource.mock.calls.length;
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(basicPlatform.requests.createEventSource).toHaveBeenCalledTimes(callsBeforeRestart + 1);
+    streamingProcessor.close();
+  });
+
+  it('injects source-owned retry timing in orchestrator mode', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+
+    expect(mockEventSource.options.retryDelayStrategy).toBeDefined();
+    simulateError({ status: 500, message: 'retry' });
+    await expect(pending).resolves.toMatchObject({ state: 'interrupted', failureClass: 'normal' });
+    const delay = mockEventSource.options.retryDelayStrategy.nextRetryDelay(0);
+    expect(delay).toBeGreaterThan(500);
+    expect(delay).toBeLessThanOrEqual(1000);
+    streamingProcessor.close();
   });
 
   describe.each([400, 408, 429, 500, 503])('given recoverable http errors', (status) => {

@@ -250,7 +250,7 @@ it('detaches the active source before a throwing close', () => {
       { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
     ],
     () => undefined,
-    logger,
+    { logger },
   );
   manager.getNextSynchronizer();
 
@@ -287,7 +287,7 @@ it('applies the FDv1 slot state before a throwing active close', () => {
       },
     ],
     () => undefined,
-    logger,
+    { logger },
   );
   manager.getNextSynchronizer();
 
@@ -319,7 +319,7 @@ it('clears the active reference even when close throws during shutdown', () => {
     [],
     [{ factory, isFDv1Fallback: false, state: 'available' }],
     () => undefined,
-    logger,
+    { logger },
   );
   manager.getNextSynchronizer();
 
@@ -416,4 +416,110 @@ it('closes a synchronizer created after the manager closes during construction',
 
   expect(manager.getNextSynchronizer()).toBeUndefined();
   expect(close).toHaveBeenCalledTimes(1);
+});
+
+it('parks only the current slot and selects the next eligible slot', () => {
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
+    ],
+    () => undefined,
+    { now: () => 0, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer()).toBe(300000);
+  expect(manager.eligibleCount).toBe(1);
+  expect(manager.getNextSynchronizer()).toBeDefined();
+  expect(manager.currentName).toBe('fallback');
+  manager.close();
+});
+
+it('waits for the earliest unpark and reports the unparked source', () => {
+  let nowMs = 0;
+  const info = jest.fn();
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
+    ],
+    () => undefined,
+    {
+      now: () => nowMs,
+      random: () => 0,
+      logger: { error: jest.fn(), warn: jest.fn(), info, debug: jest.fn() },
+    },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+
+  expect(manager.getNextSynchronizer()).toBeUndefined();
+  expect(manager.earliestUnpark()).toBe(300000);
+  nowMs = 300000;
+  manager.unparkExpired();
+
+  expect(info).toHaveBeenCalledWith("Synchronizer 'primary' is eligible to run again.");
+  expect(manager.selectPreferredSynchronizer()).toBeDefined();
+  expect(manager.currentName).toBe('primary');
+  manager.close();
+});
+
+it('preserves park escalation across source reconstruction', () => {
+  let nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
+    ],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  manager.getNextSynchronizer();
+  nowMs = 300000;
+  manager.selectPreferredSynchronizer();
+
+  expect(manager.currentName).toBe('primary');
+  expect(manager.parkCurrentSynchronizer()).toBe(600000);
+  manager.close();
+});
+
+it('resets only the current slot park count', () => {
+  let nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
+    ],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  nowMs = 300000;
+  manager.selectPreferredSynchronizer();
+  manager.resetCurrentParkCount();
+
+  expect(manager.parkCurrentSynchronizer()).toBe(300000);
+  manager.close();
+});
+
+it('uses the jittered failover delay', () => {
+  const manager = createSourceManager(
+    [],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { random: () => 0.5 },
+  );
+
+  expect(manager.failoverDelay()).toBe(750);
+  manager.close();
 });

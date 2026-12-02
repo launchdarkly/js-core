@@ -625,6 +625,8 @@ describe('given a polling processor', () => {
       requestor as unknown as Requestor,
       0.05,
       new TestLogger(),
+      false,
+      () => 'selector-1',
     );
     let callCount = 0;
     requestor.requestAllData = jest.fn((cb) => {
@@ -632,7 +634,7 @@ describe('given a polling processor', () => {
       if (callCount === 1) {
         cb({ status: 500 }, undefined, headers);
       } else {
-        // An older requestor supplies no status argument.
+        // A requestor without a status argument takes the unchanged-poll path.
         cb(undefined, null, headers);
       }
     });
@@ -659,6 +661,8 @@ describe('given a polling processor', () => {
       requestor as unknown as Requestor,
       0.05,
       new TestLogger(),
+      false,
+      () => 'selector-1',
     );
     let callCount = 0;
     requestor.requestAllData = jest.fn((cb) => {
@@ -666,7 +670,6 @@ describe('given a polling processor', () => {
       if (callCount === 1) {
         cb({ status: 500 }, undefined, headers);
       } else {
-        // A 304 has no body. It is still a successful poll.
         cb(undefined, null, headers, false, 304);
       }
     });
@@ -1186,6 +1189,99 @@ describe('given a polling processor', () => {
       jest.useRealTimers();
     }
   });
+  it('reports a no-change orchestrator poll as valid when a basis was sent', async () => {
+    const requestor = {
+      requestAllData: jest.fn((cb) => cb(undefined, null, headers)),
+    };
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+      false,
+      () => 'selector-1',
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({ state: 'valid', retryReset: false });
+    processor.close();
+  });
+
+  it('reports a no-change response without a basis as a normal interruption', async () => {
+    const requestor = {
+      requestAllData: jest.fn((cb) => cb(undefined, null, headers)),
+    };
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({
+      state: 'interrupted',
+      failureClass: 'normal',
+      errorInfo: expect.objectContaining({
+        kind: DataSourceErrorKind.InvalidData,
+        message: 'Up-to-date response received without a basis',
+      }),
+    });
+    processor.close();
+  });
+
+  describe('with orchestrator retry scheduling', () => {
+    let orchestratorProcessor: PollingProcessorFDv2;
+
+    afterEach(() => {
+      orchestratorProcessor.close();
+      jest.useRealTimers();
+    });
+
+    it('uses normal-tier backoff with the poll cadence as a floor', async () => {
+      jest.useFakeTimers();
+      const requestor = {
+        requestAllData: jest.fn((cb) => cb({ status: 503 }, undefined)),
+      };
+      orchestratorProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        0.1,
+        new TestLogger(),
+      );
+      const first = await orchestratorProcessor.next();
+      expect(first).toMatchObject({ state: 'interrupted', failureClass: 'normal' });
+      const second = orchestratorProcessor.next();
+
+      await jest.advanceTimersByTimeAsync(100);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(900);
+      await second;
+
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+    });
+
+    it('holds the retry until the poll cadence when the cadence exceeds the backoff', async () => {
+      jest.useFakeTimers();
+      const requestor = {
+        requestAllData: jest.fn((cb) => cb({ status: 503 }, undefined)),
+      };
+      orchestratorProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        2,
+        new TestLogger(),
+      );
+      const first = await orchestratorProcessor.next();
+      expect(first).toMatchObject({ state: 'interrupted', failureClass: 'normal' });
+      const second = orchestratorProcessor.next();
+
+      await jest.advanceTimersByTimeAsync(1500);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1000);
+      await second;
+
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+    });
+  });
 });
 
 describe('given a polling processor with a short poll duration', () => {
@@ -1201,7 +1297,7 @@ describe('given a polling processor with a short poll duration', () => {
     events: [
       {
         event: 'server-intent',
-        data: { payloads: [{ code: 'xfer-full', id: 'mockId' }] },
+        data: { payloads: [{ intentCode: 'xfer-full', id: 'mockId' }] },
       },
       {
         event: 'put-object',
@@ -1259,10 +1355,51 @@ describe('given a polling processor with a short poll duration', () => {
   it.each<number>([400, 408, 429, 500, 503])(
     'continues polling after recoverable error',
     async (status) => {
+      jest.useFakeTimers();
+      try {
+        const expectedCalls = new Promise<void>((resolve) => {
+          let callCount = 0;
+          requestor.requestAllData = jest.fn((cb) => {
+            cb({ status }, undefined);
+            callCount += 1;
+            if (callCount >= 5) {
+              resolve();
+            }
+          });
+        });
+
+        processor.start(mockDataCallback, mockStatusCallback);
+        // Consecutive failures back off, so advance through the retry delays.
+        await jest.advanceTimersByTimeAsync(30_000);
+        await expectedCalls;
+
+        expect(mockDataCallback).not.toHaveBeenCalled();
+        expect(mockStatusCallback).toHaveBeenNthCalledWith(
+          1,
+          subsystem.DataSourceState.Initializing,
+        );
+        // The interruption carries the error detail so the orchestrator can classify it.
+        expect(mockStatusCallback).toHaveBeenNthCalledWith(
+          2,
+          subsystem.DataSourceState.Interrupted,
+          expect.any(LDPollingError),
+        );
+        expect(requestor.requestAllData.mock.calls.length).toBeGreaterThanOrEqual(2);
+        expect(testLogger.getCount(LogLevel.Error)).toBe(0);
+        expect(testLogger.getCount(LogLevel.Warn)).toBeGreaterThan(2);
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  it('continues polling after receiving invalid JSON', async () => {
+    jest.useFakeTimers();
+    try {
       const expectedCalls = new Promise<void>((resolve) => {
         let callCount = 0;
         requestor.requestAllData = jest.fn((cb) => {
-          cb({ status }, undefined);
+          cb(undefined, '{sad', headers);
           callCount += 1;
           if (callCount >= 5) {
             resolve();
@@ -1271,47 +1408,23 @@ describe('given a polling processor with a short poll duration', () => {
       });
 
       processor.start(mockDataCallback, mockStatusCallback);
+      // Consecutive failures back off, so advance through the retry delays.
+      await jest.advanceTimersByTimeAsync(30_000);
       await expectedCalls;
 
       expect(mockDataCallback).not.toHaveBeenCalled();
       expect(mockStatusCallback).toHaveBeenNthCalledWith(1, subsystem.DataSourceState.Initializing);
-      // The interruption carries the error detail so the orchestrator can classify it.
       expect(mockStatusCallback).toHaveBeenNthCalledWith(
         2,
         subsystem.DataSourceState.Interrupted,
-        expect.any(LDPollingError),
+        new LDPollingError(DataSourceErrorKind.ErrorResponse, `Malformed data in polling response`),
       );
+
       expect(requestor.requestAllData.mock.calls.length).toBeGreaterThanOrEqual(2);
-      expect(testLogger.getCount(LogLevel.Error)).toBe(0);
-      expect(testLogger.getCount(LogLevel.Warn)).toBeGreaterThan(2);
-    },
-  );
-
-  it('continues polling after receiving invalid JSON', async () => {
-    const expectedCalls = new Promise<void>((resolve) => {
-      let callCount = 0;
-      requestor.requestAllData = jest.fn((cb) => {
-        cb(undefined, '{sad', headers);
-        callCount += 1;
-        if (callCount >= 5) {
-          resolve();
-        }
-      });
-    });
-
-    processor.start(mockDataCallback, mockStatusCallback);
-    await expectedCalls;
-
-    expect(mockDataCallback).not.toHaveBeenCalled();
-    expect(mockStatusCallback).toHaveBeenNthCalledWith(1, subsystem.DataSourceState.Initializing);
-    expect(mockStatusCallback).toHaveBeenNthCalledWith(
-      2,
-      subsystem.DataSourceState.Interrupted,
-      new LDPollingError(DataSourceErrorKind.ErrorResponse, `Malformed data in polling response`),
-    );
-
-    expect(requestor.requestAllData.mock.calls.length).toBeGreaterThanOrEqual(2);
-    expect(testLogger.getCount(LogLevel.Error)).toBeGreaterThan(2);
+      expect(testLogger.getCount(LogLevel.Error)).toBeGreaterThan(2);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('reports Retry-After on a non-recoverable error response', () => {

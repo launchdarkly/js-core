@@ -55,6 +55,13 @@ import type {
   ProtocolState,
   Update,
 } from './protocolHandler';
+import {
+  FAILOVER_BASE_DELAY_MS,
+  PARK_INITIAL_DELAY_MS,
+  PARK_MAX_DELAY_MS,
+  failoverDelayMs,
+  parkDelayMs,
+} from './Retry';
 import { createSourceManager } from './SourceManager';
 import type { SourceManager } from './SourceManager';
 import type { Synchronizer, SynchronizerFactory } from './Synchronizer';
@@ -69,6 +76,8 @@ export {
   createSourceManager,
   createSynchronizerSlot,
   DEFAULT_FDV1_FALLBACK_TTL_MS,
+  FAILOVER_BASE_DELAY_MS,
+  failoverDelayMs,
   errorInfoFromError,
   errorInfoFromHttpError,
   errorInfoFromInvalidData,
@@ -81,6 +90,9 @@ export {
   INIT_FALLBACK_TIMEOUT_MS,
   interrupted,
   NO_FALLBACK,
+  PARK_INITIAL_DELAY_MS,
+  PARK_MAX_DELAY_MS,
+  parkDelayMs,
   PayloadProcessor,
   PayloadStreamReader,
   readFallbackDirective,

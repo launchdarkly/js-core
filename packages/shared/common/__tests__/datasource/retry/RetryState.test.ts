@@ -110,6 +110,9 @@ it('accepts a custom implementation without restartHealthyInterval', () => {
     get nextDelay(): number {
       return 0;
     },
+    get resetSatisfied(): boolean {
+      return false;
+    },
     recordFailure(): void {},
     recordSuccess(): void {},
     applyServerDirectedRetry(): void {},
@@ -225,6 +228,31 @@ it('resets after two consecutive successful polls', () => {
   state.recordSuccess();
   state.recordFailure('normal');
   expect(state.nextDelay).toEqual(30 * 1000);
+});
+
+it('reports when the healthy streak satisfies the reset policy', () => {
+  const state = pollingState(30 * 1000);
+  expect(state.resetSatisfied).toBe(false);
+  state.recordSuccess();
+  expect(state.resetSatisfied).toBe(false);
+  state.recordSuccess();
+  expect(state.resetSatisfied).toBe(true);
+  // The satisfied streak stays reported until a failure clears it.
+  state.recordSuccess();
+  expect(state.resetSatisfied).toBe(true);
+  state.recordFailure('normal');
+  expect(state.resetSatisfied).toBe(false);
+});
+
+it('reports a streaming reset once the healthy interval has elapsed', () => {
+  const state = streamingState();
+  state.recordSuccess();
+  now = MINUTE - 1;
+  expect(state.resetSatisfied).toBe(false);
+  now = MINUTE;
+  expect(state.resetSatisfied).toBe(true);
+  state.recordFailure('normal');
+  expect(state.resetSatisfied).toBe(false);
 });
 
 it('re-arms the extended transition after a reset', () => {

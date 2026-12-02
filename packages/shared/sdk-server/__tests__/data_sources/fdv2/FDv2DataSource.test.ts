@@ -1000,29 +1000,415 @@ it('requires a new valid interval for recovery after a goodbye', async () => {
   }
 });
 
-it('blocks a terminal source and closes when every source is exhausted', async () => {
-  const statusCallback = jest.fn();
-  const primary: SynchronizerFactory = {
-    name: 'primary',
-    create: () => ({
+it('reports INTERRUPTED and restarts a single source at its unpark time', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const statusCallback = jest.fn();
+    const create = jest.fn(() => ({
       next: jest
         .fn()
         .mockResolvedValue(terminalError(errorInfoFromUnknown('rejected'), noFallback)),
       close: jest.fn(),
-    }),
-  };
-  const source = createFDv2DataSource({
-    initializerFactories: [],
-    synchronizerFactories: [primary],
-    logger,
-  });
+    }));
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [{ name: 'primary', create }],
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
 
-  await source.start(jest.fn(), statusCallback, () => undefined);
+    const running = source.start(jest.fn(), statusCallback, () => undefined);
+    await jest.advanceTimersByTimeAsync(1000);
 
-  expect(statusCallback).toHaveBeenLastCalledWith(
-    subsystem.DataSourceState.Closed,
-    expect.objectContaining({ message: 'All data sources exhausted without receiving data.' }),
-  );
+    expect(statusCallback).toHaveBeenCalledWith(
+      subsystem.DataSourceState.Interrupted,
+      expect.objectContaining({ message: 'rejected' }),
+    );
+    expect(statusCallback).not.toHaveBeenCalledWith(
+      subsystem.DataSourceState.Closed,
+      expect.anything(),
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      'All synchronizers are backing off; the next attempt is in 299s.',
+    );
+    await jest.advanceTimersByTimeAsync(299000);
+
+    expect(create).toHaveBeenCalledTimes(2);
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('parks an unexpected failure and starts the next source after failover delay', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const errorInfo = errorInfoFromUnknown('HTTP 401');
+    const primary: SynchronizerFactory = {
+      name: 'primary',
+      create: () => ({
+        next: jest.fn().mockResolvedValue(interrupted(errorInfo, noFallback, 'unexpected')),
+        close: jest.fn(),
+      }),
+    };
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [primary, pendingSynchronizer('fallback')],
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Synchronizer 'primary' is backing off for 300s after an unexpected error (HTTP 401); it will be retried.",
+    );
+    await jest.advanceTimersByTimeAsync(999);
+    expect(logger.info).not.toHaveBeenCalledWith("Synchronizer 'fallback' is starting.");
+    await jest.advanceTimersByTimeAsync(1);
+
+    expect(logger.info).toHaveBeenCalledWith("Synchronizer 'fallback' is starting.");
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('parks a construction failure and fails over', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const primary: SynchronizerFactory = {
+      name: 'primary',
+      create: () => {
+        throw new Error('bad configuration');
+      },
+    };
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [primary, pendingSynchronizer('fallback')],
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Synchronizer 'primary' is backing off for 300s after an unexpected error (bad configuration); it will be retried.",
+    );
+    expect(logger.info).toHaveBeenCalledWith("Synchronizer 'fallback' is starting.");
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('processes retry reset before a failure on the same run', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const failure = () => interrupted(errorInfoFromUnknown('HTTP 401'), noFallback, 'unexpected');
+    const create = jest
+      .fn()
+      .mockImplementationOnce(() => ({
+        next: jest.fn().mockResolvedValue(failure()),
+        close: jest.fn(),
+      }))
+      .mockImplementationOnce(() => ({
+        next: jest
+          .fn()
+          .mockResolvedValueOnce({
+            type: 'status' as const,
+            state: 'valid' as const,
+            fdv1Fallback: false,
+            retryReset: true,
+          })
+          .mockResolvedValueOnce(failure()),
+        close: jest.fn(),
+      }));
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [{ name: 'primary', create }],
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(301000);
+
+    const parkLogs = (logger.warn as jest.Mock).mock.calls
+      .map(([message]) => message)
+      .filter((message) => message.includes('is backing off'));
+    expect(parkLogs).toEqual([
+      "Synchronizer 'primary' is backing off for 300s after an unexpected error (HTTP 401); it will be retried.",
+      "Synchronizer 'primary' is backing off for 300s after an unexpected error (HTTP 401); it will be retried.",
+    ]);
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('reports INTERRUPTED once for an unexpected failure', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const statusCallback = jest.fn();
+    const primary: SynchronizerFactory = {
+      name: 'primary',
+      create: () => ({
+        next: jest
+          .fn()
+          .mockResolvedValue(
+            interrupted(errorInfoFromUnknown('HTTP 401'), noFallback, 'unexpected'),
+          ),
+        close: jest.fn(),
+      }),
+    };
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [primary],
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), statusCallback, () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    source.stop();
+    await running;
+
+    const interruptedReports = statusCallback.mock.calls.filter(
+      ([state]) => state === subsystem.DataSourceState.Interrupted,
+    );
+    expect(interruptedReports).toHaveLength(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('makes no further status reports when a report callback stops the source', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    let source: ReturnType<typeof createFDv2DataSource>;
+    let callsAtStop: number | undefined;
+    const statusCallback = jest.fn((state: subsystem.DataSourceState) => {
+      if (state === subsystem.DataSourceState.Interrupted && callsAtStop === undefined) {
+        callsAtStop = statusCallback.mock.calls.length;
+        source.stop();
+      }
+    });
+    const primary: SynchronizerFactory = {
+      name: 'primary',
+      create: () => ({
+        next: jest
+          .fn()
+          .mockResolvedValue(
+            interrupted(errorInfoFromUnknown('HTTP 401'), noFallback, 'unexpected'),
+          ),
+        close: jest.fn(),
+      }),
+    };
+    source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [primary],
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), statusCallback, () => undefined);
+    await jest.advanceTimersByTimeAsync(2000);
+
+    await expect(running).resolves.toBeUndefined();
+    expect(statusCallback.mock.calls.length).toBe(callsAtStop);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('settles the start promise when the all-parked report triggers a stop', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const constructionFailure = (name: string): SynchronizerFactory => ({
+      name,
+      create: () => {
+        throw new Error('bad configuration');
+      },
+    });
+    let interruptedReports = 0;
+    let source: ReturnType<typeof createFDv2DataSource>;
+    const statusCallback = jest.fn((state: subsystem.DataSourceState) => {
+      if (state === subsystem.DataSourceState.Interrupted) {
+        interruptedReports += 1;
+        // The first two Interrupted reports are the construction failures; the third
+        // comes from the all-parked branch.
+        if (interruptedReports === 3) {
+          source.stop();
+        }
+      }
+    });
+    source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [constructionFailure('primary'), constructionFailure('fallback')],
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
+
+    let settled = false;
+    // The implementation returns the start promise even though the interface types start as void.
+    const running = source.start(
+      jest.fn(),
+      statusCallback,
+      () => undefined,
+    ) as unknown as Promise<void>;
+    running.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+    await jest.advanceTimersByTimeAsync(4000);
+
+    // The unpark is ~300s away, so the start promise must settle on the stop alone.
+    expect(settled).toBe(true);
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('interrupts a pending failover wait on stop', async () => {
+  jest.useFakeTimers();
+  try {
+    const primary: SynchronizerFactory = {
+      name: 'primary',
+      create: () => ({
+        next: jest
+          .fn()
+          .mockResolvedValue(
+            interrupted(errorInfoFromUnknown('HTTP 401'), noFallback, 'unexpected'),
+          ),
+        close: jest.fn(),
+      }),
+    };
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [primary],
+      logger,
+      random: () => 0,
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    source.stop();
+
+    await expect(running).resolves.toBeUndefined();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('parks a synchronizer whose next call throws and fails over', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const statusCallback = jest.fn();
+    const primary: SynchronizerFactory = {
+      name: 'primary',
+      create: () => ({
+        next: jest.fn(() => {
+          throw new Error('createEventSource failed');
+        }),
+        close: jest.fn(),
+      }),
+    };
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [primary, pendingSynchronizer('fallback')],
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), statusCallback, () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Synchronizer 'primary' is backing off for 300s after an unexpected error (createEventSource failed); it will be retried.",
+    );
+    // The synchronous throw must surface as an interruption like a rejected read,
+    // not park the source silently while the data source still reports valid.
+    expect(statusCallback).toHaveBeenCalledWith(
+      subsystem.DataSourceState.Interrupted,
+      expect.objectContaining({ message: 'createEventSource failed' }),
+    );
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(logger.info).toHaveBeenCalledWith("Synchronizer 'fallback' is starting.");
+    expect(statusCallback).not.toHaveBeenCalledWith(
+      subsystem.DataSourceState.Closed,
+      expect.anything(),
+    );
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('parks a synchronizer whose next call rejects and fails over', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const statusCallback = jest.fn();
+    const primary: SynchronizerFactory = {
+      name: 'primary',
+      create: () => ({
+        next: jest.fn().mockRejectedValue(new Error('next failed')),
+        close: jest.fn(),
+      }),
+    };
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [primary, pendingSynchronizer('fallback')],
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), statusCallback, () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Synchronizer 'primary' is backing off for 300s after an unexpected error (next failed); it will be retried.",
+    );
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(logger.info).toHaveBeenCalledWith("Synchronizer 'fallback' is starting.");
+    expect(statusCallback).not.toHaveBeenCalledWith(
+      subsystem.DataSourceState.Closed,
+      expect.anything(),
+    );
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('keeps a normal interruption on the same synchronizer', async () => {
@@ -2053,29 +2439,39 @@ it('reports a terminal initializer failure to onSourceError and continues', asyn
 });
 
 it('does not report a normal interruption to onSourceError', async () => {
-  const onSourceError = jest.fn();
-  const primary: SynchronizerFactory = {
-    name: 'primary',
-    create: () => ({
-      next: jest
-        .fn()
-        .mockResolvedValueOnce(interrupted(errorInfoFromUnknown('retrying'), noFallback))
-        .mockResolvedValueOnce(
-          shutdown(errorInfoFromUnknown('rejected'), noFallback, 'unexpected'),
-        ),
-      close: jest.fn(),
-    }),
-  };
-  const source = createFDv2DataSource({
-    initializerFactories: [],
-    synchronizerFactories: [primary],
-    onSourceError,
-    logger,
-  });
+  jest.useFakeTimers();
+  try {
+    const onSourceError = jest.fn();
+    const primary: SynchronizerFactory = {
+      name: 'primary',
+      create: () => ({
+        next: jest
+          .fn()
+          .mockResolvedValueOnce(interrupted(errorInfoFromUnknown('retrying'), noFallback))
+          .mockResolvedValueOnce(
+            shutdown(errorInfoFromUnknown('rejected'), noFallback, 'unexpected'),
+          ),
+        close: jest.fn(),
+      }),
+    };
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [primary],
+      onSourceError,
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
 
-  await source.start(jest.fn(), jest.fn(), () => undefined);
-  expect(onSourceError).toHaveBeenCalledTimes(1);
-  expect(onSourceError).toHaveBeenCalledWith(expect.objectContaining({ message: 'rejected' }));
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(onSourceError).toHaveBeenCalledTimes(1);
+    expect(onSourceError).toHaveBeenCalledWith(expect.objectContaining({ message: 'rejected' }));
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('runs the next initializer when closing the failed initializer throws', async () => {

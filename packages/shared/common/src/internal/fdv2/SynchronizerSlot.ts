@@ -19,6 +19,10 @@ export interface SynchronizerSlot {
   readonly factory: SynchronizerFactory;
   readonly isFDv1Fallback: boolean;
   state: SynchronizerSlotState;
+  /** The manager's clock reading at which the slot leaves its park. */
+  parkedUntil?: number;
+  /** Completed park cycles since the last reset; drives the escalating delay. */
+  parkCount?: number;
 }
 
 /**

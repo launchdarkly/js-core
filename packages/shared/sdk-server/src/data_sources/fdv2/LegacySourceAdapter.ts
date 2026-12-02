@@ -30,6 +30,8 @@
 
 import {
   DataSourceErrorKind,
+  forPolling,
+  forStreaming,
   HttpErrorResponse,
   internal,
   isHttpRecoverable,
@@ -38,6 +40,8 @@ import {
   LDPollingError,
   LDStreamingError,
   readErrorServerDirectedDelayMs,
+  RetryState,
+  STREAMING_RESET_INTERVAL_MS,
   subsystem,
 } from '@launchdarkly/js-sdk-common';
 
@@ -48,7 +52,6 @@ const {
   errorInfoFromInvalidData,
   goodbye,
   interrupted,
-  monotonicNow,
   NO_FALLBACK,
   shutdown,
   valid,
@@ -76,12 +79,6 @@ export class GoodbyeSignal extends Error {
     this.reason = reason;
   }
 }
-
-/** Milliseconds of healthy streaming before the source reports a retry reset. */
-const STREAMING_RESET_THRESHOLD_MS = 60 * 1000;
-
-/** Consecutive successful polls before a polling source reports a retry reset. */
-const POLLING_RESET_THRESHOLD_SUCCESSES = 2;
 
 type LegacyData = {
   initMetadata?: internal.InitMetadata;
@@ -410,15 +407,20 @@ export function createLegacySynchronizer(
   kind: LegacySynchronizerKind,
   selectorGetter: () => string | undefined = () => undefined,
   logger?: LDLogger,
+  retryState?: RetryState,
 ): Synchronizer {
+  // The source's retry state decides when the reset threshold is met. The
+  // adapter observes it and reports the reset; a source without one gets a
+  // default matching its kind, which the adapter drives itself.
+  const ownsRetryState = retryState === undefined;
+  const retry = retryState ?? (kind === 'streaming' ? forStreaming(1000) : forPolling(30 * 1000));
   const queue = createAsyncQueue<FDv2SourceResult>();
   let started = false;
   let closed = false;
   let reportedValid = false;
   let wasInterrupted = false;
-  let consecutiveSuccesses = 0;
+  let streamHealthy = false;
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
-  let resetArmedAt: number | undefined;
   let resetReported = false;
 
   function clearResetTimer(): void {
@@ -426,15 +428,49 @@ export function createLegacySynchronizer(
       clearTimeout(resetTimer);
       resetTimer = undefined;
     }
-    resetArmedAt = undefined;
   }
 
-  function resetDue(now: number): boolean {
-    return (
-      !resetReported &&
-      resetArmedAt !== undefined &&
-      now - resetArmedAt >= STREAMING_RESET_THRESHOLD_MS
-    );
+  // Ends the healthy streak. A source that owns the retry state records its
+  // own failures, which clear the reset progress; the adapter clears it when
+  // it drives the state itself or when no failure is recorded, as for a
+  // goodbye.
+  function clearHealthyStreak(clearResetProgress: boolean): void {
+    streamHealthy = false;
+    resetReported = false;
+    clearResetTimer();
+    if (clearResetProgress) {
+      retry.restartHealthyInterval?.();
+    }
+  }
+
+  function armStreamResetTimer(): void {
+    if (resetTimer !== undefined || resetReported) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      resetTimer = undefined;
+      if (!closed && streamHealthy && retry.resetSatisfied && !resetReported) {
+        resetReported = true;
+        queue.put(valid(true));
+      }
+    }, STREAMING_RESET_INTERVAL_MS);
+    // A pending reset must not keep a Node process alive on its own.
+    if (typeof timer === 'object' && 'unref' in timer) {
+      timer.unref();
+    }
+    resetTimer = timer;
+  }
+
+  function noteStreamValid(): void {
+    // Healthy operation starts at the first Valid on a new stream and lasts
+    // until that stream fails or stops. A later Valid on the same stream does
+    // not move the start of the interval.
+    if (streamHealthy) {
+      return;
+    }
+    streamHealthy = true;
+    retry.recordSuccess();
+    armStreamResetTimer();
   }
 
   function onValid(fallback: internal.FallbackDirective = NO_FALLBACK): void {
@@ -445,34 +481,18 @@ export function createLegacySynchronizer(
     }
     let retryReset = false;
     if (kind === 'streaming') {
-      // Every Valid from a streaming source marks a newly established stream,
-      // including a transport reconnect that reuses the event source. The
-      // threshold measures the health of the current stream, so each Valid
-      // rearms the timer and a reconnect never inherits time from the stream
-      // it replaced. A threshold reached before the timer ran is still due.
-      const now = monotonicNow();
-      const due = resetDue(now);
-      clearResetTimer();
-      if (due) {
+      noteStreamValid();
+      if (retry.resetSatisfied && !resetReported) {
         resetReported = true;
-        queue.put(valid(true));
-      } else if (!resetReported) {
-        resetArmedAt = now;
-        const timer = setTimeout(() => {
-          resetTimer = undefined;
-          resetArmedAt = undefined;
-          resetReported = true;
-          queue.put(valid(true));
-        }, STREAMING_RESET_THRESHOLD_MS);
-        // A pending reset must not keep a Node process alive on its own.
-        if (typeof timer === 'object' && 'unref' in timer) {
-          timer.unref();
-        }
-        resetTimer = timer;
+        retryReset = true;
+        clearResetTimer();
       }
     } else {
-      consecutiveSuccesses += 1;
-      retryReset = consecutiveSuccesses === POLLING_RESET_THRESHOLD_SUCCESSES;
+      retry.recordSuccess();
+      if (retry.resetSatisfied && !resetReported) {
+        resetReported = true;
+        retryReset = true;
+      }
     }
     if (!reportedValid || wasInterrupted || retryReset || fallback.fdv1Fallback) {
       queue.put(valid(retryReset, fallback));
@@ -494,15 +514,16 @@ export function createLegacySynchronizer(
           }
           const fallback = dataFallback(data);
           let retryReset = false;
-          if (kind === 'streaming') {
-            retryReset = resetDue(monotonicNow());
-            if (retryReset) {
-              resetReported = true;
-              clearResetTimer();
-            }
+          if (kind === 'streaming' && retry.resetSatisfied && !resetReported) {
+            resetReported = true;
+            retryReset = true;
+            clearResetTimer();
           } else if (kind === 'polling' && data.countAsSuccessfulPoll) {
-            consecutiveSuccesses += 1;
-            retryReset = consecutiveSuccesses === POLLING_RESET_THRESHOLD_SUCCESSES;
+            retry.recordSuccess();
+            if (retry.resetSatisfied && !resetReported) {
+              resetReported = true;
+              retryReset = true;
+            }
           }
           queue.put(changeSet(data.payload, data.initMetadata, fallback, retryReset));
         },
@@ -518,24 +539,20 @@ export function createLegacySynchronizer(
               break;
             case subsystem.DataSourceState.Interrupted:
               if (error instanceof GoodbyeSignal) {
-                if (kind === 'streaming' && resetDue(monotonicNow())) {
+                if (kind === 'streaming' && retry.resetSatisfied && !resetReported) {
                   queue.put(valid(true));
                 }
                 // A disconnect breaks a healthy streak. The next successful
                 // poll or healthy stream starts a new one and reports it.
                 reportedValid = false;
-                consecutiveSuccesses = 0;
-                resetReported = false;
-                clearResetTimer();
+                clearHealthyStreak(true);
                 queue.put(goodbye(error.reason, NO_FALLBACK));
                 break;
               }
               wasInterrupted = true;
-              consecutiveSuccesses = 0;
               {
-                const due = kind === 'streaming' && resetDue(monotonicNow());
-                resetReported = false;
-                clearResetTimer();
+                const due = kind === 'streaming' && retry.resetSatisfied && !resetReported;
+                clearHealthyStreak(ownsRetryState);
                 queue.put(
                   interrupted(
                     error ? errorInfoFromError(error) : undefined,
@@ -548,7 +565,7 @@ export function createLegacySynchronizer(
               }
               break;
             case subsystem.DataSourceState.Closed: {
-              if (kind === 'streaming' && resetDue(monotonicNow())) {
+              if (kind === 'streaming' && retry.resetSatisfied && !resetReported) {
                 queue.put(valid(true));
               }
               clearResetTimer();
@@ -570,7 +587,7 @@ export function createLegacySynchronizer(
               if (kind === 'streaming') {
                 // A reset that fell due before the reopen is still reported.
                 // The new connection then starts a new health window.
-                if (resetDue(monotonicNow())) {
+                if (retry.resetSatisfied && !resetReported) {
                   queue.put(valid(true));
                 }
                 clearResetTimer();

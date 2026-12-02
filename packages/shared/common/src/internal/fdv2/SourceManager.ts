@@ -1,7 +1,14 @@
-import type { LDLogger } from '../../api/logging/LDLogger';
+import type { LDLogger } from '../../api';
 import type { Initializer, InitializerFactory } from './Initializer';
+import { failoverDelayMs, parkDelayMs } from './Retry';
 import type { Synchronizer } from './Synchronizer';
 import type { SynchronizerSlot } from './SynchronizerSlot';
+
+export interface SourceManagerOptions {
+  now?: () => number;
+  random?: () => number;
+  logger?: LDLogger;
+}
 
 export interface SourceManager {
   readonly currentName: string | undefined;
@@ -11,6 +18,12 @@ export interface SourceManager {
   getNextInitializer(): Initializer | undefined;
   getNextSynchronizer(): Synchronizer | undefined;
   selectPreferredSynchronizer(): Synchronizer | undefined;
+  /** Parks the current synchronizer and returns the applied delay in ms. */
+  parkCurrentSynchronizer(): number;
+  resetCurrentParkCount(): void;
+  earliestUnpark(): number | undefined;
+  failoverDelay(): number;
+  unparkExpired(): void;
   blockCurrentSynchronizer(): void;
   hasMorePreferredEligible(): boolean;
   fdv1Fallback(): void;
@@ -22,8 +35,11 @@ export function createSourceManager(
   initializerFactories: InitializerFactory[],
   synchronizerSlots: SynchronizerSlot[],
   selectorGetter: () => string | undefined,
-  logger?: LDLogger,
+  options: SourceManagerOptions = {},
 ): SourceManager {
+  const now = options.now ?? Date.now;
+  const random = options.random ?? Math.random;
+  const logger = options.logger;
   const slots: SynchronizerSlot[] = [...synchronizerSlots];
   let initializerIndex = -1;
   let currentIndex = -1;
@@ -56,14 +72,36 @@ export function createSourceManager(
     }
   }
 
+  function unparkExpired(): void {
+    slots.forEach((slot) => {
+      if (slot.parkedUntil !== undefined && now() >= slot.parkedUntil) {
+        slot.parkedUntil = undefined;
+        if (slot.state !== 'blocked') {
+          logger?.info(`Synchronizer '${slot.factory.name}' is eligible to run again.`);
+        }
+      }
+    });
+  }
+
+  // A parked slot holds a deadline, not a timer. Every check compares against
+  // now(), so unparking needs no scheduled wakeups.
+  function isParked(slot: SynchronizerSlot): boolean {
+    return slot.parkedUntil !== undefined && now() < slot.parkedUntil;
+  }
+
+  function isEligible(slot: SynchronizerSlot): boolean {
+    return slot.state !== 'blocked' && !isParked(slot);
+  }
+
   function getNextSynchronizer(): Synchronizer | undefined {
     if (closed || slots.length === 0) {
       return undefined;
     }
+    unparkExpired();
     for (let visited = 0; visited < slots.length; visited += 1) {
       const index = (currentIndex + 1 + visited) % slots.length;
       const slot = slots[index];
-      if (slot.state === 'blocked') {
+      if (!isEligible(slot)) {
         continue;
       }
       closeActive();
@@ -92,7 +130,8 @@ export function createSourceManager(
     },
 
     get eligibleCount(): number {
-      return slots.filter((slot) => slot.state !== 'blocked').length;
+      unparkExpired();
+      return slots.filter(isEligible).length;
     },
 
     get hasFDv1Fallback(): boolean {
@@ -126,6 +165,38 @@ export function createSourceManager(
       return getNextSynchronizer();
     },
 
+    parkCurrentSynchronizer(): number {
+      const slot = slots[currentIndex];
+      if (!slot) {
+        throw new Error('No current synchronizer to park.');
+      }
+      slot.parkCount = (slot.parkCount ?? 0) + 1;
+      const delayMs = parkDelayMs(slot.parkCount, random);
+      slot.parkedUntil = now() + delayMs;
+      return delayMs;
+    },
+
+    resetCurrentParkCount(): void {
+      const slot = slots[currentIndex];
+      if (slot) {
+        slot.parkCount = 0;
+      }
+    },
+
+    earliestUnpark(): number | undefined {
+      unparkExpired();
+      const times = slots
+        .filter((slot) => slot.state !== 'blocked' && isParked(slot))
+        .map((slot) => slot.parkedUntil!);
+      return times.length > 0 ? Math.min(...times) : undefined;
+    },
+
+    failoverDelay(): number {
+      return failoverDelayMs(random);
+    },
+
+    unparkExpired,
+
     blockCurrentSynchronizer(): void {
       const slot = slots[currentIndex];
       if (slot) {
@@ -133,11 +204,13 @@ export function createSourceManager(
       }
     },
 
+    // Preferred sources are the slots ordered before the current one.
     hasMorePreferredEligible(): boolean {
       if (currentIndex < 0) {
         return false;
       }
-      return slots.slice(0, currentIndex).some((slot) => slot.state !== 'blocked');
+      unparkExpired();
+      return slots.slice(0, currentIndex).some(isEligible);
     },
 
     fdv1Fallback(): void {
