@@ -377,6 +377,16 @@ describe('given prerequisite trees', () => {
         },
       },
       {
+        name: 'a marked segment that itself throws',
+        flags: { a: flag('a', ['b']), b: segFlag('b', ['s']) },
+        segments: { s: { key: 's', version: 1, rules: [] } },
+        marks: { segments: ['s'] },
+        expected: true,
+        malform: (data: FlagsAndSegments) => {
+          data.segments.s.rules = [null as any];
+        },
+      },
+      {
         name: 'a segment read before a sibling prerequisite throws',
         flags: {
           a: flag('a', ['b', 'c']),
@@ -429,7 +439,7 @@ describe('given prerequisite trees', () => {
       { ...row, store: 'async', async: true },
     ]),
   )(
-    'the error result of $name has marking $expected with a $store store',
+    'returns the error result of $name with marking $expected using a $store store',
     async ({ flags, segments, marks, expected, malform, async }) => {
       const { data, evaluator } = setup(flags, segments, marks, {}, 'HEALTHY', async);
       malform(data);
