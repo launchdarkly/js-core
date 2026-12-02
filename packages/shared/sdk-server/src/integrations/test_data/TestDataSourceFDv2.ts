@@ -36,6 +36,12 @@ export default class TestDataSourceFDv2
 
   private _dataCallback?: (basis: boolean, data: any) => void;
 
+  private _initialFullPending = false;
+
+  private _deliveredUpdateChangeSets = 0;
+
+  private _pendingUpdateResolvers: Array<() => void> = [];
+
   /**
    * @param _role How the data system uses this source.
    * @param _makeFullPayload Makes a full payload of the current test data.
@@ -66,6 +72,7 @@ export default class TestDataSourceFDv2
     }
 
     this._dataCallback = dataCallback;
+    this._initialFullPending = true;
     this._onStart(this);
     statusCallback(subsystem.DataSourceState.Valid);
     this._sendFullPayload(dataCallback);
@@ -79,14 +86,33 @@ export default class TestDataSourceFDv2
   }
 
   /**
-   * Sends a change payload to the data system. A change payload is not a basis.
+   * Sends a change payload to the data system and resolves when the
+   * orchestrator has applied it. A change payload is not a basis.
    */
-  sendPayload(payload: internal.Payload): void {
-    this._dataCallback?.(false, { payload });
+  sendPayload(payload: internal.Payload): Promise<void> {
+    if (!this._dataCallback) {
+      return Promise.resolve();
+    }
+    if (!this._orchestratorSynchronizer) {
+      this._dataCallback(false, { payload });
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      this._pendingUpdateResolvers.push(resolve);
+      this._dataCallback?.(false, { payload });
+    });
+  }
+
+  private _resolvePendingUpdates(): void {
+    const resolvers = this._pendingUpdateResolvers;
+    this._pendingUpdateResolvers = [];
+    this._deliveredUpdateChangeSets = 0;
+    resolvers.forEach((resolve) => resolve());
   }
 
   stop(): void {
     this._dataCallback = undefined;
+    this._resolvePendingUpdates();
     this._onStop(this);
   }
 
@@ -103,7 +129,22 @@ export default class TestDataSourceFDv2
       return Promise.reject(new Error('An initializer cannot produce a synchronizer stream.'));
     }
     this._orchestratorSynchronizer ??= createLegacySynchronizer(this, 'testData');
-    return this._orchestratorSynchronizer.next();
+    if (this._deliveredUpdateChangeSets > 0) {
+      const applied = this._pendingUpdateResolvers.splice(0, this._deliveredUpdateChangeSets);
+      this._deliveredUpdateChangeSets = 0;
+      applied.forEach((resolve) => resolve());
+    }
+    const result = this._orchestratorSynchronizer.next();
+    result.then((nextResult) => {
+      if (nextResult.type === 'changeSet') {
+        if (this._initialFullPending) {
+          this._initialFullPending = false;
+        } else {
+          this._deliveredUpdateChangeSets += 1;
+        }
+      }
+    });
+    return result;
   }
 
   close(): void {

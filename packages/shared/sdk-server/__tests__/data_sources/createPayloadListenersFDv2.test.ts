@@ -249,6 +249,22 @@ describe('createPayloadListenerFDv2', () => {
     expect(dataSourceUpdates.applyChanges).toHaveBeenCalledTimes(0);
   });
 
+  it('updates the selector for a delta with no updates', () => {
+    const listener = createPayloadListener(dataSourceUpdates, logger, initializedCallback);
+    listener({
+      ...changesTransferPayload,
+      payload: { ...changesTransferPayload.payload, updates: [] },
+    });
+
+    expect(dataSourceUpdates.applyChanges).toHaveBeenCalledWith(
+      false,
+      {},
+      expect.any(Function),
+      { environmentId: 'envId' },
+      'changes',
+    );
+  });
+
   test('calls initializedCallback when state is non-empty (initial)', () => {
     const listener = createPayloadListener(dataSourceUpdates, logger, initializedCallback);
     let capturedCallback: (() => void) | undefined;

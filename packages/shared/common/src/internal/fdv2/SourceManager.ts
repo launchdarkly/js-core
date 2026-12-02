@@ -70,6 +70,11 @@ export function createSourceManager(
       currentIndex = index;
       activeName = slot.factory.name;
       active = slot.factory.create(selectorGetter);
+      if (closed) {
+        closeActive();
+        currentIndex = -1;
+        return undefined;
+      }
       return active;
     }
     closeActive();
@@ -98,15 +103,19 @@ export function createSourceManager(
       if (closed) {
         return undefined;
       }
+      // A throwing close must not skip the next configured initializer.
+      closeActive();
       initializerIndex += 1;
       const factory = initializerFactories[initializerIndex];
       if (!factory) {
+        return undefined;
+      }
+      activeName = factory.name;
+      active = factory.create(selectorGetter);
+      if (closed) {
         closeActive();
         return undefined;
       }
-      closeActive();
-      activeName = factory.name;
-      active = factory.create(selectorGetter);
       return active;
     },
 

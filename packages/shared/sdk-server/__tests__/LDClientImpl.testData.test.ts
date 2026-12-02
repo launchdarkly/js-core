@@ -262,6 +262,34 @@ describe('given a platform with mock network requests', () => {
     },
   );
 
+  it('awaits FDv2 store application before TestData updates resolve', async () => {
+    const td = new TestData();
+    const entry = { type: 'testData' as const, testData: td };
+    const options: LDOptions = {
+      sendEvents: false,
+      dataSystem: {
+        dataSource: {
+          dataSourceOptionsType: 'custom',
+          initializers: [],
+          synchronizers: [entry],
+        },
+      },
+    };
+    client = new LDClientImpl('sdk-key', platform, options, makeCallbacks(false));
+    await client.waitForInitialization({ timeout: 10 });
+
+    await td.update(td.flag('flag-key').variationForAll(false));
+    expect(await client.variation('flag-key', context, true)).toBe(false);
+
+    await td.usePreconfiguredFlag({
+      key: 'flag-2',
+      on: true,
+      fallthrough: { variation: 0 },
+      variations: [true],
+    });
+    expect(await client.variation('flag-2', context, false)).toBe(true);
+  });
+
   it('clears the flag and segment namespaces of the persistent store when the test data is empty', async () => {
     // A persistent store that records the data of each init call.
     const initCalls: LDFeatureStoreDataStorage[] = [];

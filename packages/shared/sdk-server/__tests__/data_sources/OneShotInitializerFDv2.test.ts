@@ -188,7 +188,7 @@ describe('given a one shot initializer', () => {
     const result = await initializer.run();
 
     expect(result).toMatchObject({
-      state: 'terminal_error',
+      state: 'shutdown',
       failureClass: 'normal',
       serverDirectedDelay: 15000,
       errorInfo: expect.objectContaining({ statusCode: 503 }),
@@ -203,7 +203,7 @@ describe('given a one shot initializer', () => {
     const result = await initializer.run();
 
     expect(result).toMatchObject({
-      state: 'terminal_error',
+      state: 'shutdown',
       fdv1Fallback: true,
       serverDirectedDelay: 20000,
     });
@@ -233,6 +233,47 @@ describe('given a one shot initializer', () => {
     initializer.close();
   });
 
+  it('emits the fallback directive once for repeated errors', () => {
+    const body = JSON.stringify({
+      events: [
+        { event: 'payload-transferred', data: { state: 'a', version: 1 } },
+        { event: 'payload-transferred', data: { state: 'b', version: 2 } },
+      ],
+    });
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(undefined, body, { 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '60' }, true, 200),
+    );
+    const statusCallback = jest.fn();
+    initializer.start(jest.fn(), statusCallback);
+
+    const closedCalls = statusCallback.mock.calls.filter(
+      (call) => call[0] === subsystem.DataSourceState.Closed,
+    );
+    expect(closedCalls).toHaveLength(1);
+    expect(closedCalls[0][1]).toBeInstanceOf(LDFlagDeliveryFallbackError);
+  });
+
+  it('emits the fallback directive when a response carries no payload', async () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(
+        undefined,
+        JSON.stringify({ events: [] }),
+        { 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '60' },
+        true,
+        200,
+      ),
+    );
+
+    const result = await initializer.run();
+
+    expect(result).toMatchObject({
+      type: 'status',
+      state: 'shutdown',
+      fdv1Fallback: true,
+      fdv1FallbackTtlMs: 60000,
+    });
+  });
+
   it('keeps the HTTP status on a fallback error from the requestor', async () => {
     const error = new LDFlagDeliveryFallbackError(
       DataSourceErrorKind.ErrorResponse,
@@ -245,7 +286,7 @@ describe('given a one shot initializer', () => {
     const result = await initializer.run();
 
     expect(result).toMatchObject({
-      state: 'terminal_error',
+      state: 'shutdown',
       failureClass: 'unexpected',
       fdv1Fallback: true,
       fdv1FallbackTtlMs: 60000,
@@ -261,7 +302,7 @@ describe('given a one shot initializer', () => {
     const result = await initializer.run();
 
     expect(result).toMatchObject({
-      state: 'terminal_error',
+      state: 'shutdown',
       errorInfo: expect.objectContaining({ kind: DataSourceErrorKind.NetworkError }),
     });
   });
