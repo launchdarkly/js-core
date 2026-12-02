@@ -48,6 +48,13 @@ import type {
   Update,
 } from './protocolHandler';
 import type { Synchronizer, SynchronizerFactory } from './Synchronizer';
+import {
+  FAILOVER_BASE_DELAY_MS,
+  PARK_INITIAL_DELAY_MS,
+  PARK_MAX_DELAY_MS,
+  failoverDelayMs,
+  parkDelayMs,
+} from './Retry';
 
 export {
   changeSet,
@@ -59,11 +66,16 @@ export {
   errorInfoFromInvalidData,
   errorInfoFromNetworkError,
   errorInfoFromUnknown,
+  FAILOVER_BASE_DELAY_MS,
   FDv1PayloadAdaptor,
+  failoverDelayMs,
   goodbye,
   hasPayloadData,
   interrupted,
   NO_FALLBACK,
+  PARK_INITIAL_DELAY_MS,
+  PARK_MAX_DELAY_MS,
+  parkDelayMs,
   PayloadProcessor,
   PayloadStreamReader,
   readFallbackDirective,

@@ -593,6 +593,52 @@ describe('given a stream processor with mock event source', () => {
     });
   });
 
+  it('restarts a pull stream after malformed event data', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+    simulateEvents({
+      'server-intent': { data: '{"payloads": [invalid' },
+    });
+
+    await expect(pending).resolves.toMatchObject({ state: 'interrupted', failureClass: 'normal' });
+    const callsBeforeRestart = basicPlatform.requests.createEventSource.mock.calls.length;
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(basicPlatform.requests.createEventSource).toHaveBeenCalledTimes(callsBeforeRestart + 1);
+  });
+
+  it('injects source-owned retry timing in pull mode', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+
+    expect(mockEventSource.options.retryDelayStrategy).toBeDefined();
+    simulateError({ status: 500, message: 'retry' });
+    await expect(pending).resolves.toMatchObject({ state: 'interrupted', failureClass: 'normal' });
+    const delay = mockEventSource.options.retryDelayStrategy.nextRetryDelay(0);
+    expect(delay).toBeGreaterThan(500);
+    expect(delay).toBeLessThanOrEqual(1000);
+  });
+
   describe.each([400, 408, 429, 500, 503])('given recoverable http errors', (status) => {
     it(`continues retrying after error: ${status}`, () => {
       const startTime = Date.now();

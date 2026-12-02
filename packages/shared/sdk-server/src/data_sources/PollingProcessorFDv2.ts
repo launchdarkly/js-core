@@ -1,4 +1,7 @@
 import {
+  classifyHttpStatus,
+  createAfterConsecutiveSuccesses,
+  createRetryState,
   DataSourceErrorKind,
   httpErrorMessage,
   internal,
@@ -8,6 +11,7 @@ import {
   LDPollingError,
   subsystem as subsystemCommon,
 } from '@launchdarkly/js-sdk-common';
+import type { RetryState } from '@launchdarkly/js-sdk-common';
 
 import { Flag } from '../evaluation/data/Flag';
 import { Segment } from '../evaluation/data/Segment';
@@ -51,6 +55,9 @@ export default class PollingProcessorFDv2
 
   private _pullSynchronizer?: internal.Synchronizer;
 
+  private _pullMode = false;
+  private readonly _retryState: RetryState;
+
   private _statusCallback?: (status: subsystemCommon.DataSourceState, err?: any) => void;
 
   /**
@@ -66,7 +73,28 @@ export default class PollingProcessorFDv2
     private readonly _logger?: LDLogger,
     private readonly _processResponseAsFDv1: boolean = false,
     private readonly _pullSelectorGetter: () => string | undefined = () => undefined,
-  ) {}
+  ) {
+    this._retryState = createRetryState({
+      normalInitialDelayMs: 1000,
+      normalCeilingMs: 30000,
+      extendedInitialDelayMs: 300000,
+      extendedCeilingMs: 3600000,
+      resetPolicy: createAfterConsecutiveSuccesses(2),
+      operatingCadenceMs: 1000 * this._pollInterval,
+    });
+  }
+
+  private _scheduleNextPoll(
+    cadenceDelayMs: number,
+    dataCallback: (basis: boolean, data: any) => void,
+    statusCallback: (status: subsystemCommon.DataSourceState, err?: any) => void,
+    selectorGetter?: () => string | undefined,
+  ): void {
+    const delayMs = this._pullMode ? this._retryState.nextDelay : cadenceDelayMs;
+    this._timeoutHandle = setTimeout(() => {
+      this._poll(dataCallback, statusCallback, selectorGetter);
+    }, delayMs);
+  }
 
   private _poll(
     dataCallback: (basis: boolean, data: any) => void,
@@ -106,6 +134,11 @@ export default class PollingProcessorFDv2
 
       this._logger?.debug('Elapsed: %d ms, sleeping for %d ms', elapsed, sleepFor);
       if (err) {
+        if (this._pullMode) {
+          this._retryState.recordFailure(
+            typeof err.status === 'number' ? classifyHttpStatus(err.status) : 'normal',
+          );
+        }
         // The fallback directive can ride along on either an error or a successful response.
         // Honor it before any other error handling so we always switch to FDv1 when asked.
         if (fallbackToFDv1 || err instanceof LDFlagDeliveryFallbackError) {
@@ -133,9 +166,7 @@ export default class PollingProcessorFDv2
         statusCallback(subsystemCommon.DataSourceState.Interrupted);
         this._logger?.warn(message);
         // schedule poll
-        this._timeoutHandle = setTimeout(() => {
-          this._poll(dataCallback, statusCallback, selectorGetter);
-        }, sleepFor);
+        this._scheduleNextPoll(sleepFor, dataCallback, statusCallback, selectorGetter);
         return;
       }
 
@@ -210,6 +241,9 @@ export default class PollingProcessorFDv2
             return;
           }
 
+          if (this._pullMode) {
+            this._retryState.recordSuccess();
+          }
           statusCallback(subsystemCommon.DataSourceState.Valid);
         } catch {
           // We could not parse this JSON. Report the problem and fallthrough to
@@ -227,6 +261,9 @@ export default class PollingProcessorFDv2
             return;
           }
 
+          if (this._pullMode) {
+            this._retryState.recordFailure('normal');
+          }
           statusCallback(
             subsystemCommon.DataSourceState.Interrupted,
             new LDPollingError(
@@ -239,12 +276,28 @@ export default class PollingProcessorFDv2
         // 200/304 with no body but a fallback directive: emit the directive directly.
         emitFallback();
         return;
+      } else if (body === null) {
+        if (selectorGetter?.()) {
+          if (this._pullMode) {
+            this._retryState.recordSuccess();
+          }
+          statusCallback(subsystemCommon.DataSourceState.Valid);
+        } else {
+          if (this._pullMode) {
+            this._retryState.recordFailure('normal');
+          }
+          statusCallback(
+            subsystemCommon.DataSourceState.Interrupted,
+            new LDPollingError(
+              DataSourceErrorKind.InvalidData,
+              'Up-to-date response received without a basis',
+            ),
+          );
+        }
       }
 
       // schedule poll
-      this._timeoutHandle = setTimeout(() => {
-        this._poll(dataCallback, statusCallback, selectorGetter);
-      }, sleepFor);
+      this._scheduleNextPoll(sleepFor, dataCallback, statusCallback, selectorGetter);
     }, selectorAsQueryParams(selectorGetter?.()));
   }
 
@@ -269,6 +322,7 @@ export default class PollingProcessorFDv2
   }
 
   next(): Promise<internal.FDv2SourceResult> {
+    this._pullMode = true;
     this._pullSynchronizer ??= createLegacySynchronizer(this, 'polling', this._pullSelectorGetter);
     return this._pullSynchronizer.next();
   }

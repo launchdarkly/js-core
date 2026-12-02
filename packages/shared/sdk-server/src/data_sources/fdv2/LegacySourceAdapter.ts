@@ -15,16 +15,25 @@
  * directly.
  */
 
-import { internal, LDFlagDeliveryFallbackError, subsystem } from '@launchdarkly/js-sdk-common';
+import {
+  classifyHttpStatus,
+  classifyTransportFailure,
+  createAfterConsecutiveSuccesses,
+  forStreaming,
+  internal,
+  LDFlagDeliveryFallbackError,
+  subsystem,
+} from '@launchdarkly/js-sdk-common';
+import type { FailureKind, RetryState } from '@launchdarkly/js-sdk-common';
 
 const {
   changeSet,
   createAsyncQueue,
   errorInfoFromError,
+  errorInfoFromUnknown,
   interrupted,
   NO_FALLBACK,
   shutdown,
-  terminalError,
   valid,
 } = internal;
 
@@ -66,6 +75,12 @@ function errorFallback(error: Error): internal.FallbackDirective {
   );
 }
 
+function failureClassForError(error: Error): FailureKind {
+  const withStatus = error as Error & { status?: number; code?: number };
+  const status = withStatus.status ?? withStatus.code;
+  return typeof status === 'number' ? classifyHttpStatus(status) : classifyTransportFailure();
+}
+
 /**
  * Wraps a callback data source as a one-shot Initializer.
  *
@@ -80,6 +95,8 @@ export function createLegacyInitializer(source: subsystem.DataSource): Initializ
   let closeResolve: ((result: FDv2SourceResult) => void) | undefined;
   let closed = false;
   let started = false;
+  // Settled only by close(), so a run still waiting on the source settles at
+  // once when the orchestrator closes the initializer.
   const closedResult = new Promise<FDv2SourceResult>((resolve) => {
     closeResolve = resolve;
   });
@@ -143,14 +160,61 @@ export function createLegacySynchronizer(
   source: subsystem.DataSource,
   kind: LegacySynchronizerKind,
   selectorGetter: () => string | undefined = () => undefined,
+  streamRetryState: RetryState = forStreaming(1000),
 ): Synchronizer {
+  // The legacy source pushes results at will, but the synchronizer contract
+  // is pull-based. Results are buffered here until next() asks for them.
   const queue = createAsyncQueue<FDv2SourceResult>();
   let closeResolve: ((result: FDv2SourceResult) => void) | undefined;
+  // Settled only by close(), so a pending next() does not wait forever.
   const closedResult = new Promise<FDv2SourceResult>((resolve) => {
     closeResolve = resolve;
   });
   let started = false;
   let closed = false;
+  let restartTimeout: ReturnType<typeof setTimeout> | undefined;
+  const pollResetPolicy = createAfterConsecutiveSuccesses(2);
+  let pollResetEmitted = false;
+  let payloadSinceLastValid = false;
+  let streamHealthy = false;
+  let streamResetTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function noteFailure(): void {
+    pollResetPolicy.noteFailure();
+    pollResetEmitted = false;
+    payloadSinceLastValid = false;
+    streamHealthy = false;
+    if (streamResetTimer !== undefined) {
+      clearTimeout(streamResetTimer);
+      streamResetTimer = undefined;
+    }
+  }
+
+  function withPollReset(result: FDv2SourceResult): FDv2SourceResult {
+    pollResetPolicy.noteHealthy();
+    if (pollResetPolicy.isSatisfied() && !pollResetEmitted) {
+      pollResetEmitted = true;
+      return { ...result, retryReset: true };
+    }
+    return result;
+  }
+
+  function noteStreamValid(): void {
+    if (streamHealthy) {
+      return;
+    }
+    streamHealthy = true;
+    streamRetryState.recordSuccess();
+    // A healthy stream can run a minute without payloads. Record success and
+    // emit a retry reset so the backoff does not grow during quiet periods.
+    streamResetTimer = setTimeout(() => {
+      streamResetTimer = undefined;
+      if (!closed && streamHealthy) {
+        streamRetryState.recordSuccess();
+        queue.put(valid(true));
+      }
+    }, 60000);
+  }
 
   function start(): void {
     if (started || closed) {
@@ -160,7 +224,17 @@ export function createLegacySynchronizer(
     source.start(
       (_basis, data: LegacyData) => {
         if (!closed) {
-          queue.put(changeSet(data.payload, data.initMetadata, dataFallback(data)));
+          if (kind === 'polling') {
+            payloadSinceLastValid = true;
+            queue.put(
+              withPollReset(changeSet(data.payload, data.initMetadata, dataFallback(data))),
+            );
+          } else {
+            if (kind === 'streaming') {
+              noteStreamValid();
+            }
+            queue.put(changeSet(data.payload, data.initMetadata, dataFallback(data)));
+          }
         }
       },
       (state, error) => {
@@ -170,20 +244,46 @@ export function createLegacySynchronizer(
         switch (state) {
           case subsystem.DataSourceState.Valid:
             if (kind === 'polling') {
-              queue.put(valid());
+              // A delivered payload already proves health through its
+              // changeSet, so the matching Valid report is not queued.
+              if (payloadSinceLastValid) {
+                payloadSinceLastValid = false;
+              } else {
+                queue.put(withPollReset(valid()));
+              }
             }
             break;
           case subsystem.DataSourceState.Interrupted:
+            noteFailure();
+            // A streaming source that stopped itself (such as after a parse
+            // error) reports Interrupted with an error. Restart it after the
+            // retry delay; the queued interruption informs the orchestrator in
+            // the meantime.
+            if (kind === 'streaming' && error && restartTimeout === undefined) {
+              restartTimeout = setTimeout(() => {
+                restartTimeout = undefined;
+                started = false;
+                start();
+              }, streamRetryState.nextDelay);
+            }
             queue.put(
               interrupted(
                 error ? errorInfoFromError(error) : undefined,
                 error ? errorFallback(error) : NO_FALLBACK,
+                'normal',
               ),
             );
             break;
           case subsystem.DataSourceState.Closed:
+            noteFailure();
             queue.put(
-              error ? terminalError(errorInfoFromError(error), errorFallback(error)) : shutdown(),
+              interrupted(
+                error
+                  ? errorInfoFromError(error)
+                  : errorInfoFromUnknown('Synchronizer closed without a shutdown request.'),
+                error ? errorFallback(error) : NO_FALLBACK,
+                error ? failureClassForError(error) : 'unexpected',
+              ),
             );
             break;
           default:
@@ -208,6 +308,14 @@ export function createLegacySynchronizer(
         return;
       }
       closed = true;
+      if (restartTimeout !== undefined) {
+        clearTimeout(restartTimeout);
+        restartTimeout = undefined;
+      }
+      if (streamResetTimer !== undefined) {
+        clearTimeout(streamResetTimer);
+        streamResetTimer = undefined;
+      }
       source.stop();
       closeResolve?.(shutdown());
       closeResolve = undefined;

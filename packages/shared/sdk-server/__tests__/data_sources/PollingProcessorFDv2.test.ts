@@ -362,6 +362,95 @@ describe('given a polling processor', () => {
     expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
     processor.close();
   });
+
+  it('reports a no-change pull poll as valid when a basis was sent', async () => {
+    const requestor = {
+      requestAllData: jest.fn((cb) => cb(undefined, null, headers)),
+    };
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+      false,
+      () => 'selector-1',
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({ state: 'valid', retryReset: false });
+    processor.close();
+  });
+
+  it('reports a no-change response without a basis as a normal interruption', async () => {
+    const requestor = {
+      requestAllData: jest.fn((cb) => cb(undefined, null, headers)),
+    };
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({ state: 'interrupted', failureClass: 'normal' });
+    processor.close();
+  });
+
+  describe('with pull-mode retry scheduling', () => {
+    let pullProcessor: PollingProcessorFDv2;
+
+    afterEach(() => {
+      pullProcessor.close();
+      jest.useRealTimers();
+    });
+
+    it('uses normal-tier backoff with the poll cadence as a floor in pull mode', async () => {
+      jest.useFakeTimers();
+      const requestor = {
+        requestAllData: jest.fn((cb) => cb({ status: 503 }, undefined)),
+      };
+      pullProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        0.1,
+        new TestLogger(),
+      );
+      const first = await pullProcessor.next();
+      expect(first).toMatchObject({ state: 'interrupted', failureClass: 'normal' });
+      const second = pullProcessor.next();
+
+      await jest.advanceTimersByTimeAsync(100);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(900);
+      await second;
+
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+    });
+
+    it('holds the retry back until the poll cadence elapses when the cadence exceeds the backoff', async () => {
+      jest.useFakeTimers();
+      const requestor = {
+        requestAllData: jest.fn((cb) => cb({ status: 503 }, undefined)),
+      };
+      pullProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        2,
+        new TestLogger(),
+      );
+      const first = await pullProcessor.next();
+      expect(first).toMatchObject({ state: 'interrupted', failureClass: 'normal' });
+      const second = pullProcessor.next();
+
+      // The normal-tier backoff alone would retry within a second; the cadence floor of two
+      // seconds must hold it back past that window.
+      await jest.advanceTimersByTimeAsync(1500);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1000);
+      await second;
+
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+    });
+  });
 });
 
 describe('given a polling processor with a short poll duration', () => {
