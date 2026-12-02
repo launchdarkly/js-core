@@ -27,6 +27,7 @@ export interface SourceManager {
   blockCurrentSynchronizer(): void;
   hasMorePreferredEligible(): boolean;
   fdv1Fallback(): void;
+  fdv2Recovery(): void;
   closeActive(): void;
   close(): void;
 }
@@ -219,6 +220,14 @@ export function createSourceManager(
       });
       currentIndex = -1;
       closeActive();
+    },
+
+    fdv2Recovery(): void {
+      closeActive();
+      slots.forEach((slot) => {
+        slot.state = slot.isFDv1Fallback ? 'blocked' : 'available';
+      });
+      currentIndex = -1;
     },
 
     closeActive,

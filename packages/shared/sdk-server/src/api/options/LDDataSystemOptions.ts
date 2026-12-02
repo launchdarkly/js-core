@@ -74,7 +74,8 @@ export interface LDDataSystemOptions {
    * of the FDv2 initializer/synchronizer chain configured via {@link dataSource}.
    *
    * If omitted, the SDK uses sensible defaults derived from the rest of the configuration.
-   * If explicitly set to `null`, no FDv1 fallback synchronizer is configured.
+   * If explicitly set to `null`, no FDv1 fallback synchronizer is configured. A directive
+   * interrupts synchronization for its fallback TTL, then the SDK attempts FDv2 recovery.
    */
   fdv1Fallback?: FDv1FallbackConfiguration | null;
 

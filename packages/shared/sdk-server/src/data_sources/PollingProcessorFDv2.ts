@@ -24,7 +24,6 @@ import {
   createLegacySynchronizer,
   GoodbyeSignal,
   httpStatusOf,
-  readFallbackTtlMs,
   snapshotHttpError,
 } from './fdv2/LegacySourceAdapter';
 import Requestor from './Requestor';
@@ -136,12 +135,19 @@ export default class PollingProcessorFDv2
     const requestSelector = selectorGetter?.();
     this._logger?.debug('Polling LaunchDarkly for feature flag updates');
     this._requestor.requestAllData(
-      (err, body, headers, fallbackToFDv1, status) => {
+      (
+        err,
+        body,
+        headers,
+        fallbackToFDv1,
+        fallbackDirective: internal.FallbackDirective = { fdv1Fallback: false },
+        status,
+      ) => {
         if (this._stopped) {
           return;
         }
 
-        const fallbackTtlMs = fallbackToFDv1 ? readFallbackTtlMs(headers) : undefined;
+        const fallbackTtlMs = fallbackDirective.fdv1FallbackTtlMs;
         const headerDelay = readServerDirectedDelayMs(headers);
         const pollingError = err ? asPollingError(err, headerDelay) : undefined;
         const serverDirectedDelay = pollingError?.serverDirectedDelay ?? headerDelay;
@@ -163,8 +169,9 @@ export default class PollingProcessorFDv2
           this._retryState.recordFailure('normal');
         };
 
-        // Helper to emit the terminal FDv1 fallback signal. Callers must `return` after
-        // invoking this; no further poll is scheduled.
+        // Helper to emit the FDv1 fallback signal. Callers must `return` after
+        // invoking this; no further poll is scheduled unless the source is the
+        // FDv1 fallback synchronizer.
         const emitFallback = () => {
           const fallbackErr = fallbackError
             ? err
@@ -178,6 +185,12 @@ export default class PollingProcessorFDv2
                 serverDirectedDelay,
               );
           this._logger?.warn(fallbackErr.message);
+          // The FDv1 fallback source keeps polling when the directive repeats.
+          // An interruption refreshes the recovery deadline without stopping it.
+          if (this._processResponseAsFDv1) {
+            statusCallback(subsystemCommon.DataSourceState.Interrupted, fallbackErr);
+            return;
+          }
           statusCallback(subsystemCommon.DataSourceState.Closed, fallbackErr);
         };
 
@@ -215,12 +228,14 @@ export default class PollingProcessorFDv2
 
         this._logger?.debug('Elapsed: %d ms, sleeping for %d ms', elapsed, sleepFor);
         if (err) {
-          const status = error?.status ?? httpStatusOf(err);
+          const errorStatus = error?.status ?? httpStatusOf(err);
           if (serverDirectedDelay !== undefined) {
             this._retryState.applyServerDirectedRetry(serverDirectedDelay);
           }
           this._retryState.recordFailure(
-            status !== undefined ? classifyHttpStatus(status) : classifyTransportFailure(),
+            errorStatus !== undefined
+              ? classifyHttpStatus(errorStatus)
+              : classifyTransportFailure(),
           );
           // The fallback directive can ride along on either an error or a successful response.
           // Honor it before any other error handling so we always switch to FDv1 when asked.
@@ -233,7 +248,7 @@ export default class PollingProcessorFDv2
 
           const repeatedDirective = this._processResponseAsFDv1 && directive;
           const directiveTtlMs = fallbackTtlMs ?? (fallbackError ? fallbackTtlOf(err) : undefined);
-          if (status && !isHttpRecoverable(status)) {
+          if (errorStatus && !isHttpRecoverable(errorStatus)) {
             const message = httpErrorMessage(error!, 'polling request');
             this._logger?.error(message);
             statusCallback(
@@ -242,14 +257,14 @@ export default class PollingProcessorFDv2
                 ? new LDFlagDeliveryFallbackError(
                     DataSourceErrorKind.ErrorResponse,
                     message,
-                    status,
+                    errorStatus,
                     directiveTtlMs,
                     serverDirectedDelay,
                   )
                 : new LDPollingError(
                     DataSourceErrorKind.ErrorResponse,
                     message,
-                    status,
+                    errorStatus,
                     false,
                     serverDirectedDelay,
                   ),
@@ -269,7 +284,7 @@ export default class PollingProcessorFDv2
               ? new LDFlagDeliveryFallbackError(
                   DataSourceErrorKind.ErrorResponse,
                   message,
-                  status,
+                  errorStatus,
                   directiveTtlMs,
                   serverDirectedDelay,
                 )
@@ -288,12 +303,14 @@ export default class PollingProcessorFDv2
         const initMetadata = internal.initMetadataFromHeaders(headers);
 
         if (body) {
+          // One actionable protocol error anywhere in the response makes the
+          // whole poll a failure. Payload delivery and the Valid report are
+          // suppressed for the entire response: there is no per-event rollback,
+          // so a partially applied response would leave the store with mixed
+          // data.
+          let hadActionableError = false;
+          const deliveredPayloads: { payload: internal.Payload; data: any }[] = [];
           try {
-            // A response can both deliver a payload and fail, and each outcome
-            // controls a different status report.
-            let payloadFailed = false;
-            let producedPayload = false;
-            let missingBasis = false;
             const payloadProcessor = new internal.PayloadProcessor(
               {
                 flag: (flag: Flag) => {
@@ -306,7 +323,7 @@ export default class PollingProcessorFDv2
                 },
               },
               (errorKind: DataSourceErrorKind, message: string) => {
-                payloadFailed = true;
+                hadActionableError = true;
                 // A per-event error can fire while the fallback directive is in flight.
                 // Report the directive through the LDFlagDeliveryFallbackError path so the
                 // orchestrator still engages FDv1. An ordinary failure result would let the
@@ -324,10 +341,10 @@ export default class PollingProcessorFDv2
               this._logger,
             );
 
-            // A goodbye or server error is not a successful poll, so the Valid
-            // report is suppressed for it.
+            // A goodbye or server error is not a successful poll, so payload
+            // delivery and the Valid report are suppressed for it.
             payloadProcessor.addGoodbyeListener((reason) => {
-              payloadFailed = true;
+              hadActionableError = true;
               if (fallbackToFDv1 && !this._processResponseAsFDv1) {
                 emitFallback();
                 return;
@@ -338,7 +355,7 @@ export default class PollingProcessorFDv2
               );
             });
             payloadProcessor.addServerErrorListener((_id, reason) => {
-              payloadFailed = true;
+              hadActionableError = true;
               if (fallbackToFDv1 && !this._processResponseAsFDv1) {
                 emitFallback();
                 return;
@@ -359,16 +376,9 @@ export default class PollingProcessorFDv2
             // A 200 response can carry a valid payload and the fallback directive together.
             // The directive must be delivered with the payload. Attach a fallbackToFDv1
             // marker to the data object so the orchestrator switches to FDv1 after it applies
-            // the payload.
+            // the payload. The payload is buffered behind the poll's health outcome, so a
+            // trailing actionable error suppresses it entirely.
             payloadProcessor.addPayloadListener((payload) => {
-              producedPayload = true;
-              if (payload.type === 'full') {
-                hasBasis = !!payload.state;
-              } else if (!hasBasis) {
-                // A delta or up-to-date response without a basis is rejected by
-                // the orchestrator. Do not count it as a successful poll.
-                missingBasis = true;
-              }
               const data: {
                 initMetadata: any;
                 payload: any;
@@ -387,7 +397,7 @@ export default class PollingProcessorFDv2
                 }
                 this._logger?.warn(`Response header indicates to fallback to FDv1`);
               }
-              dataCallback(payload.type === 'full' && !!payload.state, data);
+              deliveredPayloads.push({ payload, data });
             });
 
             this._logger?.debug(`Got body: ${body}`);
@@ -402,56 +412,76 @@ export default class PollingProcessorFDv2
               processFDv1FlagsAndSegments(payloadProcessor, parsed);
             }
 
-            // When a payload carried the fallback directive, the orchestrator takes
-            // over the transition. Skip the Valid status report and the next-poll
-            // scheduling in that case. A response with no payload carries no
-            // directive on the data callback, so emit the directive directly. The
-            // FDv1 fallback source ignores the directive and keeps polling.
-            if (fallbackToFDv1 && !this._processResponseAsFDv1) {
-              if (!producedPayload && !payloadFailed) {
-                emitFallback();
-              }
-              return;
-            }
-
-            // A payload that failed to process, or a response that produced no
-            // payload at all, is not a successful poll. Do not report Valid, and
-            // drop the cached response so the next poll refetches a body that
-            // was never applied.
-            if (payloadFailed || !producedPayload) {
+            if (hadActionableError) {
+              // The error handler already routed the interruption or the fallback signal;
+              // buffered payloads stay suppressed. The body was never applied, so drop the
+              // cached response and refetch.
               this._requestor.invalidateETagCache();
-              if (!payloadFailed) {
-                recordPollFailure();
-                statusCallback(
-                  subsystemCommon.DataSourceState.Interrupted,
-                  new LDPollingError(
-                    DataSourceErrorKind.InvalidData,
-                    'Polling response contained no payload.',
-                    undefined,
-                    true,
-                    serverDirectedDelay,
-                  ),
-                );
+            } else if (deliveredPayloads.length === 0) {
+              if (fallbackToFDv1) {
+                // A zero-payload response has no data callback to carry the directive, so
+                // surface it explicitly.
+                emitFallback();
+                // A repeated directive must not stop the FDv1 fallback source
+                // from polling; there is no HTTP error to park on here.
+                if (this._processResponseAsFDv1) {
+                  this._scheduleNextPoll(sleepFor, dataCallback, statusCallback, selectorGetter);
+                }
+                return;
               }
-            } else if (missingBasis) {
+              // A response that produced no payload at all is not a successful
+              // poll. Do not report Valid, and drop the cached response so the
+              // next poll refetches a body that was never applied.
               this._requestor.invalidateETagCache();
               recordPollFailure();
               statusCallback(
                 subsystemCommon.DataSourceState.Interrupted,
                 bodyFailure(
                   DataSourceErrorKind.InvalidData,
-                  'Received a delta or up-to-date response without a basis.',
+                  'Polling response contained no payload.',
                 ),
               );
             } else {
-              reportValid();
+              let missingBasis = false;
+              deliveredPayloads.forEach(({ payload, data }) => {
+                if (payload.type === 'full') {
+                  hasBasis = !!payload.state;
+                } else if (!hasBasis) {
+                  // A delta or up-to-date response without a basis is rejected by
+                  // the orchestrator. Do not count it as a successful poll.
+                  missingBasis = true;
+                }
+                dataCallback(payload.type === 'full' && !!payload.state, data);
+              });
+
+              // When a payload carried the fallback directive, the orchestrator takes
+              // over the transition. Skip the Valid status report and the next-poll
+              // scheduling in that case. The FDv1 fallback source ignores the
+              // directive and keeps polling.
+              if (fallbackToFDv1 && !this._processResponseAsFDv1) {
+                return;
+              }
+
+              if (missingBasis) {
+                this._requestor.invalidateETagCache();
+                recordPollFailure();
+                statusCallback(
+                  subsystemCommon.DataSourceState.Interrupted,
+                  bodyFailure(
+                    DataSourceErrorKind.InvalidData,
+                    'Received a delta or up-to-date response without a basis.',
+                  ),
+                );
+              } else {
+                reportValid();
+              }
             }
           } catch {
             // The body could not be parsed, so it was never applied. Drop the
             // cached response so the next poll refetches it instead of
             // revalidating it.
             this._requestor.invalidateETagCache();
-            // We could not parse this JSON. Report the problem and fallthrough to
+            // We could not parse this JSON. Report the problem and fall through to
             // start another poll.
             this._logger?.error('Response contained invalid data');
             this._logger?.debug(`${err} - Body follows: ${body}`);

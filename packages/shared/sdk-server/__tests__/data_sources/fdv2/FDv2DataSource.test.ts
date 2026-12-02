@@ -248,11 +248,18 @@ it('notifies when a directed fallback has no FDv1 fallback', async () => {
     logger,
   });
 
-  await source.start(jest.fn(), jest.fn(), () => undefined);
-
-  expect(onUnrecoverableError).toHaveBeenCalledWith(
-    expect.objectContaining({ message: 'Initializer response was not a full basis.' }),
-  );
+  jest.useFakeTimers();
+  try {
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(onUnrecoverableError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Initializer response was not a full basis.' }),
+    );
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('notifies when a synchronizer-directed fallback has no FDv1 fallback', async () => {
@@ -271,13 +278,21 @@ it('notifies when a synchronizer-directed fallback has no FDv1 fallback', async 
     logger,
   });
 
-  await source.start(jest.fn(), jest.fn(), () => undefined);
-
-  expect(onUnrecoverableError).toHaveBeenCalledWith(
-    expect.objectContaining({
-      message: 'The server directed FDv1 fallback and no FDv1 fallback synchronizer is configured.',
-    }),
-  );
+  jest.useFakeTimers();
+  try {
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(onUnrecoverableError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message:
+          'The server directed FDv1 fallback and no FDv1 fallback synchronizer is configured.',
+      }),
+    );
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('fails over when a synchronizer next() rejects', async () => {
@@ -887,12 +902,19 @@ it('preserves the invalid-initializer error when a directive has no FDv1 fallbac
     logger,
   });
 
-  await source.start(jest.fn(), statusCallback, () => undefined);
-
-  expect(statusCallback).toHaveBeenLastCalledWith(
-    subsystem.DataSourceState.Interrupted,
-    expect.objectContaining({ message: 'Initializer response was not a full basis.' }),
-  );
+  jest.useFakeTimers();
+  try {
+    const running = source.start(jest.fn(), statusCallback, () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(statusCallback).toHaveBeenLastCalledWith(
+      subsystem.DataSourceState.Interrupted,
+      expect.objectContaining({ message: 'Initializer response was not a full basis.' }),
+    );
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('preserves the basis-less delta error when a directive has no FDv1 fallback', async () => {
@@ -911,14 +933,21 @@ it('preserves the basis-less delta error when a directive has no FDv1 fallback',
     logger,
   });
 
-  await source.start(jest.fn(), statusCallback, () => undefined);
-
-  expect(statusCallback).toHaveBeenLastCalledWith(
-    subsystem.DataSourceState.Interrupted,
-    expect.objectContaining({
-      message: 'Received a delta or up-to-date response without a basis.',
-    }),
-  );
+  jest.useFakeTimers();
+  try {
+    const running = source.start(jest.fn(), statusCallback, () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(statusCallback).toHaveBeenLastCalledWith(
+      subsystem.DataSourceState.Interrupted,
+      expect.objectContaining({
+        message: 'Received a delta or up-to-date response without a basis.',
+      }),
+    );
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('requires a new valid interval for recovery after a goodbye', async () => {
@@ -1937,19 +1966,27 @@ it('reports interrupted instead of closing when a directive has no FDv1 fallback
     logger,
   });
 
-  // The directive halts FDv2 with no FDv1 fallback configured. The run ends
-  // with an interrupted status that preserves the originating error, not a
-  // terminal closure.
-  await source.start(jest.fn(), statusCallback, () => undefined);
+  // The directive halts FDv2 with no FDv1 fallback configured. The source
+  // reports an interrupted status that preserves the originating error while
+  // it waits for the fallback TTL to elapse, not a terminal closure.
+  jest.useFakeTimers();
+  try {
+    const running = source.start(jest.fn(), statusCallback, () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
 
-  expect(statusCallback).toHaveBeenLastCalledWith(
-    subsystem.DataSourceState.Interrupted,
-    expect.objectContaining({ message: 'rejected' }),
-  );
-  expect(statusCallback).not.toHaveBeenCalledWith(
-    subsystem.DataSourceState.Closed,
-    expect.anything(),
-  );
+    expect(statusCallback).toHaveBeenLastCalledWith(
+      subsystem.DataSourceState.Interrupted,
+      expect.objectContaining({ message: 'rejected' }),
+    );
+    expect(statusCallback).not.toHaveBeenCalledWith(
+      subsystem.DataSourceState.Closed,
+      expect.anything(),
+    );
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('treats an initializer shutdown as exhaustion for readiness', async () => {
@@ -2131,13 +2168,23 @@ it('reports interrupted when an initializer-only chain receives a directive with
     logger,
   });
 
-  await source.start(jest.fn(), statusCallback, () => undefined);
-
-  expect(statusCallback).toHaveBeenLastCalledWith(subsystem.DataSourceState.Interrupted, undefined);
-  expect(statusCallback).not.toHaveBeenCalledWith(
-    subsystem.DataSourceState.Closed,
-    expect.anything(),
-  );
+  jest.useFakeTimers();
+  try {
+    const running = source.start(jest.fn(), statusCallback, () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(statusCallback).toHaveBeenLastCalledWith(
+      subsystem.DataSourceState.Interrupted,
+      undefined,
+    );
+    expect(statusCallback).not.toHaveBeenCalledWith(
+      subsystem.DataSourceState.Closed,
+      expect.anything(),
+    );
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('closes the active synchronizer when the data callback throws', async () => {
@@ -2718,11 +2765,19 @@ it('reports a directed terminal error once when no FDv1 fallback is configured',
     logger,
   });
 
-  await source.start(jest.fn(), jest.fn(), () => undefined);
-  expect(onSourceError).not.toHaveBeenCalled();
-  expect(onUnrecoverableError).toHaveBeenCalledWith(
-    expect.objectContaining({ message: 'terminal' }),
-  );
+  jest.useFakeTimers();
+  try {
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(onSourceError).not.toHaveBeenCalled();
+    expect(onUnrecoverableError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'terminal' }),
+    );
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('continues failover when onSourceError throws', async () => {
@@ -2841,11 +2896,19 @@ it('reports a directed initializer terminal error once when no FDv1 fallback is 
     logger,
   });
 
-  await source.start(jest.fn(), jest.fn(), () => undefined);
-  expect(onSourceError).not.toHaveBeenCalled();
-  expect(onUnrecoverableError).toHaveBeenCalledWith(
-    expect.objectContaining({ message: 'terminal' }),
-  );
+  jest.useFakeTimers();
+  try {
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(onSourceError).not.toHaveBeenCalled();
+    expect(onUnrecoverableError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'terminal' }),
+    );
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('restarts immediately after stop without awaiting the previous run', async () => {

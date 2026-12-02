@@ -220,6 +220,66 @@ describe('given a one shot initializer', () => {
     expect(lastCall[1].serverDirectedDelay).toEqual(4000);
   });
 
+  // A valid body that produces zero payloads has no data callback to carry the directive,
+  // so the fallback must surface as a fallback-marked terminal result instead of the plain
+  // shutdown that would send the orchestrator to the ordinary synchronizers.
+  it('signals fallback when a zero-payload body carries the directive', async () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(undefined, '{"events":[]}', undefined, true, {
+        fdv1Fallback: true,
+        fdv1FallbackTtlMs: 60000,
+      }),
+    );
+
+    const result = await initializer.run();
+
+    expect(result).toMatchObject({
+      type: 'status',
+      state: 'shutdown',
+      fdv1Fallback: true,
+      fdv1FallbackTtlMs: 60000,
+    });
+    initializer.close();
+  });
+
+  // The one-shot buffers payloads like the polling listener. A trailing actionable error
+  // in the same response must retract the payloads so the initializer does not settle
+  // with data from a protocol-errored response.
+  it('resolves interrupted without applying data when a trailing event is an actionable error', async () => {
+    const trailingErrorEvents = {
+      events: [
+        {
+          event: 'server-intent',
+          data: { payloads: [{ intentCode: 'xfer-full', id: 'mockId' }] },
+        },
+        {
+          event: 'put-object',
+          data: {
+            kind: 'flag',
+            key: 'flagA',
+            version: 123,
+            object: { objectFieldA: 'objectValueA' },
+          },
+        },
+        {
+          event: 'payload-transferred',
+          data: { state: 'mockState', version: 1 },
+        },
+        // An empty payloads array is an actionable MISSING_PAYLOAD error.
+        {
+          event: 'server-intent',
+          data: { payloads: [] },
+        },
+      ],
+    };
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, JSON.stringify(trailingErrorEvents)));
+
+    const result = await initializer.run();
+
+    expect(result).toMatchObject({ type: 'status', state: 'interrupted' });
+    initializer.close();
+  });
+
   it('returns the fetched payload from the orchestrator initializer', async () => {
     requestor.requestAllData = jest.fn((cb) => cb(undefined, jsonData));
 
@@ -241,7 +301,10 @@ describe('given a one shot initializer', () => {
       ],
     });
     requestor.requestAllData = jest.fn((cb) =>
-      cb(undefined, body, { 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '60' }, true, 200),
+      cb(undefined, body, { 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '60' }, true, {
+        fdv1Fallback: true,
+        fdv1FallbackTtlMs: 60000,
+      }),
     );
     const statusCallback = jest.fn();
     initializer.start(jest.fn(), statusCallback);
@@ -260,7 +323,7 @@ describe('given a one shot initializer', () => {
         JSON.stringify({ events: [] }),
         { 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '60' },
         true,
-        200,
+        { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 },
       ),
     );
 
@@ -281,7 +344,9 @@ describe('given a one shot initializer', () => {
       401,
       60000,
     );
-    requestor.requestAllData = jest.fn((cb) => cb(error, undefined, {}, true, 401));
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(error, undefined, {}, true, { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 }, 401),
+    );
 
     const result = await initializer.run();
 
@@ -314,5 +379,19 @@ describe('given a one shot initializer', () => {
 
     await expect(initializer.run()).resolves.toMatchObject({ state: 'shutdown' });
     expect(requestor.requestAllData).not.toHaveBeenCalled();
+  });
+
+  it('returns the server TTL with a payload directive', async () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(undefined, jsonData, undefined, true, {
+        fdv1Fallback: true,
+        fdv1FallbackTtlMs: 60000,
+      }),
+    );
+
+    const result = await initializer.run();
+
+    expect(result).toMatchObject({ fdv1Fallback: true, fdv1FallbackTtlMs: 60000 });
+    initializer.close();
   });
 });

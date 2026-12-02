@@ -523,3 +523,88 @@ it('uses the jittered failover delay', () => {
   expect(manager.failoverDelay()).toBe(750);
   manager.close();
 });
+
+it('allows an FDv2 park to elapse during directed fallback', () => {
+  let nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [
+      {
+        factory: synchronizerFactory('primary'),
+        isFDv1Fallback: false,
+        state: 'available' as const,
+      },
+      { factory: synchronizerFactory('fdv1'), isFDv1Fallback: true, state: 'blocked' as const },
+    ],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  manager.fdv1Fallback();
+  nowMs = 300000;
+
+  manager.fdv2Recovery();
+  expect(manager.selectPreferredSynchronizer()).toBeDefined();
+
+  expect(manager.currentName).toBe('primary');
+  manager.close();
+});
+
+it('keeps a still-parked FDv2 source parked after the TTL recovery', () => {
+  let nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [
+      {
+        factory: synchronizerFactory('primary'),
+        isFDv1Fallback: false,
+        state: 'available' as const,
+      },
+      { factory: synchronizerFactory('fdv1'), isFDv1Fallback: true, state: 'blocked' as const },
+    ],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  manager.fdv1Fallback();
+  nowMs = 60000;
+
+  manager.fdv2Recovery();
+
+  expect(manager.getNextSynchronizer()).toBeUndefined();
+  expect(manager.earliestUnpark()).toBe(300000);
+  manager.close();
+});
+
+it('restores FDv2 preference order without resetting park counts', () => {
+  let nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [
+      {
+        factory: synchronizerFactory('primary'),
+        isFDv1Fallback: false,
+        state: 'available' as const,
+      },
+      {
+        factory: synchronizerFactory('fallback'),
+        isFDv1Fallback: false,
+        state: 'available' as const,
+      },
+      { factory: synchronizerFactory('fdv1'), isFDv1Fallback: true, state: 'blocked' as const },
+    ],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  manager.fdv1Fallback();
+  nowMs = 300000;
+  manager.fdv2Recovery();
+  manager.selectPreferredSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer()).toBe(600000);
+  manager.close();
+});

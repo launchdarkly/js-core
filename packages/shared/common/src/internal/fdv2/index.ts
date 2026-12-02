@@ -15,6 +15,8 @@ import {
 } from './fallbackDirective';
 import type { FallbackDirective } from './fallbackDirective';
 import { fdv1PayloadAdaptor as FDv1PayloadAdaptor } from './FDv1PayloadAdaptor';
+import { createFDv2RecoveryTimer } from './FDv2RecoveryTimer';
+import type { FDv2RecoveryTimer } from './FDv2RecoveryTimer';
 import {
   changeSet,
   errorInfoFromError,
@@ -72,6 +74,7 @@ export {
   changeSet,
   createAsyncQueue,
   createConditionTracker,
+  createFDv2RecoveryTimer,
   createProtocolHandler,
   createSourceManager,
   createSynchronizerSlot,
@@ -116,6 +119,7 @@ export type {
   FailureClass,
   FallbackDirective,
   FDv2Event,
+  FDv2RecoveryTimer,
   FDv2EventsCollection,
   FDv2SourceResult,
   Initializer,
