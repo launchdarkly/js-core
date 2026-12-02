@@ -349,6 +349,19 @@ describe('given a polling processor', () => {
       { key: 'basis', value: 'mockSelector' },
     ]);
   });
+
+  it('returns a polling response through the pull synchronizer', async () => {
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, fdv2JsonData, headers));
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'full', state: 'mockState' },
+    });
+    expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+    processor.close();
+  });
 });
 
 describe('given a polling processor with a short poll duration', () => {

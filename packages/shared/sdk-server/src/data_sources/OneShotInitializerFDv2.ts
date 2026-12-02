@@ -11,13 +11,17 @@ import {
 import { Flag } from '../evaluation/data/Flag';
 import { Segment } from '../evaluation/data/Segment';
 import { processFlag, processSegment } from '../store/serialization';
+import { createLegacyInitializer } from './fdv2/LegacySourceAdapter';
 import Requestor from './Requestor';
 
 /**
  * @internal
  */
-export default class OneShotInitializerFDv2 implements subsystemCommon.DataSource {
+export default class OneShotInitializerFDv2
+  implements subsystemCommon.DataSource, internal.Initializer
+{
   private _stopped = false;
+  private _pullInitializer?: internal.Initializer;
 
   constructor(
     private readonly _requestor: Requestor,
@@ -162,5 +166,18 @@ export default class OneShotInitializerFDv2 implements subsystemCommon.DataSourc
 
   stop() {
     this._stopped = true;
+  }
+
+  run(): Promise<internal.FDv2SourceResult> {
+    this._pullInitializer ??= createLegacyInitializer(this);
+    return this._pullInitializer.run();
+  }
+
+  close(): void {
+    if (this._pullInitializer) {
+      this._pullInitializer.close();
+    } else {
+      this.stop();
+    }
   }
 }

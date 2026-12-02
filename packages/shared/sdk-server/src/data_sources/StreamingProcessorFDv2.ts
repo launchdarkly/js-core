@@ -19,8 +19,13 @@ import {
 import { Flag } from '../evaluation/data/Flag';
 import { Segment } from '../evaluation/data/Segment';
 import { processFlag, processSegment } from '../store/serialization';
+import { createLegacySynchronizer } from './fdv2/LegacySourceAdapter';
 
-export default class StreamingProcessorFDv2 implements subsystemCommon.DataSource {
+export default class StreamingProcessorFDv2
+  implements subsystemCommon.DataSource, internal.Synchronizer
+{
+  private _pullSynchronizer?: internal.Synchronizer;
+
   private readonly _serviceEndpoints: ServiceEndpoints;
   private readonly _headers: { [key: string]: string | string[] };
   private readonly _logger?: LDLogger;
@@ -43,6 +48,7 @@ export default class StreamingProcessorFDv2 implements subsystemCommon.DataSourc
     // set when this source needs its own endpoint in a composite chain; leave undefined
     // to fall back to the shared config.serviceEndpoints
     serviceEndpointsOverride?: ServiceEndpoints,
+    private readonly _pullSelectorGetter: () => string | undefined = () => undefined,
   ) {
     const { basicConfiguration, platform } = clientContext;
     const { logger, serviceEndpoints } = basicConfiguration;
@@ -246,7 +252,20 @@ export default class StreamingProcessorFDv2 implements subsystemCommon.DataSourc
     this._eventSource = undefined;
   }
 
+  next(): Promise<internal.FDv2SourceResult> {
+    this._pullSynchronizer ??= createLegacySynchronizer(
+      this,
+      'streaming',
+      this._pullSelectorGetter,
+    );
+    return this._pullSynchronizer.next();
+  }
+
   close() {
-    this.stop();
+    if (this._pullSynchronizer) {
+      this._pullSynchronizer.close();
+    } else {
+      this.stop();
+    }
   }
 }
