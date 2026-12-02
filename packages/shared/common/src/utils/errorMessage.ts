@@ -22,18 +22,26 @@ export function safeString(value: unknown): string {
 /**
  * Returns a message for a thrown value. This function does not throw for any value.
  *
+ * The check for an Error uses the shape of the value, not the Error type of this realm. An
+ * instanceof check does not recognize an Error that another realm creates.
+ *
  * @param err The thrown value.
- * @returns The string form of the message when the value is an Error. Otherwise, or when the
- * type check or the read of the message throws, the string form of the value.
+ * @returns The message property when the value is an object with a string message. Otherwise, or
+ * when the read of the message property throws, the string form of the value.
  */
 export function errorMessage(err: unknown): string {
   let message: unknown = err;
   try {
-    if (err instanceof Error) {
-      message = err.message;
+    if (
+      err !== null &&
+      typeof err === 'object' &&
+      typeof (err as { message?: unknown }).message === 'string'
+    ) {
+      message = (err as { message: string }).message;
     }
   } catch {
-    // The type check throws for a revoked proxy, and a message getter can throw.
+    // The read of the message property throws for a revoked proxy, and a message getter can
+    // throw.
   }
   return safeString(message);
 }

@@ -1,3 +1,5 @@
+import { runInNewContext } from 'node:vm';
+
 import { errorMessage, safeString } from '../../src';
 
 function revokedProxy(): object {
@@ -71,13 +73,20 @@ it.each([
   {
     name: 'an error whose message is a symbol',
     value: errorWithMessage(() => Symbol('message')),
-    expected: 'Symbol(message)',
+    expected: '[object Error]',
   },
   {
     name: 'an error whose message is an object without a prototype',
     value: errorWithMessage(() => Object.create(null)),
-    expected: '[object Object]',
+    expected: '[object Error]',
   },
 ])('gets a message from $name', ({ value, expected }) => {
   expect(errorMessage(value)).toBe(expected);
+});
+
+it('gets a message from an error that another realm creates', () => {
+  const err: unknown = runInNewContext('new Error("failed")');
+  // The Error type of this realm does not recognize the error.
+  expect(err).not.toBeInstanceOf(Error);
+  expect(errorMessage(err)).toBe('failed');
 });
