@@ -8,6 +8,8 @@ import VersionedDataKinds from '../src/store/VersionedDataKinds';
 import { createBasicPlatform } from './createBasicPlatform';
 import TestLogger, { LogLevel } from './Logger';
 import makeCallbacks from './makeCallbacks';
+import useDeepSegmentChainFlag from './useDeepSegmentChainFlag';
+import useWideSegmentChainFlag from './useWideSegmentChainFlag';
 
 const defaultUser = { key: 'user' };
 
@@ -53,6 +55,55 @@ describe('given an LDClient with test data', () => {
       reason: { kind: 'ERROR', errorKind: 'MALFORMED_FLAG' },
     });
     expect(await client.variation('malformed', defaultUser, 'default')).toBe('default');
+  });
+
+  it('evaluates a flag with many rules that each reference a deep chain of segments', async () => {
+    await useDeepSegmentChainFlag(td, 'deep-flag');
+
+    // Evaluate the flag for a context that is in no segment.
+    const detail = await client.variationDetail('deep-flag', defaultUser, true);
+
+    // The flag falls through.
+    expect(detail).toEqual({ value: false, variationIndex: 1, reason: { kind: 'FALLTHROUGH' } });
+  });
+
+  it('returns the value of a flag at the top of a deep chain of prerequisites', async () => {
+    // Each flag has the next flag as its only prerequisite. Every flag is on and falls through to
+    // the value true, so every prerequisite is met.
+    const depth = 1000;
+    await Promise.all(
+      Array.from({ length: depth }, (_, level) =>
+        td.usePreconfiguredFlag({
+          key: `prereq${level}`,
+          version: 1,
+          on: true,
+          variations: [true, false],
+          fallthrough: { variation: 0 },
+          offVariation: 1,
+          prerequisites: level === depth - 1 ? [] : [{ key: `prereq${level + 1}`, variation: 0 }],
+        }),
+      ),
+    );
+
+    // Evaluate the flag at the top of the chain.
+    const detail = await client.variationDetail('prereq0', defaultUser, false);
+
+    // The flag falls through, because every prerequisite is met.
+    expect(detail).toEqual({ value: true, variationIndex: 0, reason: { kind: 'FALLTHROUGH' } });
+  });
+
+  it('matches a rule through a deep chain of segments that each reference many segments', async () => {
+    await useWideSegmentChainFlag(td, 'wide-flag');
+
+    // Evaluate the flag for the context that the last segment of the chain matches.
+    const detail = await client.variationDetail('wide-flag', defaultUser, false);
+
+    // The rule of the flag matches.
+    expect(detail).toEqual({
+      value: true,
+      variationIndex: 0,
+      reason: { kind: 'RULE_MATCH', ruleIndex: 0, ruleId: 'rule0' },
+    });
   });
 
   it('evaluates a flag which has a fallthrough and a rule', async () => {
