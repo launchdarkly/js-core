@@ -376,3 +376,44 @@ it('reports no more-preferred source before any selection', () => {
   expect(manager.hasMorePreferredEligible()).toBe(false);
   manager.close();
 });
+
+it('closes an initializer created after the manager closes during construction', () => {
+  let manager: ReturnType<typeof createSourceManager>;
+  const close = jest.fn();
+  const factory: InitializerFactory = {
+    name: 'first',
+    create: () => {
+      manager.close();
+      return { run: jest.fn(), close };
+    },
+  };
+  manager = createSourceManager([factory], [], () => undefined);
+
+  expect(manager.getNextInitializer()).toBeUndefined();
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+it('closes a synchronizer created after the manager closes during construction', () => {
+  let manager: ReturnType<typeof createSourceManager>;
+  const close = jest.fn();
+  manager = createSourceManager(
+    [],
+    [
+      {
+        factory: {
+          name: 'primary',
+          create: () => {
+            manager.close();
+            return { next: jest.fn(), close };
+          },
+        },
+        isFDv1Fallback: false,
+        state: 'available',
+      },
+    ],
+    () => undefined,
+  );
+
+  expect(manager.getNextSynchronizer()).toBeUndefined();
+  expect(close).toHaveBeenCalledTimes(1);
+});

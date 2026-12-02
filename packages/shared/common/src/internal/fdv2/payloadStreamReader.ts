@@ -1,6 +1,6 @@
 import { EventListener, EventName, LDLogger } from '../../api';
 import { DataSourceErrorKind } from '../../datasource';
-import { PayloadProcessor } from './payloadProcessor';
+import { GoodbyeListener, PayloadProcessor } from './payloadProcessor';
 import { ObjProcessors, PayloadListener } from './protocolHandler';
 
 /**
@@ -48,6 +48,10 @@ export class PayloadStreamReader {
     this._payloadProcessor.removePayloadListener(listener);
   }
 
+  addGoodbyeListener(listener: GoodbyeListener) {
+    this._payloadProcessor.addGoodbyeListener(listener);
+  }
+
   private _attachHandler(stream: EventStream, eventName: string) {
     stream.addEventListener(eventName, async (event?: { data?: string }) => {
       if (event?.data) {
@@ -64,8 +68,8 @@ export class PayloadStreamReader {
           this._errorHandler?.(DataSourceErrorKind.InvalidData, 'Malformed data in EventStream.');
         }
       } else if (eventName !== 'error') {
-        // Missing data is a protocol violation for every type except 'error': a connection
-        // failure also dispatches under 'error', without data, and the transport owner handles
+        // Missing data is a protocol violation for every type except 'error'. A connection
+        // failure also dispatches under 'error' without data, and the transport owner handles
         // it. Only a server-sent error frame carries data.
         this._errorHandler?.(
           DataSourceErrorKind.InvalidData,

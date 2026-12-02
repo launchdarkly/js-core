@@ -394,7 +394,9 @@ describe('given a stream processor with mock event source', () => {
 
         expect(firstRetryDelayAfterFailure()).toBe(1000);
         expect(logger.warn).toBeCalledWith(
-          expect.stringMatching(/initialReconnectDelayMs must be a positive, finite number/),
+          expect.stringMatching(
+            /streamInitialReconnectDelay must be a positive, finite number of seconds/,
+          ),
         );
       } finally {
         random.mockRestore();
@@ -686,6 +688,328 @@ describe('given a stream processor with mock event source', () => {
     });
   });
 
+  it('does not report a basis-less delta as healthy', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+    simulateOpen();
+    simulateEvents({
+      'server-intent': {
+        data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-changes"}]}',
+      },
+      'put-object': {
+        data: '{"kind":"flag","key":"flagA","version":1,"object":{"key":"flagA","version":1}}',
+      },
+      'payload-transferred': { data: '{"state":"mockState","version":1}' },
+    });
+
+    await expect(pending).resolves.toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'partial' },
+    });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({
+      state: 'interrupted',
+      failureClass: 'normal',
+      errorInfo: expect.objectContaining({
+        message: 'Received a delta or up-to-date response without a basis.',
+      }),
+    });
+
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    const before = createEventSource.mock.calls.length;
+    jest.advanceTimersByTime(1100);
+    expect(createEventSource.mock.calls.length).toBe(before + 1);
+
+    // The replacement stream can deliver a full basis.
+    simulateOpen();
+    simulateEvents();
+    await expect(streamingProcessor.next()).resolves.toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'full' },
+    });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({
+      state: 'valid',
+      retryReset: false,
+    });
+    streamingProcessor.close();
+  });
+
+  it('does not report a basis-less delta after a full payload in the same batch', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+    simulateOpen();
+    const listeners = mockEventSource.addEventListener.mock.calls;
+    const intent = listeners[0][1];
+    const transferred = listeners[3][1];
+    intent({ data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-full"}]}' });
+    transferred({ data: '{"state":"basis","version":1}' });
+    intent({ data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-changes"}]}' });
+    transferred({ data: '{"state":"basis-2","version":2}' });
+
+    await expect(pending).resolves.toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'full', state: 'basis' },
+    });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({
+      state: 'valid',
+      retryReset: false,
+    });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'partial', state: 'basis-2' },
+    });
+    // The partial payload is not treated as missing a basis, so the stream
+    // stays open and reports no interruption.
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    const before = createEventSource.mock.calls.length;
+    jest.advanceTimersByTime(1100);
+    expect(createEventSource.mock.calls.length).toBe(before);
+    const marker = Symbol('no-result');
+    const outcome = await Promise.race([streamingProcessor.next(), Promise.resolve(marker)]);
+    expect(outcome).toBe(marker);
+    streamingProcessor.close();
+  });
+
+  it('clears the basis when a selector-less full payload arrives', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+    simulateOpen();
+    const listeners = mockEventSource.addEventListener.mock.calls;
+    const intent = listeners[0][1];
+    const transferred = listeners[3][1];
+    intent({ data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-full"}]}' });
+    transferred({ data: '{"state":"basis","version":1}' });
+    intent({ data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-full"}]}' });
+    transferred({ data: '{"state":"","version":2}' });
+    intent({ data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-changes"}]}' });
+    transferred({ data: '{"state":"basis-3","version":3}' });
+
+    await expect(pending).resolves.toMatchObject({ type: 'changeSet' });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'valid' });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ type: 'changeSet' });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ type: 'changeSet' });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({
+      state: 'interrupted',
+      errorInfo: expect.objectContaining({
+        message: 'Received a delta or up-to-date response without a basis.',
+      }),
+    });
+    streamingProcessor.close();
+  });
+
+  it('advances the request basis after an accepted delta', async () => {
+    let selector: string | undefined;
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+      undefined,
+      undefined,
+      () => selector,
+    );
+    const pending = streamingProcessor.next();
+    simulateOpen();
+    const intent = mockEventSource.addEventListener.mock.calls[0][1];
+    const transferred = mockEventSource.addEventListener.mock.calls[3][1];
+    intent({ data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-full"}]}' });
+    transferred({ data: '{"state":"basis-1","version":1}' });
+    await expect(pending).resolves.toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'full', state: 'basis-1' },
+    });
+    selector = 'basis-1';
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'valid' });
+
+    intent({ data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-changes"}]}' });
+    transferred({ data: '{"state":"basis-2","version":2}' });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'partial', state: 'basis-2' },
+    });
+    selector = 'basis-2';
+
+    intent({ data: '{"payloads": [{"intent CORRUPT' });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'interrupted' });
+    jest.advanceTimersByTime(1100);
+    expect((mockEventSource as any).streamUri).toContain('basis=basis-2');
+    streamingProcessor.close();
+  });
+
+  it('advances the request basis after a delta accepted against an external basis', async () => {
+    let selector: string | undefined = 'basis-1';
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+      undefined,
+      undefined,
+      () => selector,
+    );
+    const pending = streamingProcessor.next();
+    simulateOpen();
+    expect((mockEventSource as any).streamUri).toContain('basis=basis-1');
+    const intent = mockEventSource.addEventListener.mock.calls[0][1];
+    const transferred = mockEventSource.addEventListener.mock.calls[3][1];
+    intent({ data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-changes"}]}' });
+    transferred({ data: '{"state":"basis-2","version":2}' });
+    await expect(pending).resolves.toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'partial', state: 'basis-2' },
+    });
+    selector = 'basis-2';
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'valid' });
+
+    intent({ data: '{"payloads": [{"intent CORRUPT' });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'interrupted' });
+    jest.advanceTimersByTime(1100);
+    expect((mockEventSource as any).streamUri).toContain('basis=basis-2');
+    streamingProcessor.close();
+  });
+
+  it('clears the basis across a reconnect after a selector-less full payload', async () => {
+    let selector: string | undefined = 'stale-basis';
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+      undefined,
+      undefined,
+      () => selector,
+    );
+    const first = streamingProcessor.next();
+    simulateOpen();
+    const intent = mockEventSource.addEventListener.mock.calls[0][1];
+    const transferred = mockEventSource.addEventListener.mock.calls[3][1];
+    intent({ data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-full"}]}' });
+    transferred({ data: '{"state":"","version":1}' });
+    await expect(first).resolves.toMatchObject({ type: 'changeSet' });
+    selector = undefined;
+    await expect(streamingProcessor.next()).resolves.toMatchObject({
+      state: 'valid',
+      retryReset: false,
+    });
+
+    intent({ data: '{"payloads": [{"intent CORRUPT' });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'interrupted' });
+    jest.advanceTimersByTime(1100);
+    expect((mockEventSource as any).streamUri).not.toContain('basis=');
+
+    simulateOpen();
+    const nextIntent = mockEventSource.addEventListener.mock.calls[0][1];
+    const nextTransferred = mockEventSource.addEventListener.mock.calls[3][1];
+    nextIntent({ data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-changes"}]}' });
+    nextTransferred({ data: '{"state":"basis-2","version":2}' });
+
+    await expect(streamingProcessor.next()).resolves.toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'partial' },
+    });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({
+      state: 'interrupted',
+      errorInfo: expect.objectContaining({
+        message: 'Received a delta or up-to-date response without a basis.',
+      }),
+    });
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    const before = createEventSource.mock.calls.length;
+    jest.advanceTimersByTime(2100);
+    expect(createEventSource.mock.calls.length).toBe(before + 1);
+    streamingProcessor.close();
+  });
+
+  it('reports a goodbye event as a goodbye result', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+    simulateOpen();
+    mockEventSource.dispatch('goodbye', { data: '{"reason":"migrate"}' });
+
+    await expect(pending).resolves.toMatchObject({
+      type: 'status',
+      state: 'goodbye',
+      reason: 'migrate',
+    });
+    streamingProcessor.close();
+  });
+
+  it('does not report a retry reset for a stream with no payload', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+    simulateOpen();
+    jest.advanceTimersByTime(60000);
+
+    const marker = Symbol('no-result');
+    const outcome = await Promise.race([pending, Promise.resolve(marker)]);
+    expect(outcome).toBe(marker);
+    streamingProcessor.close();
+  });
+
   it('reconnects after a streaming parse error instead of shutting down', async () => {
     streamingProcessor.close();
     streamingProcessor = new StreamingProcessorFDv2(
@@ -851,9 +1175,50 @@ describe('given a stream processor with mock event source', () => {
     // The failed restart must not escape the timer.
     expect(() => jest.advanceTimersByTime(1100)).not.toThrow();
     await expect(second).resolves.toMatchObject({
-      state: 'terminal_error',
+      state: 'shutdown',
       // A restart failure is unexpected, matching the same failure on first start.
       failureClass: 'unexpected',
+    });
+    streamingProcessor.close();
+  });
+
+  it('reports a terminal result when restart fails with a hostile message', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const first = streamingProcessor.next();
+    mockEventSource.addEventListener.mock.calls[0][1]({
+      data: '{"payloads": [{"intent INTENTIONAL CORRUPTION MUWAHAHAHA',
+    });
+    await expect(first).resolves.toMatchObject({ state: 'interrupted' });
+
+    (basicPlatform.requests.createEventSource as jest.Mock).mockImplementationOnce(() => {
+      const error = new Error('placeholder');
+      Object.defineProperty(error, 'message', {
+        get: () => ({
+          toString: () => {
+            throw new Error('hostile message');
+          },
+        }),
+      });
+      throw error;
+    });
+
+    const second = streamingProcessor.next();
+    expect(() => jest.advanceTimersByTime(1100)).not.toThrow();
+    await expect(second).resolves.toMatchObject({
+      state: 'shutdown',
+      errorInfo: expect.objectContaining({
+        message: 'Failed to restart the stream: unknown error',
+      }),
     });
     streamingProcessor.close();
   });
@@ -1023,7 +1388,10 @@ describe('given a stream processor with mock event source', () => {
       jest.advanceTimersByTime(1000);
       expect(createEventSource.mock.calls.length).toBe(before + 1);
 
+      // The replacement stream opens, receives a payload, and stays healthy
+      // for the reset threshold.
       simulateOpen();
+      simulateEvents();
       jest.advanceTimersByTime(60000);
       // A wall-clock correction does not change the healthy duration.
       jest.setSystemTime(new Date('2023-08-09'));
@@ -1067,16 +1435,21 @@ describe('given a stream processor with mock event source', () => {
       expect(createEventSource.mock.calls.length).toBe(before + 1);
 
       simulateOpen();
+      simulateEvents();
+      await expect(streamingProcessor.next()).resolves.toMatchObject({ type: 'changeSet' });
       await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'valid' });
       jest.advanceTimersByTime(30 * 1000);
 
-      // A transport reconnect fires onopen again on the same event source.
+      // A transport reconnect fires onopen again on the same event source. The
+      // new stream is healthy only after its first payload arrives.
       simulateOpen();
+      simulateEvents();
+      await expect(streamingProcessor.next()).resolves.toMatchObject({ type: 'changeSet' });
       jest.advanceTimersByTime(30 * 1000);
 
       corrupt();
-      // The reset measures healthy time from the latest open, so the failure
-      // arrives without an intervening reset result.
+      // The reset measures healthy time from the latest stream's first
+      // payload, so the failure arrives without an intervening reset result.
       await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'interrupted' });
 
       // Only 30 seconds of the new stream are healthy, so the second failure
@@ -1120,6 +1493,7 @@ describe('given a stream processor with mock event source', () => {
       expect(createEventSource.mock.calls.length).toBe(before + 1);
 
       simulateOpen();
+      simulateEvents();
       jest.advanceTimersByTime(60000);
       // A transport reconnect fires onopen again after the healthy interval is due.
       simulateOpen();
@@ -1210,6 +1584,7 @@ describe('given a stream processor with mock event source', () => {
     const dataCallback = jest.fn(() => {
       if (!startedReplacement) {
         startedReplacement = true;
+        streamingProcessor.stop();
         streamingProcessor.start(mockDataCallback, replacementStatusCallback);
       }
     });
@@ -1223,8 +1598,9 @@ describe('given a stream processor with mock event source', () => {
     const created = (basicPlatform.requests.createEventSource as jest.Mock).mock.results.map(
       (result: any) => result.value,
     );
-    expect(created.length).toBe(1);
+    expect(created.length).toBe(2);
     expect(streamA.close).toHaveBeenCalled();
+    expect(created[1].close).not.toHaveBeenCalled();
     streamingProcessor.stop();
   });
 
@@ -1463,7 +1839,10 @@ describe('given a stream processor with mock event source', () => {
     const second = streamingProcessor.next();
     jest.advanceTimersByTime(1100);
 
-    await expect(second).resolves.toMatchObject({ state: 'terminal_error' });
+    await expect(second).resolves.toMatchObject({
+      state: 'shutdown',
+      failureClass: 'unexpected',
+    });
     expect(replacement.close).toHaveBeenCalled();
     streamingProcessor.close();
   });
@@ -1548,7 +1927,10 @@ describe('given a stream processor with mock event source', () => {
     const second = streamingProcessor.next();
     // Neither the cleanup failure nor the restart failure may escape the timer.
     expect(() => jest.advanceTimersByTime(1100)).not.toThrow();
-    await expect(second).resolves.toMatchObject({ state: 'terminal_error' });
+    await expect(second).resolves.toMatchObject({
+      state: 'shutdown',
+      failureClass: 'unexpected',
+    });
     streamingProcessor.close();
   });
 
@@ -1574,7 +1956,7 @@ describe('given a stream processor with mock event source', () => {
 
     expect(shouldRetry).toBe(false);
     await expect(pending).resolves.toMatchObject({
-      state: 'terminal_error',
+      state: 'shutdown',
       fdv1Fallback: true,
       fdv1FallbackTtlMs: 60000,
       // A recoverable status is a normal failure even though the run ended.
@@ -1659,6 +2041,7 @@ describe('given a stream processor with mock event source', () => {
       mockEventSource.options.retryDelayStrategy.setBaseDelay(7000);
       simulateEvents();
       await expect(first).resolves.toMatchObject({ type: 'changeSet' });
+      await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'valid' });
 
       const second = streamingProcessor.next();
       simulateError({ status: 503, message: 'unavailable' });
@@ -1846,7 +2229,7 @@ describe('given a stream processor with mock event source', () => {
     const willRetry = simulateError(error as any);
     expect(willRetry).toBe(false);
     await expect(pending).resolves.toMatchObject({
-      state: 'terminal_error',
+      state: 'shutdown',
       failureClass: 'unexpected',
       errorInfo: expect.objectContaining({
         kind: DataSourceErrorKind.ErrorResponse,
@@ -1877,7 +2260,7 @@ describe('given a stream processor with mock event source', () => {
     });
 
     await expect(pending).resolves.toMatchObject({
-      state: 'terminal_error',
+      state: 'shutdown',
       failureClass: 'unexpected',
       serverDirectedDelay: 8000,
     });
@@ -1905,7 +2288,7 @@ describe('given a stream processor with mock event source', () => {
     });
 
     await expect(pending).resolves.toMatchObject({
-      state: 'terminal_error',
+      state: 'shutdown',
       fdv1Fallback: true,
       fdv1FallbackTtlMs: 60000,
       serverDirectedDelay: 6000,
@@ -1940,6 +2323,338 @@ describe('given a stream processor with mock event source', () => {
     streamingProcessor.close();
   });
 
+  it('reports the retry reset at the threshold when payloads keep arriving', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+    simulateOpen();
+    simulateEvents();
+    await expect(pending).resolves.toMatchObject({ type: 'changeSet' });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({
+      state: 'valid',
+      retryReset: false,
+    });
+
+    // A second payload on the same healthy stream is not a new health
+    // interval, so it does not move the reset threshold.
+    simulateEvents();
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ type: 'changeSet' });
+    jest.advanceTimersByTime(30000);
+    simulateEvents();
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ type: 'changeSet' });
+
+    jest.advanceTimersByTime(30000);
+    await expect(streamingProcessor.next()).resolves.toMatchObject({
+      state: 'valid',
+      retryReset: true,
+    });
+    streamingProcessor.close();
+  });
+
+  it('does not report a reset for a reopened stream that has no payload yet', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+    simulateOpen();
+    simulateEvents();
+    await expect(pending).resolves.toMatchObject({ type: 'changeSet' });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'valid' });
+
+    jest.advanceTimersByTime(30000);
+    // The transport reopens without a payload. The old stream's reset window
+    // must not report a reset for the new stream.
+    simulateOpen();
+    jest.advanceTimersByTime(30000);
+
+    const marker = Symbol('no-result');
+    const outcome = await Promise.race([streamingProcessor.next(), Promise.resolve(marker)]);
+    expect(outcome).toBe(marker);
+    streamingProcessor.close();
+  });
+
+  it('does not reset the backoff when a reopened stream fails before its first payload', async () => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      streamingProcessor.close();
+      streamingProcessor = new StreamingProcessorFDv2(
+        {
+          basicConfiguration: getBasicConfiguration(logger),
+          platform: basicPlatform,
+        },
+        '/all',
+        [],
+        { authorization: 'my-sdk-key' },
+        diagnosticsManager,
+      );
+      const pending = streamingProcessor.next();
+      const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+      const before = createEventSource.mock.calls.length;
+      const corrupt = () => {
+        mockEventSource.addEventListener.mock.calls[0][1]({
+          data: '{"payloads": [{"intent INTENTIONAL CORRUPTION MUWAHAHAHA',
+        });
+      };
+
+      corrupt();
+      await expect(pending).resolves.toMatchObject({ state: 'interrupted' });
+      jest.advanceTimersByTime(1000);
+      expect(createEventSource.mock.calls.length).toBe(before + 1);
+
+      simulateOpen();
+      simulateEvents();
+      await expect(streamingProcessor.next()).resolves.toMatchObject({ type: 'changeSet' });
+      await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'valid' });
+      jest.advanceTimersByTime(30000);
+
+      // The transport reopens, but no payload arrives before the next failure.
+      simulateOpen();
+      jest.advanceTimersByTime(30000);
+      corrupt();
+      await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'interrupted' });
+
+      // The reopened stream was never healthy, so the failure escalates the
+      // backoff instead of resetting it.
+      jest.advanceTimersByTime(1000);
+      expect(createEventSource.mock.calls.length).toBe(before + 1);
+      jest.advanceTimersByTime(1000);
+      expect(createEventSource.mock.calls.length).toBe(before + 2);
+      streamingProcessor.close();
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it('ignores a goodbye from a replaced stream', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    const before = createEventSource.mock.calls.length;
+    mockEventSource.addEventListener.mock.calls[0][1]({
+      data: '{"payloads": [{"intent INTENTIONAL CORRUPTION MUWAHAHAHA',
+    });
+    await expect(pending).resolves.toMatchObject({ state: 'interrupted' });
+    const replaced = mockEventSource;
+    jest.advanceTimersByTime(1100);
+    expect(createEventSource.mock.calls.length).toBe(before + 1);
+
+    simulateOpen();
+    simulateEvents();
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ type: 'changeSet' });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'valid' });
+
+    replaced.dispatch('goodbye', { data: '{"reason":"stale-goodbye"}' });
+    const marker = Symbol('no-result');
+    const outcome = await Promise.race([streamingProcessor.next(), Promise.resolve(marker)]);
+    expect(outcome).toBe(marker);
+    streamingProcessor.close();
+  });
+
+  it('ignores a terminal error from a replaced stream', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    const before = createEventSource.mock.calls.length;
+    mockEventSource.addEventListener.mock.calls[0][1]({
+      data: '{"payloads": [{"intent INTENTIONAL CORRUPTION MUWAHAHAHA',
+    });
+    await expect(pending).resolves.toMatchObject({ state: 'interrupted' });
+    const replaced = mockEventSource;
+    jest.advanceTimersByTime(1100);
+    expect(createEventSource.mock.calls.length).toBe(before + 1);
+
+    simulateOpen();
+    simulateEvents();
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ type: 'changeSet' });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'valid' });
+
+    replaced.options.errorFilter({ status: 401, message: 'unauthorized', headers: {} });
+    const marker = Symbol('no-result');
+    const outcome = await Promise.race([streamingProcessor.next(), Promise.resolve(marker)]);
+    expect(outcome).toBe(marker);
+    streamingProcessor.close();
+  });
+
+  it('does not reconnect after a basis-less delta when the interruption stops the source', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    const before = createEventSource.mock.calls.length;
+    const statusCallback = jest.fn((state: subsystem.DataSourceState) => {
+      if (state === subsystem.DataSourceState.Interrupted) {
+        streamingProcessor.stop();
+      }
+    });
+    streamingProcessor.start(jest.fn(), statusCallback);
+    simulateOpen();
+    const intent = mockEventSource.addEventListener.mock.calls[0][1];
+    const transferred = mockEventSource.addEventListener.mock.calls[3][1];
+    intent({ data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-changes"}]}' });
+    transferred({ data: '{"state":"basis-2","version":2}' });
+
+    expect(statusCallback).toHaveBeenCalledWith(
+      subsystem.DataSourceState.Interrupted,
+      expect.anything(),
+    );
+    jest.advanceTimersByTime(2100);
+    expect(createEventSource.mock.calls.length).toBe(before + 1);
+    streamingProcessor.close();
+  });
+
+  it('ignores a stale open from a replaced stream', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    const before = createEventSource.mock.calls.length;
+    mockEventSource.addEventListener.mock.calls[0][1]({
+      data: '{"payloads": [{"intent INTENTIONAL CORRUPTION MUWAHAHAHA',
+    });
+    await expect(pending).resolves.toMatchObject({ state: 'interrupted' });
+    const replaced = mockEventSource;
+    jest.advanceTimersByTime(1100);
+    expect(createEventSource.mock.calls.length).toBe(before + 1);
+
+    mockEventSource.onopen({ headers: { 'x-ld-envid': 'current-env' } });
+    // A late open from the replaced stream must not change the replacement's
+    // metadata or health window.
+    replaced.onopen({ headers: { 'x-ld-envid': 'stale-env' } });
+
+    simulateEvents();
+    await expect(streamingProcessor.next()).resolves.toMatchObject({
+      type: 'changeSet',
+      initMetadata: { environmentId: 'current-env' },
+    });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'valid' });
+
+    jest.advanceTimersByTime(60000);
+    await expect(streamingProcessor.next()).resolves.toMatchObject({
+      state: 'valid',
+      retryReset: true,
+    });
+    streamingProcessor.close();
+  });
+
+  it('does not report Valid for a payload whose data callback replaces the stream', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    const before = createEventSource.mock.calls.length;
+    const statusCallback = jest.fn();
+    const dataCallback = jest.fn(() => {
+      // Replace the stream synchronously from the data callback.
+      streamingProcessor.stop();
+      streamingProcessor.start(dataCallback, statusCallback);
+    });
+    streamingProcessor.start(dataCallback, statusCallback);
+    simulateOpen();
+    simulateEvents();
+
+    expect(statusCallback).not.toHaveBeenCalledWith(subsystem.DataSourceState.Valid);
+    expect(createEventSource.mock.calls.length).toBe(before + 2);
+    streamingProcessor.close();
+  });
+
+  it('does not overwrite a replacement started from a synchronous initial transport error', () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const streams: any[] = [];
+    basicPlatform.requests.createEventSource = jest.fn((uri: string, options: any) => {
+      const stream = createMockEventSource(uri, options);
+      streams.push(stream);
+      if (streams.length === 1) {
+        // The first stream fails synchronously during creation.
+        options.errorFilter({ status: 401, message: 'unauthorized', headers: {} });
+      }
+      return stream;
+    });
+    const statusCallback = jest.fn((state: subsystem.DataSourceState) => {
+      if (state === subsystem.DataSourceState.Closed) {
+        // The consumer replaces the stream from the terminal status.
+        streamingProcessor.stop();
+        streamingProcessor.start(jest.fn(), statusCallback);
+      }
+    });
+    streamingProcessor.start(jest.fn(), statusCallback);
+
+    expect(streams.length).toBe(2);
+    streamingProcessor.stop();
+    expect(streams[1].close).toHaveBeenCalled();
+  });
+
   describe.each([400, 408, 429, 500, 503])('given recoverable http errors', (status) => {
     it(`continues retrying after error: ${status}`, () => {
       const startTime = Date.now();
@@ -1948,7 +2663,11 @@ describe('given a stream processor with mock event source', () => {
 
       expect(willRetry).toBeTruthy();
       expect(mockStatusCallback).toHaveBeenNthCalledWith(1, subsystem.DataSourceState.Initializing);
-      expect(mockStatusCallback).toHaveBeenNthCalledWith(2, subsystem.DataSourceState.Interrupted);
+      expect(mockStatusCallback).toHaveBeenNthCalledWith(
+        2,
+        subsystem.DataSourceState.Interrupted,
+        expect.any(LDStreamingError),
+      );
       expect(logger.warn).toBeCalledWith(
         expect.stringMatching(new RegExp(`${status}.*will retry`)),
       );
@@ -1990,5 +2709,132 @@ describe('given a stream processor with mock event source', () => {
       expect(si.failed).toBeTruthy();
       expect(si.durationMillis).toBeGreaterThanOrEqual(0);
     });
+  });
+  it('refreshes the basis for a transport reconnect from the selector getter', async () => {
+    streamingProcessor.close();
+    let selector: string | undefined = 'basis-1';
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+      undefined,
+      undefined,
+      () => selector,
+    );
+    const first = streamingProcessor.next();
+    simulateOpen();
+    expect(mockEventSource.streamUri).toContain('basis=basis-1');
+
+    selector = undefined;
+    expect(mockEventSource.options.urlBuilder()).not.toContain('basis=');
+    simulateOpen();
+    const intent = mockEventSource.addEventListener.mock.calls[0][1];
+    const transferred = mockEventSource.addEventListener.mock.calls[3][1];
+    intent({ data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-changes"}]}' });
+    transferred({ data: '{"state":"basis-2","version":2}' });
+
+    await expect(first).resolves.toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'partial' },
+    });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'interrupted' });
+    streamingProcessor.close();
+  });
+
+  it('accepts a delta after a transport reconnect adds a basis', async () => {
+    streamingProcessor.close();
+    let selector: string | undefined;
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+      undefined,
+      undefined,
+      () => selector,
+    );
+    const first = streamingProcessor.next();
+    simulateOpen();
+    selector = 'basis-1';
+    expect(mockEventSource.options.urlBuilder()).toContain('basis=basis-1');
+    simulateOpen();
+    const intent = mockEventSource.addEventListener.mock.calls[0][1];
+    const transferred = mockEventSource.addEventListener.mock.calls[3][1];
+    intent({ data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-changes"}]}' });
+    transferred({ data: '{"state":"basis-2","version":2}' });
+
+    await expect(first).resolves.toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'partial' },
+    });
+    await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'valid' });
+    streamingProcessor.close();
+  });
+
+  it('forwards a pending SSE retry value on a basis-less delta', async () => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      useOrchestratorProcessor();
+      const first = streamingProcessor.next();
+      simulateOpen();
+      mockEventSource.options.retryDelayStrategy.setBaseDelay(7000);
+      const intent = mockEventSource.addEventListener.mock.calls[0][1];
+      const transferred = mockEventSource.addEventListener.mock.calls[3][1];
+      intent({ data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-changes"}]}' });
+      transferred({ data: '{"state":"basis-2","version":2}' });
+
+      await expect(first).resolves.toMatchObject({
+        type: 'changeSet',
+        payload: { type: 'partial' },
+      });
+      await expect(streamingProcessor.next()).resolves.toMatchObject({
+        state: 'interrupted',
+        serverDirectedDelay: 7000,
+      });
+      expect(mockEventSource.options.retryDelayStrategy.nextRetryDelay(0)).toBe(7000);
+    } finally {
+      streamingProcessor.close();
+      random.mockRestore();
+    }
+  });
+
+  it('ignores a payload from a replaced stream', async () => {
+    useOrchestratorProcessor();
+    const staleDataCallback = jest.fn();
+    streamingProcessor.start(staleDataCallback, jest.fn());
+    const replaced = mockEventSource;
+    replaced.onopen({ headers: { ...openHeaders, 'x-ld-fd-fallback': 'true' } });
+    const replacedIntent = replaced.addEventListener.mock.calls[0][1];
+    const replacedPut = replaced.addEventListener.mock.calls[1][1];
+    const replacedTransferred = replaced.addEventListener.mock.calls[3][1];
+    streamingProcessor.stop();
+    const dataCallback = jest.fn();
+    const statusCallback = jest.fn();
+    streamingProcessor.start(dataCallback, statusCallback);
+    const replacement = mockEventSource;
+    expect(replacement).not.toBe(replaced);
+
+    replacedIntent(events['server-intent']);
+    replacedPut(events['put-object']);
+    replacedTransferred(events['payload-transferred']);
+    expect(replacement.close).not.toHaveBeenCalled();
+    expect(staleDataCallback).not.toHaveBeenCalled();
+    expect(dataCallback).not.toHaveBeenCalled();
+    expect(statusCallback).not.toHaveBeenCalledWith(subsystem.DataSourceState.Valid);
+
+    simulateOpen();
+    simulateEvents();
+    expect(dataCallback).toHaveBeenCalledTimes(1);
+    expect(statusCallback).toHaveBeenCalledWith(subsystem.DataSourceState.Valid);
+    streamingProcessor.close();
   });
 });

@@ -167,6 +167,58 @@ describe('FDv2 selectorless readiness', () => {
     expect(callbacks.onReady).not.toHaveBeenCalled();
   });
 
+  it('reports an error when a directed fallback has no FDv1 fallback', async () => {
+    const platform = makeFDv2Platform();
+    platform.requests.fetch = jest.fn(async (url: string) => {
+      if (url.startsWith('http://directive')) {
+        const body = JSON.parse(fdv2FullPayload());
+        body.events[0].data.payloads[0] = { id: 'mockId', target: 0, intentCode: 'xfer-changes' };
+        body.events[body.events.length - 1].data = { state: 'mockState', version: 0 };
+        return {
+          status: 200,
+          headers: new Headers({ 'x-ld-fd-fallback': 'true' }),
+          text: async () => JSON.stringify(body),
+        };
+      }
+      return new Promise(() => {});
+    });
+    createClient(platform, {
+      dataSourceOptionsType: 'custom',
+      initializers: [{ type: 'polling', baseUri: 'http://directive' }],
+      synchronizers: [],
+    });
+
+    await waitFor(() => (callbacks.onError as jest.Mock).mock.calls.length > 0);
+    expect(callbacks.onError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Initializer response was not a full basis.' }),
+    );
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
+  });
+
+  it('keeps readiness from a basis when a directed fallback has no FDv1 fallback', async () => {
+    const platform = makeFDv2Platform();
+    platform.requests.fetch = jest.fn(async (url: string) => {
+      if (url.startsWith('http://directive')) {
+        return {
+          status: 200,
+          headers: new Headers({ 'x-ld-fd-fallback': 'true' }),
+          text: async () => fullPayload('basis'),
+        };
+      }
+      return new Promise(() => {});
+    });
+    createClient(platform, {
+      dataSourceOptionsType: 'custom',
+      initializers: [{ type: 'polling', baseUri: 'http://directive' }],
+      synchronizers: [],
+    });
+
+    await waitFor(() => (callbacks.onReady as jest.Mock).mock.calls.length > 0);
+    await waitFor(() => (callbacks.onError as jest.Mock).mock.calls.length > 0);
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
+    expect(client.initialized()).toBe(true);
+  });
+
   it('does not become ready at initializer exhaustion from an initialized persistent store alone', async () => {
     const persistentStore = new InMemoryFeatureStore();
     persistentStore.init(

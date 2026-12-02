@@ -34,6 +34,10 @@ export const createPayloadListener =
       logger?.debug('Initializing all data');
     } else if (payload.updates.length > 0) {
       logger?.debug('Applying updates');
+    } else if (payload.type !== 'none') {
+      logger?.debug('Payload had no updates, updating selector.');
+      dataSourceUpdates.applyChanges(false, {}, () => {}, initMetadata, payload.state || undefined);
+      return;
     } else {
       logger?.debug('Payload had no updates, ignoring.');
       return;
