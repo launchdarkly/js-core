@@ -1,3 +1,5 @@
+import { createAsyncQueue } from './AsyncQueue';
+import type { AsyncQueue } from './AsyncQueue';
 import {
   DEFAULT_FDV1_FALLBACK_TTL_MS,
   readFallbackDirective,
@@ -6,6 +8,30 @@ import {
 } from './fallbackDirective';
 import type { FallbackDirective } from './fallbackDirective';
 import { fdv1PayloadAdaptor as FDv1PayloadAdaptor } from './FDv1PayloadAdaptor';
+import {
+  changeSet,
+  errorInfoFromError,
+  errorInfoFromHttpError,
+  errorInfoFromInvalidData,
+  errorInfoFromNetworkError,
+  errorInfoFromUnknown,
+  goodbye,
+  hasPayloadData,
+  interrupted,
+  NO_FALLBACK,
+  shutdown,
+  terminalError,
+  valid,
+} from './FDv2SourceResult';
+import type {
+  ChangeSetResult,
+  DataSourceStatusErrorInfo,
+  FailureClass,
+  FDv2SourceResult,
+  SourceState,
+  StatusResult,
+} from './FDv2SourceResult';
+import type { Initializer, InitializerFactory } from './Initializer';
 import { PayloadProcessor } from './payloadProcessor';
 import { PayloadStreamReader } from './payloadStreamReader';
 import type { FDv2Event, FDv2EventsCollection } from './proto';
@@ -21,22 +47,44 @@ import type {
   ProtocolState,
   Update,
 } from './protocolHandler';
+import type { Synchronizer, SynchronizerFactory } from './Synchronizer';
 
 export {
+  changeSet,
+  createAsyncQueue,
   createProtocolHandler,
   DEFAULT_FDV1_FALLBACK_TTL_MS,
+  errorInfoFromError,
+  errorInfoFromHttpError,
+  errorInfoFromInvalidData,
+  errorInfoFromNetworkError,
+  errorInfoFromUnknown,
   FDv1PayloadAdaptor,
+  goodbye,
+  hasPayloadData,
+  interrupted,
+  NO_FALLBACK,
   PayloadProcessor,
   PayloadStreamReader,
   readFallbackDirective,
   readGoodbyeFallbackDirective,
   resolveFallbackTtlMs,
+  shutdown,
+  terminalError,
+  valid,
 };
 
 export type {
+  AsyncQueue,
+  ChangeSetResult,
+  DataSourceStatusErrorInfo,
+  FailureClass,
   FallbackDirective,
   FDv2Event,
   FDv2EventsCollection,
+  FDv2SourceResult,
+  Initializer,
+  InitializerFactory,
   ObjProcessors,
   Payload,
   PayloadListener,
@@ -45,5 +93,9 @@ export type {
   ProtocolErrorKind,
   ProtocolHandler,
   ProtocolState,
+  SourceState,
+  StatusResult,
+  Synchronizer,
+  SynchronizerFactory,
   Update,
 };

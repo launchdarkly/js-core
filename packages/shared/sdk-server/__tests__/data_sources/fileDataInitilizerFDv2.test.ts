@@ -585,4 +585,24 @@ describe('FileDataInitializerFDv2', () => {
       version: 1,
     });
   });
+
+  it('returns file data from the pull initializer', async () => {
+    mockFilesystem.fileData['test.json'] = { timestamp: 1, data: flagOnlyJson };
+    const initializer = new FileDataInitializerFDv2(
+      { type: 'file', paths: ['test.json'] },
+      platform,
+      logger,
+    );
+
+    const result = await initializer.run();
+
+    expect(result).toMatchObject({
+      type: 'changeSet',
+      payload: {
+        type: 'full',
+        updates: [expect.objectContaining({ kind: 'flag', key: 'flag1' })],
+      },
+    });
+    initializer.close();
+  });
 });

@@ -1,5 +1,10 @@
 import { internal, subsystem } from '@launchdarkly/js-sdk-common';
 
+import {
+  createLegacyInitializer,
+  createLegacySynchronizer,
+} from '../../data_sources/fdv2/LegacySourceAdapter';
+
 /**
  * How the data system uses an FDv2 test data source.
  *
@@ -20,8 +25,14 @@ export type TestDataSourceFDv2Role = 'initializer' | 'synchronizer';
  *
  * @internal
  */
-export default class TestDataSourceFDv2 implements subsystem.DataSource {
+export default class TestDataSourceFDv2
+  implements subsystem.DataSource, internal.Initializer, internal.Synchronizer
+{
   private _started = false;
+
+  private _pullInitializer?: internal.Initializer;
+
+  private _pullSynchronizer?: internal.Synchronizer;
 
   private _dataCallback?: (basis: boolean, data: any) => void;
 
@@ -77,5 +88,37 @@ export default class TestDataSourceFDv2 implements subsystem.DataSource {
   stop(): void {
     this._dataCallback = undefined;
     this._onStop(this);
+  }
+
+  run(): Promise<internal.FDv2SourceResult> {
+    if (this._role !== 'initializer') {
+      return Promise.reject(new Error('A synchronizer cannot run as an initializer.'));
+    }
+    this._pullInitializer ??= createLegacyInitializer(this);
+    return this._pullInitializer.run();
+  }
+
+  next(): Promise<internal.FDv2SourceResult> {
+    if (this._role !== 'synchronizer') {
+      return Promise.reject(new Error('An initializer cannot produce a synchronizer stream.'));
+    }
+    this._pullSynchronizer ??= createLegacySynchronizer(this, 'testData');
+    return this._pullSynchronizer.next();
+  }
+
+  close(): void {
+    if (this._role === 'initializer') {
+      if (this._pullInitializer) {
+        this._pullInitializer.close();
+      } else {
+        this.stop();
+      }
+      return;
+    }
+    if (this._pullSynchronizer) {
+      this._pullSynchronizer.close();
+    } else {
+      this.stop();
+    }
   }
 }
