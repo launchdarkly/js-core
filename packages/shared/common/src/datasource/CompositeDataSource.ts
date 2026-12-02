@@ -30,8 +30,11 @@ interface TransitionRequest {
 }
 
 /**
- * The {@link CompositeDataSource} can combine a number of {@link DataSystemInitializer}s and {@link DataSystemSynchronizer}s
- * into a single {@link DataSource}, implementing fallback and recovery logic internally to choose where data is sourced from.
+ * Combines callback-based initializers and synchronizers with fallback and recovery logic.
+ *
+ * @deprecated New server FDv2 configurations use the pull-based FDv2DataSource orchestrator
+ * in `js-server-sdk-common`. This public export remains for compatibility until the next
+ * `js-sdk-common` major release.
  */
 export class CompositeDataSource implements DataSource {
   // TODO: SDK-856 async notification if initializer takes too long
