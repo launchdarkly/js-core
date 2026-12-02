@@ -12,6 +12,7 @@ import {
 import { Flag } from '../evaluation/data/Flag';
 import { Segment } from '../evaluation/data/Segment';
 import { FlagsAndSegments, processFlag, processSegment } from '../store/serialization';
+import { createLegacySynchronizer } from './fdv2/LegacySourceAdapter';
 import Requestor from './Requestor';
 
 export type PollingErrorHandler = (err: LDPollingError) => void;
@@ -42,9 +43,13 @@ function processFDv1FlagsAndSegments(
 /**
  * @internal
  */
-export default class PollingProcessorFDv2 implements subsystemCommon.DataSource {
+export default class PollingProcessorFDv2
+  implements subsystemCommon.DataSource, internal.Synchronizer
+{
   private _stopped = false;
   private _timeoutHandle: any;
+
+  private _pullSynchronizer?: internal.Synchronizer;
 
   private _statusCallback?: (status: subsystemCommon.DataSourceState, err?: any) => void;
 
@@ -60,6 +65,7 @@ export default class PollingProcessorFDv2 implements subsystemCommon.DataSource 
     private readonly _pollInterval: number = 30,
     private readonly _logger?: LDLogger,
     private readonly _processResponseAsFDv1: boolean = false,
+    private readonly _pullSelectorGetter: () => string | undefined = () => undefined,
   ) {}
 
   private _poll(
@@ -260,5 +266,18 @@ export default class PollingProcessorFDv2 implements subsystemCommon.DataSource 
     this._statusCallback?.(subsystemCommon.DataSourceState.Closed);
     this._stopped = true;
     this._statusCallback = undefined;
+  }
+
+  next(): Promise<internal.FDv2SourceResult> {
+    this._pullSynchronizer ??= createLegacySynchronizer(this, 'polling', this._pullSelectorGetter);
+    return this._pullSynchronizer.next();
+  }
+
+  close(): void {
+    if (this._pullSynchronizer) {
+      this._pullSynchronizer.close();
+    } else {
+      this.stop();
+    }
   }
 }
