@@ -147,6 +147,25 @@ export interface BrowserOptions extends Omit<LDOptionsBase, 'initialConnectionMo
    * declares nothing is treated as supporting nothing.
    */
   eventSource?: LDEventSourceFactory;
+
+  /**
+   * Set to true to opt in to compressing event payloads if the SDK supports it, since the
+   * compression library may not be supported in the underlying SDK framework. If the compression
+   * library is not supported, then event payloads are not compressed even if this option
+   * is enabled.
+   *
+   * Defaults to false.
+   *
+   * @remarks
+   * The browser SDK compresses event payloads with the `CompressionStream` web API. If the browser
+   * does not provide `CompressionStream`, the SDK sends event payloads uncompressed.
+   *
+   * A compressed event request sends the `Content-Encoding` request header. Each server that
+   * handles the event requests (the events endpoint, a proxy, or the Relay Proxy) must allow
+   * this header in its CORS response (`Access-Control-Allow-Headers`). If a server does not
+   * allow it, the browser blocks the event requests and the events are lost.
+   */
+  enableEventCompression?: boolean;
 }
 
 export interface ValidatedOptions {
@@ -157,6 +176,7 @@ export interface ValidatedOptions {
   plugins: LDPlugin[];
   storage?: LDStorage;
   eventSource?: LDEventSourceFactory;
+  enableEventCompression: boolean;
 }
 
 const optDefaults = {
@@ -167,6 +187,7 @@ const optDefaults = {
   plugins: [],
   storage: undefined,
   eventSource: undefined,
+  enableEventCompression: false,
 };
 
 // A bare object check would accept a factory without a createEventSource function, and the
@@ -187,6 +208,7 @@ const validators: { [Property in keyof BrowserOptions]: TypeValidator | undefine
   plugins: TypeValidators.createTypeArray('LDPlugin', {}),
   storage: TypeValidators.Object,
   eventSource: eventSourceFactoryValidator,
+  enableEventCompression: TypeValidators.Boolean,
 };
 
 function withBrowserDefaults(opts: BrowserOptions): BrowserOptions {

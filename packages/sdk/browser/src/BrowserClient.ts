@@ -80,7 +80,13 @@ class BrowserClientImpl extends LDClientImpl {
       : undefined;
     const platform =
       overridePlatform ??
-      new BrowserPlatform(logger, options, safeStorage, validatedBrowserOptions.eventSource);
+      new BrowserPlatform(
+        logger,
+        options,
+        safeStorage,
+        validatedBrowserOptions.eventSource,
+        validatedBrowserOptions.enableEventCompression,
+      );
     // The base options are in baseOptionsWithDefaults.
     const baseOptionsWithDefaults = filterToBaseOptionsWithDefaults({ ...options, logger });
     const { eventUrlTransformer } = validatedBrowserOptions;

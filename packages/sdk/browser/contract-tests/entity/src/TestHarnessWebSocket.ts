@@ -19,6 +19,8 @@ const BASE_CAPABILITIES = [
   'client-independence',
   'evaluation-hooks',
   'track-hooks',
+  'event-gzip',
+  'optional-event-gzip',
   'secure-mode-hash',
   'polling-gzip',
   'fdv1-fallback',

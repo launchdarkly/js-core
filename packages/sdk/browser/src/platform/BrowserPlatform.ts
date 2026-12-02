@@ -29,9 +29,10 @@ export default class BrowserPlatform implements Platform {
     options: BrowserOptions,
     storage?: Storage,
     eventSourceFactory?: LDEventSourceFactory,
+    enableEventCompression?: boolean,
   ) {
     this.storage = storage ?? (isLocalStorageSupported() ? new LocalStorage(logger) : undefined);
-    this.requests = new BrowserRequests(eventSourceFactory);
+    this.requests = new BrowserRequests(eventSourceFactory, enableEventCompression);
     this.info = new BrowserInfo(options);
   }
 }

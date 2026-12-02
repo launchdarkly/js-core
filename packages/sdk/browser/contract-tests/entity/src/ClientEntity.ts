@@ -218,6 +218,7 @@ function makeSdkConfig(options: SDKConfigParams, tag: string) {
     cf.diagnosticOptOut = !options.events.enableDiagnostics;
     cf.flushInterval = maybeTime(options.events.flushIntervalMs);
     cf.privateAttributes = options.events.globalPrivateAttributes;
+    cf.enableEventCompression = options.events.enableGzip;
   } else {
     cf.sendEvents = false;
   }

@@ -152,6 +152,9 @@ export interface Options {
   timeout?: number;
   /**
    * For use in browser environments. Platform support will be best effort for this field.
+   * A browser rejects a keepalive request with a body over its keepalive size limit. A browser
+   * Requests implementation sends the request without keepalive when the body that it sends is
+   * over that limit.
    * https://developer.mozilla.org/en-US/docs/Web/API/RequestInit#keepalive
    */
   keepalive?: boolean;

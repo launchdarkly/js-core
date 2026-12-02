@@ -206,3 +206,36 @@ it('strips the event source factory from base options', () => {
   const baseOpts = filterToBaseOptionsWithDefaults({ eventSource });
   expect(baseOpts).not.toHaveProperty('eventSource');
 });
+
+it('defaults enableEventCompression to false', () => {
+  const opts = validateBrowserOptions({}, logger);
+
+  expect(opts.enableEventCompression).toBe(false);
+});
+
+it('accepts enableEventCompression true', () => {
+  const opts = validateBrowserOptions({ enableEventCompression: true }, logger);
+
+  expect(opts.enableEventCompression).toBe(true);
+  expect(logger.warn).not.toHaveBeenCalled();
+});
+
+it('warns and uses the default for an enableEventCompression of the wrong type', () => {
+  const opts = validateBrowserOptions(
+    {
+      // @ts-ignore
+      enableEventCompression: 'yes',
+    },
+    logger,
+  );
+
+  expect(opts.enableEventCompression).toBe(false);
+  expect(logger.warn).toHaveBeenCalledWith(
+    'Config option "enableEventCompression" should be of type boolean, got string, using default value',
+  );
+});
+
+it('strips enableEventCompression from base options', () => {
+  const baseOpts = filterToBaseOptionsWithDefaults({ enableEventCompression: true });
+  expect(baseOpts).not.toHaveProperty('enableEventCompression');
+});
