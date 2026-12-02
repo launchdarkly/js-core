@@ -32,6 +32,8 @@ export interface DataSourceStatusErrorInfo {
  *   graceful local close carries no error. A failed source carries the error
  *   info and its failure class.
  * - `terminal_error`: Unrecoverable error; no further results will be produced.
+ *   The server sources use `shutdown` with `failureClass: 'unexpected'`
+ *   instead. The state stays until the client sources migrate.
  * - `goodbye`: Server-initiated disconnect. Synchronizers reconnect internally
  *   and may still produce results. Initializers are single-shot, so the
  *   orchestrator moves on to the next one.
@@ -166,6 +168,9 @@ export function interrupted(
 /**
  * Signals an unrecoverable error. The orchestrator will block this source
  * and move on; it will not retry.
+ *
+ * The server sources use `shutdown` with `failureClass: 'unexpected'` instead.
+ * This helper stays for the client sources, which still consume the state.
  */
 export function terminalError(
   errorInfo: DataSourceStatusErrorInfo,
@@ -216,6 +221,7 @@ export function shutdown(
   errorInfo?: DataSourceStatusErrorInfo,
   fallback: FallbackDirective = NO_FALLBACK,
   failureClass?: FailureClass,
+  serverDirectedDelay?: number,
 ): StatusResult {
   return {
     type: 'status',
@@ -227,6 +233,7 @@ export function shutdown(
     }),
     ...(failureClass !== undefined && { failureClass }),
     retryReset: false,
+    ...(serverDirectedDelay !== undefined && { serverDirectedDelay }),
   };
 }
 

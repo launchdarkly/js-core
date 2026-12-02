@@ -379,6 +379,20 @@ it('returns a goodbye action with reason and logs it', () => {
   expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Server is shutting down'));
 });
 
+it('carries the protocolFallbackTTL directive on the goodbye action', () => {
+  const handler = createHandler();
+  const action = handler.processEvent({
+    event: 'goodbye',
+    data: { reason: 'migrate', protocolFallbackTTL: 60 },
+  });
+
+  expect(action).toEqual({
+    type: 'goodbye',
+    reason: 'migrate',
+    fallback: { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 },
+  });
+});
+
 it('resets state after goodbye so subsequent events do not produce payloads', () => {
   const handler = createHandler();
   handler.processEvent(intentEvent('xfer-full', 'p1', 1));
