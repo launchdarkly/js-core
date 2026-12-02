@@ -1360,25 +1360,10 @@ export default class LDClientImpl implements LDClient {
         const clientOnly = !!options?.clientSideOnly;
         const detailsOnlyIfTracked = !!options?.detailsOnlyForTrackedFlags;
 
-        // The completion callback and the error handler can both reach finish. The state
-        // resolves once. After the state resolves, a result that arrives later is dropped.
-        let finished = false;
+        // The promise resolves before the callback runs, so an exception from the callback
+        // cannot leave the promise pending.
         const finish = () => {
-          if (finished) {
-            return;
-          }
-          finished = true;
-          let res: LDFlagsState;
-          try {
-            res = builder.build();
-          } catch (err) {
-            // The fallback is the empty state that is not valid, the same as the offline result.
-            // The promise resolves even when the build throws.
-            logEvalError(err);
-            res = emptyInvalidState();
-          }
-          // The promise resolves before the callback runs, so an exception from the callback
-          // cannot leave the promise pending.
+          const res = builder.build();
           resolve(res);
           runCallback(res);
         };
@@ -1419,7 +1404,7 @@ export default class LDClientImpl implements LDClient {
               }
             };
             const addResult = (res: EvalResult) => {
-              if (finished || added) {
+              if (added) {
                 return;
               }
               const requireExperimentData = isExperiment(flag, res.detail.reason);
@@ -1481,12 +1466,6 @@ export default class LDClientImpl implements LDClient {
             }
           },
           finish,
-          (err) => {
-            // When an exception escapes the guard of a flag, or escapes finish, the promise
-            // resolves with the flags evaluated so far. Later results do not change the state.
-            logEvalError(err);
-            finish();
-          },
         );
       };
       // The read goes through the store read boundary, so it has override precedence and includes

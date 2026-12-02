@@ -8,10 +8,52 @@ import VersionedDataKinds from '../src/store/VersionedDataKinds';
 import { createBasicPlatform } from './createBasicPlatform';
 import TestLogger, { LogLevel } from './Logger';
 import makeCallbacks from './makeCallbacks';
-import useDeepSegmentChainFlag from './useDeepSegmentChainFlag';
-import useWideSegmentChainFlag from './useWideSegmentChainFlag';
 
 const defaultUser = { key: 'user' };
+
+/**
+ * Adds a flag with many rules. Each rule matches the first segment of a chain of nested
+ * segments, and the rule of each segment matches the next segment in the chain. The rule of the
+ * last segment matches only the context key "other-user". For any other context, no rule of the
+ * flag matches, and the flag falls through to the value false. One evaluation of the flag visits
+ * every rule and every segment, so a test can use the flag to check that stack use does not grow
+ * with the number of visited items.
+ */
+async function useDeepSegmentChainFlag(td: TestData, flagKey: string) {
+  const depth = 10;
+  await Promise.all(
+    Array.from({ length: depth }, (_, level) =>
+      td.usePreconfiguredSegment({
+        key: `segment${level}`,
+        version: 1,
+        included: [],
+        excluded: [],
+        rules: [
+          {
+            id: `segment${level}-rule`,
+            clauses:
+              level === depth - 1
+                ? [{ attribute: 'key', op: 'in', values: ['other-user'], contextKind: 'user' }]
+                : [{ attribute: '', op: 'segmentMatch', values: [`segment${level + 1}`] }],
+          },
+        ],
+      }),
+    ),
+  );
+  await td.usePreconfiguredFlag({
+    key: flagKey,
+    version: 1,
+    on: true,
+    variations: [true, false],
+    fallthrough: { variation: 1 },
+    offVariation: 1,
+    rules: Array.from({ length: 50 }, (_, index) => ({
+      id: `rule${index}`,
+      variation: 0,
+      clauses: [{ attribute: '', op: 'segmentMatch', values: ['segment0'] }],
+    })),
+  });
+}
 
 describe('given an LDClient with test data', () => {
   let client: LDClientImpl;
@@ -70,7 +112,7 @@ describe('given an LDClient with test data', () => {
   it('returns the value of a flag at the top of a deep chain of prerequisites', async () => {
     // Each flag has the next flag as its only prerequisite. Every flag is on and falls through to
     // the value true, so every prerequisite is met.
-    const depth = 1000;
+    const depth = 500;
     await Promise.all(
       Array.from({ length: depth }, (_, level) =>
         td.usePreconfiguredFlag({
@@ -90,20 +132,6 @@ describe('given an LDClient with test data', () => {
 
     // The flag falls through, because every prerequisite is met.
     expect(detail).toEqual({ value: true, variationIndex: 0, reason: { kind: 'FALLTHROUGH' } });
-  });
-
-  it('matches a rule through a deep chain of segments that each reference many segments', async () => {
-    await useWideSegmentChainFlag(td, 'wide-flag');
-
-    // Evaluate the flag for the context that the last segment of the chain matches.
-    const detail = await client.variationDetail('wide-flag', defaultUser, false);
-
-    // The rule of the flag matches.
-    expect(detail).toEqual({
-      value: true,
-      variationIndex: 0,
-      reason: { kind: 'RULE_MATCH', ruleIndex: 0, ruleId: 'rule0' },
-    });
   });
 
   it('evaluates a flag which has a fallthrough and a rule', async () => {

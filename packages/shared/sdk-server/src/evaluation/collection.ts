@@ -26,14 +26,10 @@ export function firstResult<T, U>(
  */
 export type IterationErrorHandler = (err: unknown) => void;
 
-/**
- * The number of nested checks, and of continuations after a check that completed later, that run
- * on one stack before the iteration continues from a microtask.
- */
-export const ITERATION_RECURSION_LIMIT = 50;
+const ITERATION_RECURSION_LIMIT = 50;
 
-// The nesting levels on the current stack.
-let nestingDepth = 0;
+// The recursion levels on the current stack.
+let recursionDepth = 0;
 
 function defer(step: () => void, onError?: IterationErrorHandler): void {
   // When we hit the recursion limit we defer execution
@@ -77,7 +73,7 @@ function seriesAsync<T>(
     cb(false);
     return;
   }
-  if (nestingDepth >= ITERATION_RECURSION_LIMIT && index < collection.length) {
+  if (recursionDepth >= ITERATION_RECURSION_LIMIT && index < collection.length) {
     defer(() => seriesAsync(collection, check, all, index, cb, onError), onError);
     return;
   }
@@ -87,7 +83,7 @@ function seriesAsync<T>(
     // The result of a check that completes before it returns. Undefined while the check is
     // pending.
     let syncResult: boolean | undefined;
-    nestingDepth += 1;
+    recursionDepth += 1;
     try {
       check(collection[i], i, (res) => {
         if (inCheck) {
@@ -98,7 +94,7 @@ function seriesAsync<T>(
         continueAfter(collection, check, all, i, res, cb, onError);
       });
     } finally {
-      nestingDepth -= 1;
+      recursionDepth -= 1;
     }
     inCheck = false;
     if (syncResult === undefined) {
@@ -115,7 +111,7 @@ function seriesAsync<T>(
 
 /**
  * Continue the iteration after the check at index completed later with res. The continuation is
- * one nesting level, so a chain of completions that arrive later also continues from a microtask
+ * one recursion level, so a chain of completions that arrive later also continues from a microtask
  * at the recursion limit.
  */
 function continueAfter<T>(
@@ -127,11 +123,11 @@ function continueAfter<T>(
   cb: (res: boolean) => void,
   onError?: IterationErrorHandler,
 ): void {
-  if (nestingDepth >= ITERATION_RECURSION_LIMIT) {
+  if (recursionDepth >= ITERATION_RECURSION_LIMIT) {
     defer(() => continueAfter(collection, check, all, index, res, cb, onError), onError);
     return;
   }
-  nestingDepth += 1;
+  recursionDepth += 1;
   try {
     if (all ? !res : res) {
       cb(!all);
@@ -139,7 +135,7 @@ function continueAfter<T>(
     }
     seriesAsync(collection, check, all, index + 1, cb, onError);
   } finally {
-    nestingDepth -= 1;
+    recursionDepth -= 1;
   }
 }
 

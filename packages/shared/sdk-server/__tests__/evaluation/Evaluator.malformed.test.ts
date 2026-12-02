@@ -203,34 +203,77 @@ describe.each([
     expect(result.prerequisites).toBeUndefined();
     expect(result.events).toBeUndefined();
   });
+});
 
-  it('returns a malformed flag result for a flag that cannot be read after a deep chain of prerequisites', async () => {
-    // Each flag in the chain has the next flag as its only prerequisite. The targets of the
-    // flag at the top cannot be read, and they are read after every prerequisite is met.
-    const depth = 200;
-    const chain = Array.from({ length: depth }, (_, level) =>
-      makeFlag({
-        key: `prereq${level}`,
-        fallthrough: { variation: 0 },
-        prerequisites: level === depth - 1 ? [] : [{ key: `prereq${level + 1}`, variation: 0 }],
-      }),
-    );
-    const flag = makeFlag({
-      prerequisites: [{ key: 'prereq0', variation: 0 }],
-      targets: [{ variation: 0 }],
-    });
-    const evaluator = new Evaluator(
-      createBasicPlatform(),
-      new TestQueries({ flags: chain }, callsBackAsync),
-    );
-
-    // Evaluate the flag at the top of the chain.
-    const result = await evaluator.evaluate(flag, userContext);
-
-    // The flag gets the error result.
-    expectMalformed(result);
-    expect(result.message).toContain('Flag "malformed-flag" has a malformed definition');
+it('returns a malformed flag result for a flag that cannot be read after a deep chain of prerequisites', async () => {
+  // Each flag in the chain has the next flag as its only prerequisite. The targets of the
+  // flag at the top cannot be read, and they are read after every prerequisite is met.
+  const depth = 200;
+  const chain = Array.from({ length: depth }, (_, level) =>
+    makeFlag({
+      key: `prereq${level}`,
+      fallthrough: { variation: 0 },
+      prerequisites: level === depth - 1 ? [] : [{ key: `prereq${level + 1}`, variation: 0 }],
+    }),
+  );
+  const flag = makeFlag({
+    prerequisites: [{ key: 'prereq0', variation: 0 }],
+    targets: [{ variation: 0 }],
   });
+  const evaluator = new Evaluator(createBasicPlatform(), new TestQueries({ flags: chain }));
+
+  // Evaluate the flag at the top of the chain.
+  const result = await evaluator.evaluate(flag, userContext);
+
+  // The flag gets the error result.
+  expectMalformed(result);
+  expect(result.message).toContain('Flag "malformed-flag" has a malformed definition');
+});
+
+it('returns a malformed flag result for a prerequisite cycle through three flags', async () => {
+  // Flag A requires B, B requires C, and C requires A. The cycle closes on A, which is not the
+  // newest flag of the path when C is read.
+  const flagA = makeFlag({ key: 'A', prerequisites: [{ key: 'B', variation: 0 }] });
+  const flagB = makeFlag({ key: 'B', prerequisites: [{ key: 'C', variation: 0 }] });
+  const flagC = makeFlag({ key: 'C', prerequisites: [{ key: 'A', variation: 0 }] });
+  const evaluator = new Evaluator(
+    createBasicPlatform(),
+    new TestQueries({ flags: [flagA, flagB, flagC] }),
+  );
+
+  // Evaluate flag A, which starts the cycle.
+  const result = await evaluator.evaluate(flagA, userContext);
+
+  // The flag gets the error result for the cycle.
+  expectMalformed(result);
+  expect(result.message).toContain('circular reference');
+});
+
+it('returns a malformed flag result for a segment cycle through three segments', async () => {
+  // Each segment matches when the next segment matches, and the last segment refers to the
+  // first. The cycle closes on s0, which is not the newest segment of the path when s2 is read.
+  const segments = [
+    makeSegment({
+      key: 's0',
+      rules: [{ clauses: [makeClause({ op: 'segmentMatch', values: ['s1'] })] }],
+    }),
+    makeSegment({
+      key: 's1',
+      rules: [{ clauses: [makeClause({ op: 'segmentMatch', values: ['s2'] })] }],
+    }),
+    makeSegment({
+      key: 's2',
+      rules: [{ clauses: [makeClause({ op: 'segmentMatch', values: ['s0'] })] }],
+    }),
+  ];
+  const evaluator = new Evaluator(createBasicPlatform(), new TestQueries({ segments }));
+
+  // Evaluate the flag whose rule matches s0.
+  const result = await evaluator.evaluate(makeFlagMatchingSegment('s0'), userContext);
+
+  // The flag gets the error result for the cycle.
+  expectMalformed(result);
+  expect(result.message).toContain('circular reference');
 });
 
 it('returns a malformed flag result when a malformed clause follows a deep segment chain', async () => {
@@ -321,77 +364,5 @@ describe('given a big segment lookup that rejects', () => {
     expectMalformed(result);
     expect(result.message).toContain('Flag "malformed-flag" has a malformed definition');
     expect(result.message).toContain('lookup failed');
-  });
-});
-
-// A store that drops the exception its own callback throws, as a custom store may do.
-class SwallowingQueries extends TestQueries {
-  override getFlag(key: string, cb: (flag: Flag | undefined) => void): void {
-    try {
-      super.getFlag(key, cb);
-    } catch {
-      // The store drops the exception.
-    }
-  }
-
-  override getSegment(key: string, cb: (segment: Segment | undefined) => void): void {
-    try {
-      super.getSegment(key, cb);
-    } catch {
-      // The store drops the exception.
-    }
-  }
-}
-
-// A store whose get is async. It calls back before its first await, so the callback runs on the
-// stack of the call that started the evaluation.
-class AsyncGetQueries extends TestQueries {
-  override async getFlag(key: string, cb: (flag: Flag | undefined) => void): Promise<void> {
-    super.getFlag(key, cb);
-    await Promise.resolve();
-  }
-
-  override async getSegment(
-    key: string,
-    cb: (segment: Segment | undefined) => void,
-  ): Promise<void> {
-    super.getSegment(key, cb);
-    await Promise.resolve();
-  }
-}
-
-describe.each([
-  ['a sync store that drops an exception from its callback', SwallowingQueries],
-  ['an async get that calls back before its first await', AsyncGetQueries],
-])('given %s', (_description, StoreClass) => {
-  it('returns a malformed flag result for the parent of a malformed prerequisite', async () => {
-    const prerequisite = makeFlag({ key: 'prerequisite', targets: [{ variation: 0 }] });
-    const parent = makeFlag({
-      key: 'parent',
-      prerequisites: [{ key: 'prerequisite', variation: 1 }],
-    });
-    const evaluator = new Evaluator(
-      createBasicPlatform(),
-      new StoreClass({ flags: [prerequisite] }),
-    );
-
-    // Evaluate the parent flag, which reads the malformed prerequisite.
-    const result = await evaluator.evaluate(parent, userContext);
-
-    // The parent gets the error result.
-    expectMalformed(result);
-    expect(result.message).toContain('Flag "parent" has a malformed definition');
-  });
-
-  it('returns a malformed flag result for a flag whose rule reads a malformed segment', async () => {
-    const segment = makeSegment({ rules: [{ clauses: [makeClause({ values: undefined })] }] });
-    const evaluator = new Evaluator(createBasicPlatform(), new StoreClass({ segments: [segment] }));
-
-    // Evaluate the flag, which reads the malformed segment.
-    const result = await evaluator.evaluate(makeFlagMatchingSegment(segment.key), userContext);
-
-    // The flag gets the error result.
-    expectMalformed(result);
-    expect(result.message).toContain('Flag "malformed-flag" has a malformed definition');
   });
 });

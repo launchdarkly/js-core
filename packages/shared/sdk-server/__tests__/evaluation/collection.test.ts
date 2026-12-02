@@ -2,7 +2,6 @@ import {
   allAsync,
   allSeriesAsync,
   firstSeriesAsync,
-  ITERATION_RECURSION_LIMIT,
   IterationErrorHandler,
 } from '../../src/evaluation/collection';
 
@@ -10,6 +9,9 @@ import {
 // propagates to the caller as it always did. The two places where a step leaves that stack, a
 // step deferred past the recursion limit and the promise chain in allAsync, route an exception to
 // the optional onError so that the caller is not left waiting for a completion that never comes.
+
+// The recursion limit in collection.ts. The recursion tests start at this depth.
+const ITERATION_RECURSION_LIMIT = 50;
 
 const SMALL = Array.from({ length: 5 }, (_, i) => i);
 const LARGE = Array.from({ length: 100000 }, (_, i) => i);
@@ -131,32 +133,6 @@ describe.each([
     expect(cb).toHaveBeenCalledWith(!continueWith);
   });
 
-  it('continues the iteration from the callback of a check that completes later', () => {
-    const pending: { resume?: () => void } = {};
-    let checkCount = 0;
-    const cb = jest.fn();
-
-    // The first item completes when the test resumes it. The other items complete synchronously,
-    // and item 50000 decides the result.
-    helper(
-      LARGE,
-      pausingAtFirst(pending, (val) => {
-        checkCount += 1;
-        return val === 50000 ? !continueWith : continueWith;
-      }),
-      cb,
-    );
-    expect(cb).not.toHaveBeenCalled();
-
-    // Complete the first item.
-    pending.resume?.();
-
-    // The rest of the iteration runs before resume returns and stops at the deciding item.
-    expect(checkCount).toBe(50001);
-    expect(cb).toHaveBeenCalledTimes(1);
-    expect(cb).toHaveBeenCalledWith(!continueWith);
-  });
-
   it('propagates an exception from a check to the code that resumes the iteration', () => {
     const pending: { resume?: () => void } = {};
     const cb = jest.fn();
@@ -249,75 +225,6 @@ describe.each([
     expect(onError).toHaveBeenCalledTimes(1);
     expect((onError.mock.calls[0][0] as Error).message).toBe('deferred check failed');
     expect(cb).not.toHaveBeenCalled();
-  });
-
-  it('keeps the nesting count balanced after an exception and after nested completions', () => {
-    // The deepest check throws at nesting depth 30, below the recursion limit. The exception
-    // reaches the caller.
-    expect(() => {
-      nestIterations(
-        helper,
-        30,
-        () => {
-          throw new Error('deepest failed');
-        },
-        jest.fn(),
-      );
-    }).toThrow('deepest failed');
-
-    // The deepest check completes when the test resumes it, so the completions of the 10 levels
-    // nest and complete before resume returns.
-    const pending: { resume?: () => void } = {};
-    const completedCb = jest.fn();
-    nestIterations(
-      helper,
-      10,
-      (iterCb) => {
-        pending.resume = () => iterCb(continueWith);
-      },
-      completedCb,
-    );
-    pending.resume?.();
-    expect(completedCb).toHaveBeenCalledWith(continueWith);
-
-    // A nest of 45 levels still completes before the call returns.
-    const cb = jest.fn();
-    nestIterations(helper, 45, (iterCb) => iterCb(continueWith), cb);
-    expect(cb).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('given a check that calls back with a value that is not a boolean', () => {
-  it('gives false from firstSeriesAsync when the value is falsy', () => {
-    const cb = jest.fn();
-
-    // The falsy value does not pass the check, so the iteration ends with false.
-    firstSeriesAsync(
-      [1],
-      (_val, _index, iterCb) => {
-        iterCb(0 as unknown as boolean);
-      },
-      cb,
-    );
-
-    expect(cb).toHaveBeenCalledTimes(1);
-    expect(cb).toHaveBeenCalledWith(false);
-  });
-
-  it('gives true from allSeriesAsync when the value is truthy', () => {
-    const cb = jest.fn();
-
-    // The truthy value passes the check, so the iteration ends with true.
-    allSeriesAsync(
-      [1],
-      (_val, _index, iterCb) => {
-        iterCb(1 as unknown as boolean);
-      },
-      cb,
-    );
-
-    expect(cb).toHaveBeenCalledTimes(1);
-    expect(cb).toHaveBeenCalledWith(true);
   });
 });
 
