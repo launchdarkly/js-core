@@ -38,6 +38,7 @@ it('logs no warnings when all configuration is valid', () => {
       eventUrlTransformer: (url: string) => url,
       storage,
       eventSource,
+      enableEventCompression: true,
     },
     logger,
   );
