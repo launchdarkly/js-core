@@ -6,37 +6,37 @@
 [![NPM][sdk-vercel-dm-badge]][sdk-vercel-npm-link]
 [![NPM][sdk-vercel-dt-badge]][sdk-vercel-npm-link]
 
-This library supports using Vercel [Edge Config](https://vercel.com/docs/concepts/edge-network/edge-config) to replace the default in-memory feature store of the [LaunchDarkly Node.js SDK](https://github.com/launchdarkly/node-server-sdk).
+This library supports using Vercel [Global Config](https://vercel.com/docs/global-config) to replace the default in-memory feature store of the [LaunchDarkly Node.js SDK](https://github.com/launchdarkly/node-server-sdk).
 
 ## The LaunchDarkly Vercel integration is required
 
-This SDK requires [LaunchDarkly's Vercel integration](https://docs.launchdarkly.com/integrations/vercel?q=verc) to push feature flag data into a Vercel Edge Config. The Vercel integration is available to customers on an Enterprise plan. To learn more, [read about our pricing](https://launchdarkly.com/pricing/). To upgrade your plan, [contact Sales](https://launchdarkly.com/contact-sales/).
+This SDK requires [LaunchDarkly's Vercel integration](https://docs.launchdarkly.com/integrations/vercel?q=verc) to push feature flag data into a Vercel Global Config. The Vercel integration is available to customers on an Enterprise plan. To learn more, [read about our pricing](https://launchdarkly.com/pricing/). To upgrade your plan, [contact Sales](https://launchdarkly.com/contact-sales/).
 
 For more information, see the [Vercel SDK reference](https://docs.launchdarkly.com/sdk/edge/vercel).
 
 ## Install
 
 ```shell
-npm i @launchdarkly/vercel-server-sdk
+npm i @launchdarkly/vercel-server-sdk @vercel/global-config
 ```
 
 or yarn:
 
 ```shell
-yarn add -D @launchdarkly/vercel-server-sdk
+yarn add @launchdarkly/vercel-server-sdk @vercel/global-config
 ```
 
 ## Quick start
 
-Initialize the ldClient with the [Vercel Edge SDK](https://vercel.com/docs/concepts/edge-network/edge-config/edge-config-sdk) and your LaunchDarkly [client-side ID](https://docs.launchdarkly.com/sdk/concepts/client-side-server-side#client-side-id):
+Initialize the ldClient with the [Vercel Global Config SDK](https://vercel.com/docs/global-config/global-config-sdk) and your LaunchDarkly [client-side ID](https://docs.launchdarkly.com/sdk/concepts/client-side-server-side#client-side-id):
 
 ```typescript
-import { createClient } from '@vercel/edge-config';
+import { createClient } from '@vercel/global-config';
 
 import { init } from '@launchdarkly/vercel-server-sdk';
 
-const edgeClient = createClient(process.env.EDGE_CONFIG);
-const ldClient = init('YOUR CLIENT-SIDE ID', edgeClient);
+const globalConfigClient = createClient(process.env.GLOBAL_CONFIG ?? process.env.EDGE_CONFIG);
+const ldClient = init('YOUR CLIENT-SIDE ID', globalConfigClient);
 
 await ldClient.waitForInitialization();
 const ldContext = {

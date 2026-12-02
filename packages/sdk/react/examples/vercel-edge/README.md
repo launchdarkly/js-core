@@ -2,10 +2,10 @@
 
 We've built a simple web application that demonstrates how the LaunchDarkly React SDK works with
 the Vercel Edge SDK. The app evaluates feature flags using data stored in
-[Vercel Edge Config](https://vercel.com/docs/edge-config/overview) and renders the result using
+[Vercel Global Config](https://vercel.com/docs/global-config) and renders the result using
 React Server Components.
 
-The Vercel SDK reads flag data from Edge Config instead of connecting to LaunchDarkly servers
+The Vercel SDK reads flag data from Global Config instead of connecting to LaunchDarkly servers
 directly, providing ultra-low latency flag evaluation at the edge.
 
 The demo shows 2 ways to use React server-side rendering:
@@ -26,20 +26,20 @@ This demo requires Node.js 18 or higher.
 ## Prerequisites
 
 This example requires the [LaunchDarkly Vercel integration](https://vercel.com/integrations/launchdarkly)
-to be configured. The integration syncs your LaunchDarkly flag data to Vercel Edge Config so that
+to be configured. The integration syncs your LaunchDarkly flag data to Vercel Global Config so that
 the Vercel SDK can read it without connecting to LaunchDarkly servers.
 
 ## Build instructions
 
-1. Set the `VERCEL_EDGE_CONFIG` environment variable to your Vercel Edge Config connection string.
-   You can find this in your Vercel project settings under Edge Config.
+1. Set the `GLOBAL_CONFIG` environment variable to your Vercel Global Config connection string.
+   You can find this in your Vercel project settings under Global Config. Existing setups using `VERCEL_EDGE_CONFIG` or `EDGE_CONFIG` still work.
 
    ```bash
-   export VERCEL_EDGE_CONFIG="https://edge-config.vercel.com/ecfg_..."
+   export GLOBAL_CONFIG="https://global-config.vercel.com/ecfg_...?token=..."
    ```
 
 2. Set the `LD_CLIENT_SIDE_ID` environment variable to your LaunchDarkly client-side ID.
-   The Vercel SDK uses this to look up flag data in Edge Config, and the same value is used
+   The Vercel SDK uses this to look up flag data in Global Config, and the same value is used
    to bootstrap the browser SDK.
 
    ```bash

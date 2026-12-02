@@ -23,14 +23,14 @@ For simplicity, we recommend [creating a new LaunchDarkly project](https://docs.
 
 #### Set up the LaunchDarkly Vercel integration
 
-You will need to have the LaunchDarkly Vercel integration configured to push feature flag data to your Vercel Edge Config. Read the [Vercel documentation](https://docs.launchdarkly.com/integrations/vercel/) to set up the integration. Be sure to connect the project you created above.
+You will need to have the LaunchDarkly Vercel integration configured to push feature flag data to your Vercel Global Config. Read the [Vercel documentation](https://docs.launchdarkly.com/integrations/vercel/) to set up the integration. Be sure to connect the project you created above.
 
 #### Set up environment variables
 
 1. Copy this directory in a new repository.
 2. Create a new Vercel project based on the new repository.
 3. [Add a new environment variable to your project](https://vercel.com/docs/concepts/projects/environment-variables) named `LD_CLIENT_SIDE_ID` and set it to the LaunchDarkly client-side ID for the **Test** environment in the project you created above.
-4. Follow [Vercel's documentation](https://vercel.com/docs/storage/edge-config/get-started) to connect an Edge Config to your new project.
+4. Follow [Vercel's documentation](https://vercel.com/docs/global-config/get-started) to connect a Global Config to your new project.
 5. Run the following command to link your local codebase to your Vercel project:
 
 ```shell
@@ -44,7 +44,7 @@ vercel env pull .env.development.local
 ```
 
 7. After completing the guide above, you should have linked this example app to your Vercel project and created an `.env.development.local`.
-8. Verify the contents of `.env.development.local` have values for the `LD_CLIENT_SIDE_ID` and `EDGE_CONFIG`.
+8. Verify the contents of `.env.development.local` have values for the `LD_CLIENT_SIDE_ID` and `GLOBAL_CONFIG`. If your store was connected before the rename, `EDGE_CONFIG` still works.
 9. Run the following command to install all dependencies:
 
 ```shell

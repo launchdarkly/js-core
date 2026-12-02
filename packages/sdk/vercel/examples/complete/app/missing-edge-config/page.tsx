@@ -1,4 +1,4 @@
-export default function MissingEdgeConfigDialog() {
+export default function MissingGlobalConfigDialog() {
   return (
     <div className="relative z-10" aria-labelledby="modal-title" role="dialog" aria-modal="true">
       <div className="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity" />
@@ -34,9 +34,9 @@ export default function MissingEdgeConfigDialog() {
                   </p>
                   <ol className="text-sm text-gray-500 list-disc ml-8 mt-2 flex gap-2 flex-col">
                     <li className="list-item list-disc">
-                      Create an Edge Config and connect it to this project and store its connection
+                      Create a Global Config and connect it to this project and store its connection
                       string under the{' '}
-                      <span className="bg-gray-100 p-1 text-gray-900 rounded">EDGE_CONFIG</span>{' '}
+                      <span className="bg-gray-100 p-1 text-gray-900 rounded">GLOBAL_CONFIG</span>{' '}
                       environment variable
                     </li>
                     <li className="list-item list-disc">
