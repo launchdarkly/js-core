@@ -13,7 +13,11 @@ export async function middleware(
   _context: NextFetchEvent,
 ) {
   const connectionString = process.env.GLOBAL_CONFIG ?? process.env.EDGE_CONFIG;
-  if (!connectionString || !process.env.LD_CLIENT_SIDE_ID || !parseConnectionString(connectionString)) {
+  if (
+    !connectionString ||
+    !process.env.LD_CLIENT_SIDE_ID ||
+    !parseConnectionString(connectionString)
+  ) {
     return NextResponse.rewrite(new URL('/missing-edge-config', url));
   }
 
