@@ -84,13 +84,13 @@ export default class BrowserRequests implements Requests {
    */
   constructor(eventSourceFactory?: LDEventSourceFactory, enableEventCompression?: boolean) {
     this._eventSourceFactory = eventSourceFactory ?? defaultEventSourceFactory;
-    this._enableEventCompression = enableEventCompression === true;
+    this._enableEventCompression = enableEventCompression ?? false;
   }
 
   private _canCompress(options: Options): boolean {
     return (
       this._enableEventCompression &&
-      options.compressBodyIfPossible === true &&
+      (options.compressBodyIfPossible ?? false) &&
       options.method?.toLowerCase() === 'post' &&
       typeof options.body === 'string' &&
       options.body.length > 0 &&

@@ -152,9 +152,11 @@ export interface Options {
   timeout?: number;
   /**
    * For use in browser environments. Platform support will be best effort for this field.
-   * A browser rejects a keepalive request with a body over its keepalive size limit. A browser
-   * Requests implementation sends the request without keepalive when the body that it sends is
-   * over that limit.
+   * The Fetch standard limits the total body size of in-flight keepalive requests, and all
+   * code on the page shares that limit. An implementation cannot know how much of the limit
+   * is left, so it sends the first attempt with keepalive whatever the body size. A browser
+   * rejects a request over the limit like any other transport error, and the caller's retry
+   * can send the same body without keepalive.
    * https://developer.mozilla.org/en-US/docs/Web/API/RequestInit#keepalive
    */
   keepalive?: boolean;
