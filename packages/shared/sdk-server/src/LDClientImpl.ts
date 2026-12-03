@@ -1039,7 +1039,7 @@ export default class LDClientImpl implements LDClient {
         this._featureStore.getInitMetaData?.()?.environmentId,
       )
       .then((detail) => {
-        callback?.(null, detail.value);
+        this._runCallback(VARIATION_METHOD_NAME, callback, detail.value);
         return detail.value;
       });
   }
@@ -1064,12 +1064,25 @@ export default class LDClientImpl implements LDClient {
             this._eventFactoryWithReasons,
             (res) => {
               resolve(res.detail);
-              callback?.(null, res.detail);
+              this._runCallback(VARIATION_METHOD_DETAIL_NAME, callback, res.detail);
             },
           );
         }),
       this._featureStore.getInitMetaData?.()?.environmentId,
     );
+  }
+
+  // An exception from the callback is logged, so it cannot reject the returned promise.
+  private _runCallback(
+    methodName: string,
+    callback: ((err: any, res: any) => void) | undefined,
+    value: any,
+  ): void {
+    try {
+      callback?.(null, value);
+    } catch (err) {
+      this._logger?.error(`${methodName} callback threw: ${safeString(err)}`);
+    }
   }
 
   private _typedEval<TResult>(
@@ -1328,14 +1341,8 @@ export default class LDClientImpl implements LDClient {
     options?: LDFlagsStateOptions,
     callback?: (err: Error | null, res: LDFlagsState) => void,
   ): Promise<LDFlagsState> {
-    // An exception from the callback is logged, so it cannot reach the caller or stop the state
-    // from resolving.
     const runCallback = (res: LDFlagsState) => {
-      try {
-        callback?.(null, res);
-      } catch (err) {
-        this._logger?.error(`allFlagsState callback threw: ${safeString(err)}`);
-      }
+      this._runCallback('allFlagsState', callback, res);
     };
     const logEvalError = (err: unknown) => {
       this._logger?.error(`Error while evaluating all flags: ${safeString(err)}`);

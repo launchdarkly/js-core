@@ -53,13 +53,11 @@ function defer(step: () => void, onError?: IterationErrorHandler): void {
  * Check the items of a collection one at a time, in order, starting at index.
  *
  * A check that completes before it returns gives control back to the loop, so the stack does not
- * grow with the number of items. A check that completes later continues the iteration from its
- * callback. An exception from a check propagates to the code that started the iteration or that
- * called the callback of the check that completed later. A check must call back with a boolean,
- * because the loop reads an undefined result as a check that is still pending.
+ * grow. A check that completes later continues the iteration from its callback. A check must call
+ * back with a boolean, because the loop reads an undefined result as pending.
  *
  * At the recursion limit, the iteration continues from a microtask. An exception from that step
- * goes to onError, or is an unhandled rejection without it.
+ * goes to onError.
  */
 function seriesAsync<T>(
   collection: T[] | undefined,
@@ -180,11 +178,8 @@ export function firstSeriesAsync<T>(
  * @param cb Callback executed when all items have been checked. The callback
  * will be called with true if each item resulted in true, otherwise it will
  * be called with false.
- * @param onError Receives an exception from cb, or an exception that a check throws synchronously
- * before it calls back. When a check throws before it calls back, cb is not called. An exception
- * that a check throws synchronously after it calls back is lost. An exception that a check throws
- * asynchronously does not reach onError. Without onError, an exception that onError would receive
- * is an unhandled rejection.
+ * @param onError Receives an exception that cb throws, or that a check throws before it calls
+ * back. An exception thrown after a check calls back is lost.
  */
 export function allAsync<T>(
   collection: T[] | undefined,
