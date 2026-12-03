@@ -1,6 +1,6 @@
 import { internal } from '@launchdarkly/js-sdk-common';
 
-import { LDClientImpl } from '../src';
+import { LDClientImpl, LDFeatureStore } from '../src';
 import EvalResult from '../src/evaluation/EvalResult';
 import Evaluator from '../src/evaluation/Evaluator';
 import FlagsStateBuilder from '../src/FlagsStateBuilder';
@@ -16,6 +16,10 @@ interface ClientWithEvaluator {
 
 interface ClientWithReadStore {
   _readStore: ReadStore;
+}
+
+interface ClientWithFeatureStore {
+  _featureStore: LDFeatureStore;
 }
 
 type EvaluateCb = Evaluator['evaluateCb'];
@@ -272,9 +276,13 @@ describe('given an LDClient with test data', () => {
     // Each flag has the next flag as its only prerequisite. Every flag is on and falls through to
     // the value true, so every prerequisite is met.
     const depth = 3000;
-    await Promise.all(
-      Array.from({ length: depth }, (_, level) =>
-        td.usePreconfiguredFlag({
+    // Loading the flags through the data source runs one update per flag, and the dependency
+    // tracking of an update recurses once per level. On a smaller stack that overflows the
+    // setup before the evaluation starts, so the store is seeded in one call instead.
+    const flags = Object.fromEntries(
+      Array.from({ length: depth }, (_, level) => [
+        `prereq${level}`,
+        {
           key: `prereq${level}`,
           version: 1,
           on: true,
@@ -282,8 +290,12 @@ describe('given an LDClient with test data', () => {
           fallthrough: { variation: 0 },
           offVariation: 1,
           prerequisites: level === depth - 1 ? [] : [{ key: `prereq${level + 1}`, variation: 0 }],
-        }),
-      ),
+        },
+      ]),
+    );
+    (client as unknown as ClientWithFeatureStore)['_featureStore'].init(
+      { features: flags, segments: {} },
+      () => {},
     );
 
     // Evaluate all flags. Each flag evaluates its whole chain again, so the test needs more time
