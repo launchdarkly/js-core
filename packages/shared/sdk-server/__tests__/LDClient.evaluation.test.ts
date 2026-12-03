@@ -19,8 +19,8 @@ const defaultUser = { key: 'user' };
  * every rule and every segment, so a test can use the flag to check that stack use does not grow
  * with the number of visited items.
  */
-async function useDeepSegmentChainFlag(td: TestData, flagKey: string) {
-  const depth = 10;
+async function useDeepSegmentChainFlag(td: TestData, flagKey: string, segmentCount = 10) {
+  const depth = segmentCount;
   await Promise.all(
     Array.from({ length: depth }, (_, level) =>
       td.usePreconfiguredSegment({
@@ -107,6 +107,22 @@ describe('given an LDClient with test data', () => {
 
     // The flag falls through.
     expect(detail).toEqual({ value: false, variationIndex: 1, reason: { kind: 'FALLTHROUGH' } });
+  });
+
+  it('returns a rule match through a deep chain of deferred segments', async () => {
+    // A 20-segment chain pushes the match path past the iteration recursion limit, so part of
+    // the chain evaluates from a microtask.
+    await useDeepSegmentChainFlag(td, 'deep-flag', 20);
+
+    // Evaluate for the context that the last segment includes.
+    const detail = await client.variationDetail('deep-flag', { key: 'other-user' }, false);
+
+    // The first flag rule returns its variation and match reason.
+    expect(detail).toEqual({
+      value: true,
+      variationIndex: 0,
+      reason: { kind: 'RULE_MATCH', ruleId: 'rule0', ruleIndex: 0 },
+    });
   });
 
   it('returns the value of a flag at the top of a deep chain of prerequisites', async () => {

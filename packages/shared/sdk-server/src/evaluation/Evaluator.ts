@@ -123,22 +123,13 @@ function makeError(result: EvalResult): MatchError {
 }
 
 /**
- * A path of keys, linked from the newest key to the oldest. A descent adds one node that
- * shares the rest of the path with its parent, so the memory per level does not grow with the
- * depth.
+ * A set of keys on the active path. Each descent adds its key before evaluation and removes it
+ * when evaluation completes. Serial iteration keeps sibling paths independent.
  */
-interface VisitedPath {
-  key: string;
-  parent?: VisitedPath;
-}
+type VisitedPath = Set<string>;
 
 function pathIncludes(path: VisitedPath | undefined, key: string): boolean {
-  for (let node = path; node; node = node.parent) {
-    if (node.key === key) {
-      return true;
-    }
-  }
-  return false;
+  return path?.has(key) ?? false;
 }
 
 /**
@@ -251,7 +242,7 @@ export default class Evaluator {
    * @param context The context to evaluate the flag against.
    * @param state The current evaluation state.
    * @param visitedFlags The flags that have been visited during this evaluation.
-   * This is not part of the state, because it needs to be forked during prerequisite evaluations.
+   * This is not part of the state, because each descent adds and removes its own key in the shared set.
    * @param topLevel True when this function is being called in the direct evaluation of a flag,
    * versus the evaluation of a prerequisite.
    */
@@ -335,7 +326,10 @@ export default class Evaluator {
     allSeriesAsync(
       flag.prerequisites,
       (prereq, _index, iterCb) => {
-        if (pathIncludes(visitedFlags, prereq.key)) {
+        // The key can come from an untrusted descriptor. Read it once, because the cleanups below
+        // must not re-read it after it has thrown once.
+        const prereqKey = prereq.key;
+        if (pathIncludes(visitedFlags, prereqKey)) {
           prereqResult = EvalResult.forError(
             ErrorKinds.MalformedFlag,
             `Prerequisite of ${flag.key} causing a circular reference.` +
@@ -344,8 +338,12 @@ export default class Evaluator {
           iterCb(true);
           return;
         }
-        const updatedVisitedFlags: VisitedPath = { key: prereq.key, parent: visitedFlags };
-        this._queries.getFlag(prereq.key, (prereqFlag) => {
+        const updatedVisitedFlags = visitedFlags ?? new Set<string>();
+        updatedVisitedFlags.add(prereqKey);
+        // If the store throws before or after invoking its callback, the serial iteration aborts.
+        // No sibling resumes. The entry stays: a deferred continuation of this descent still
+        // needs the cycle protection, and without one the entry dies with the evaluation.
+        this._queries.getFlag(prereqKey, (prereqFlag) => {
           // The prerequisite is an evaluation in its own right. Its marker starts from its own
           // definition and merges into this flag's marker when it completes, so the marking
           // propagates upward only. Its record reflects only the definitions that its own
@@ -355,7 +353,8 @@ export default class Evaluator {
           // evaluation has left the stack, so this continuation catches its own exceptions.
           try {
             if (!prereqFlag) {
-              prereqResult = getOffVariation(flag, Reasons.prerequisiteFailed(prereq.key));
+              updatedVisitedFlags.delete(prereqKey);
+              prereqResult = getOffVariation(flag, Reasons.prerequisiteFailed(prereqKey));
               iterCb(false);
               return;
             }
@@ -367,6 +366,7 @@ export default class Evaluator {
               state,
               updatedVisitedFlags,
               (res) => {
+                updatedVisitedFlags.delete(prereqKey);
                 const prereqOverrideAffected = state.overrideAffected;
                 state.overrideAffected = parentOverrideAffected || prereqOverrideAffected;
                 if (prereqOverrideAffected) {
@@ -399,7 +399,7 @@ export default class Evaluator {
                 }
 
                 if (res.isOff || res.detail.variationIndex !== prereq.variation) {
-                  prereqResult = getOffVariation(flag, Reasons.prerequisiteFailed(prereq.key));
+                  prereqResult = getOffVariation(flag, Reasons.prerequisiteFailed(prereqKey));
                   return iterCb(false);
                 }
                 return iterCb(true);
@@ -469,16 +469,19 @@ export default class Evaluator {
             // The store may call back asynchronously; see _checkPrerequisites.
             try {
               if (segment) {
+                // The key can come from an untrusted descriptor. Read it once, because the
+                // cleanups below must not re-read it after it has thrown once.
+                const segmentKey = segment.key;
                 // The segment definition is read at this point, so an override segment marks the
                 // evaluation here. A match is not required: a negated clause turns a non-match into
                 // a match, so the definition shapes the result either way.
                 if (isOverrideEntry(segment)) {
                   state.overrideAffected = true;
                 }
-                if (pathIncludes(segmentsVisited, segment.key)) {
+                if (pathIncludes(segmentsVisited, segmentKey)) {
                   errorResult = EvalResult.forError(
                     ErrorKinds.MalformedFlag,
-                    `Segment rule referencing segment ${segment.key} caused a circular reference. ` +
+                    `Segment rule referencing segment ${segmentKey} caused a circular reference. ` +
                       'This is probably a temporary condition due to an incomplete update',
                   );
                   // There was an error, so stop checking further segments.
@@ -486,8 +489,13 @@ export default class Evaluator {
                   return;
                 }
 
-                const newVisited: VisitedPath = { key: segment?.key, parent: segmentsVisited };
+                const newVisited = segmentsVisited ?? new Set<string>();
+                newVisited.add(segmentKey);
+                // If segmentMatchContext throws, the entry stays: a deferred continuation of this
+                // descent still needs the cycle protection, and without one the entry dies with
+                // the evaluation. The surrounding catch sends the exception to state.onError.
                 this.segmentMatchContext(segment, context, state, newVisited, (res) => {
+                  newVisited.delete(segmentKey);
                   if (res.error) {
                     errorResult = res.result;
                   }

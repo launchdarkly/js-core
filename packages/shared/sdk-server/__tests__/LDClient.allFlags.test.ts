@@ -271,7 +271,7 @@ describe('given an LDClient with test data', () => {
   it('evaluates every flag of a deep chain of prerequisites', async () => {
     // Each flag has the next flag as its only prerequisite. Every flag is on and falls through to
     // the value true, so every prerequisite is met.
-    const depth = 1500;
+    const depth = 3000;
     await Promise.all(
       Array.from({ length: depth }, (_, level) =>
         td.usePreconfiguredFlag({
@@ -747,6 +747,38 @@ describe('given an LDClient whose evaluator throws for some flags', () => {
       ]);
     },
   );
+
+  it('keeps a value written before reading flag metadata throws', async () => {
+    addStoreItems({
+      throws: {
+        key: 'throws',
+        on: false,
+        offVariation: 0,
+        variations: ['a'],
+        get version(): number {
+          throw new Error('version failed');
+        },
+      },
+    });
+
+    // Evaluate all flags with a store item whose version cannot be read.
+    const state = await client.allFlagsState(defaultUser);
+
+    // The value remains in the state, but the failed flag has no metadata entry.
+    expect(state.valid).toBe(true);
+    expect(state.allValues()).toEqual({ throws: 'a', healthy: 'b', slow: 'c' });
+    expect(state.getFlagReason('throws')).toBeNull();
+    expect(state.toJSON()).toEqual({
+      throws: 'a',
+      healthy: 'b',
+      slow: 'c',
+      $flagsState: {
+        healthy: { version: 1, variation: 0 },
+        slow: { version: 1, variation: 0 },
+      },
+      $valid: true,
+    });
+  });
 
   it('keeps the error result of a flag when a later result is delivered', async () => {
     const late = holdEvaluation(EvalResult.forSuccess('late', { kind: 'FALLTHROUGH' }, 0));
