@@ -29,6 +29,16 @@ describe('given the example application', () => {
       .withTimeout(2000);
   });
 
+  it('includes a locale in the auto-env application context', async () => {
+    // The context panel renders the evaluation context as JSON once a
+    // context is active. The auto-env ld_application block must carry a
+    // non-empty locale. Detox regex matching covers the whole text and
+    // the panel scrolls, so anchor both ends and assert existence.
+    await waitFor(element(by.text(/[\s\S]*"ld_application"[\s\S]*"locale": ".+"[\s\S]*/)))
+      .toExist()
+      .withTimeout(10000);
+  });
+
   it('can set a flag and has defaults for a non-existent flag', async () => {
     await element(by.id('flagKey')).replaceText('not-found-flag');
 
