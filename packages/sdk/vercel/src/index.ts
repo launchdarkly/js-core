@@ -8,7 +8,7 @@
  *
  * @packageDocumentation
  */
-import type { EdgeConfigClient } from '@vercel/edge-config';
+import type { GlobalConfigClient } from '@vercel/global-config';
 
 import {
   BasicLogger,
@@ -30,7 +30,7 @@ export type { EdgeProvider, LDClient };
  * Creates an instance of the Vercel LaunchDarkly client.
  *
  * Applications should instantiate a single instance for the lifetime of the worker.
- * The client will begin attempting to connect to the configured Vercel Edge Config as
+ * The client will begin attempting to connect to the configured Vercel Global Config as
  * soon as it is created. To determine when it is ready to use, call {@link LDClient.waitForInitialization}.
  *
  * **Important:** Do **not** try to instantiate `LDClient` with its constructor
@@ -38,21 +38,21 @@ export type { EdgeProvider, LDClient };
  * this.
  *
  * @param sdkKey
- *  The client side SDK key. This is only used to query the edgeConfig above,
+ *  The client side SDK key. This is only used to query the Global Config,
  *  not to connect with LaunchDarkly servers.
- * @param edgeConfig
- *  The Vercel Edge Config client configured for LaunchDarkly.
+ * @param globalConfig
+ *  The Vercel Global Config client configured for LaunchDarkly.
  * @param options
  *  Optional configuration settings. The only supported option is logger.
  * @return
  *  The new {@link LDClient} instance.
  */
-export const init = (sdkKey: string, edgeConfig: EdgeConfigClient, options: LDOptions = {}) => {
+export const init = (sdkKey: string, globalConfig: GlobalConfigClient, options: LDOptions = {}) => {
   const logger = options.logger ?? BasicLogger.get();
 
   const edgeProvider: EdgeProvider = {
     get: async (rootKey: string) => {
-      const json = await edgeConfig.get<Record<string, any>>(rootKey);
+      const json = await globalConfig.get<Record<string, any>>(rootKey);
       return json || null;
     },
   };

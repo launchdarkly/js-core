@@ -1,6 +1,6 @@
-import { EdgeConfigClient } from '@vercel/edge-config';
+import type { GlobalConfigClient } from '@vercel/global-config';
 
-const mockEdgeConfigClient: EdgeConfigClient = {
+const mockGlobalConfigClient: GlobalConfigClient = {
   get: jest.fn(),
   getAll: jest.fn(),
   digest: jest.fn(),
@@ -14,4 +14,4 @@ const mockEdgeConfigClient: EdgeConfigClient = {
   },
 };
 
-export default mockEdgeConfigClient;
+export default mockGlobalConfigClient;

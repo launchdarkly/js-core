@@ -14,7 +14,7 @@ users install.
 | `attw`            | [Are the types wrong?](https://github.com/arethetypeswrong/arethetypeswrong.github.io) for every entrypoint and resolution mode.                                                                                                         |
 | `runtime`         | Node `require` and `import` of every entrypoint, and esbuild bundles for `node` (ESM and CJS), `browser` and `neutral`.                                                                                                                  |
 | `cloudflare`      | Workers run in workerd with `wrangler dev` and local KV: a TypeScript Worker, the OpenFeature provider, a Worker using `require`, and a Worker prebuilt with tsup. Each one must evaluate a flag. Also runs `wrangler deploy --dry-run`. |
-| `vercel`          | A Next.js app with an edge route handler and edge middleware, built with Turbopack and webpack and served with `next start`. The real `@vercel/edge-config` client reads flag data from a local mock of the Edge Config API.             |
+| `vercel`          | A Next.js app with an edge route handler and edge middleware, built with Turbopack and webpack and served with `next start`. The real `@vercel/global-config` client reads flag data from a local mock of the Global Config API.             |
 
 ## Caveats
 

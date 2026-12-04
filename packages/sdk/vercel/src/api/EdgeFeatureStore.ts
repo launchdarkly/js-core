@@ -83,7 +83,7 @@ export class EdgeFeatureStore implements LDFeatureStore {
   private async _getStorePayload(): Promise<
     Exclude<ReturnType<typeof reviveFullPayload>, undefined>
   > {
-    // Vercel Edge Config will return the same object reference if
+    // Vercel Global Config will return the same object reference if
     // the payload has not changed.
     const providerData = await this._edgeProvider.get(this._rootKey);
 
