@@ -1,9 +1,9 @@
-import { createClient } from '@vercel/edge-config';
+import { createClient } from '@vercel/global-config';
 
 import { init } from '@launchdarkly/vercel-server-sdk';
 
-const edgeConfigClient = createClient(process.env.EDGE_CONFIG);
-if (!edgeConfigClient) {
-  throw new Error('Edge Config client could not be initialized');
+const globalConfigClient = createClient(process.env.GLOBAL_CONFIG ?? process.env.EDGE_CONFIG);
+if (!globalConfigClient) {
+  throw new Error('Global Config client could not be initialized');
 }
-export const ldEdgeClient = init(process.env.LD_CLIENT_SIDE_ID || '', edgeConfigClient);
+export const ldEdgeClient = init(process.env.LD_CLIENT_SIDE_ID || '', globalConfigClient);

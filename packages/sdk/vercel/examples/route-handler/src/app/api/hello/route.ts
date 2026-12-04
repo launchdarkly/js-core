@@ -1,4 +1,4 @@
-import { createClient } from '@vercel/edge-config';
+import { createClient } from '@vercel/global-config';
 import { NextResponse } from 'next/server';
 
 import { init as initLD } from '@launchdarkly/vercel-server-sdk';
@@ -21,7 +21,7 @@ export async function GET() {
   //  if the request is authenticated.
   const flagContext = { kind: 'user', key: 'test-user-key-1' };
 
-  const vercelClient = createClient(process.env.EDGE_CONFIG);
+  const vercelClient = createClient(process.env.GLOBAL_CONFIG ?? process.env.EDGE_CONFIG);
 
   const client = initLD(clientSideID, vercelClient);
   await client.waitForInitialization();

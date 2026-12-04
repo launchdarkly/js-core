@@ -1,17 +1,19 @@
-import { createClient } from '@vercel/edge-config';
+import { createClient } from '@vercel/global-config';
 
 import { createLDServerSession, LDIsomorphicProvider } from '@launchdarkly/react-sdk/server';
 import { init } from '@launchdarkly/vercel-server-sdk';
 
 import App from './App';
 
-// The Vercel SDK reads flag data from Vercel Edge Config instead of connecting
+// The Vercel SDK reads flag data from Vercel Global Config instead of connecting
 // to LaunchDarkly servers directly, so it uses the client-side ID — not the
 // server SDK key.
 const clientSideId = process.env.LD_CLIENT_SIDE_ID || '';
-const edgeConfig = process.env.VERCEL_EDGE_CONFIG;
-const edgeConfigClient = edgeConfig ? createClient(edgeConfig) : null;
-const ldBaseClient = clientSideId && edgeConfigClient ? init(clientSideId, edgeConfigClient) : null;
+const connectionString =
+  process.env.GLOBAL_CONFIG ?? process.env.VERCEL_EDGE_CONFIG ?? process.env.EDGE_CONFIG;
+const globalConfigClient = connectionString ? createClient(connectionString) : null;
+const ldBaseClient =
+  clientSideId && globalConfigClient ? init(clientSideId, globalConfigClient) : null;
 
 // Select via ?context=sandy|jamie|alex (defaults to sandy).
 const PRESET_CONTEXTS = {
@@ -25,11 +27,11 @@ export default async function Home({
 }: {
   searchParams: Promise<{ context?: string }>;
 }) {
-  if (!edgeConfigClient) {
+  if (!globalConfigClient) {
     return (
       <div className="error">
         <p>
-          Vercel Edge Config is required: set the VERCEL_EDGE_CONFIG environment variable and try
+          Vercel Global Config is required: set the GLOBAL_CONFIG environment variable and try
           again.
         </p>
       </div>
@@ -53,7 +55,7 @@ export default async function Home({
     return (
       <div className="error">
         <p>
-          SDK failed to initialize. Please check your Edge Config connection and LaunchDarkly
+          SDK failed to initialize. Please check your Global Config connection and LaunchDarkly
           client-side ID for any issues.
         </p>
       </div>

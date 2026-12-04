@@ -1,4 +1,4 @@
-import { parseConnectionString } from '@vercel/edge-config';
+import { parseConnectionString } from '@vercel/global-config';
 import { ldEdgeClient } from 'lib/ldEdgeClient';
 import { NextFetchEvent, NextRequest, NextResponse } from 'next/server';
 
@@ -12,11 +12,11 @@ export async function middleware(
   { headers, method, nextUrl, url }: NextRequest,
   _context: NextFetchEvent,
 ) {
-  // for demo purposes, warn when there is no EDGE_CONFIG or LAUNCHDARKLY_CLIENT_SIDE_ID
+  const connectionString = process.env.GLOBAL_CONFIG ?? process.env.EDGE_CONFIG;
   if (
-    !process.env.EDGE_CONFIG ||
+    !connectionString ||
     !process.env.LD_CLIENT_SIDE_ID ||
-    !parseConnectionString(process.env.EDGE_CONFIG)
+    !parseConnectionString(connectionString)
   ) {
     return NextResponse.rewrite(new URL('/missing-edge-config', url));
   }
