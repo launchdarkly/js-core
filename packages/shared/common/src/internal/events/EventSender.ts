@@ -13,13 +13,6 @@ import {
 import { ClientContext, getEventsUri } from '../../options';
 import { httpErrorMessage, LDHeaders, sleep } from '../../utils';
 
-/**
- * The Fetch Standard caps the total body size of in-flight keepalive requests at 64 KiB. The
- * body length is in UTF-16 code units, and each code unit is at least one byte, so a body over
- * this length is always over the cap. A shorter body with non-ASCII text can still be over it.
- */
-const KEEPALIVE_BODY_LIMIT = 64 * 1024;
-
 export default class EventSender implements LDEventSender {
   private _crypto: Crypto;
   private _defaultHeaders: {
@@ -75,10 +68,12 @@ export default class EventSender implements LDEventSender {
         compressBodyIfPossible: true,
         method: 'POST',
         // When sending events from browser environments the request should be completed even
-        // if the user is navigating away from the page. A browser rejects a keepalive request
-        // with a large body, so a large body is sent without it. The retry is the last attempt,
-        // so it never asks for keepalive. This lets a body the length check missed get through.
-        keepalive: canRetry && body.length <= KEEPALIVE_BODY_LIMIT,
+        // if the user is navigating away from the page. The browser limits the total body size
+        // of in-flight keepalive requests, and the SDK cannot know how much of that limit
+        // other code on the page uses. The first attempt therefore always asks for keepalive.
+        // A browser rejection looks the same as any other transport error. The retry is the
+        // last attempt, so it sends without keepalive and can still get through.
+        keepalive: canRetry,
       });
 
       const serverDate = Date.parse(resHeaders.get('date') || '');
@@ -121,7 +116,7 @@ export default class EventSender implements LDEventSender {
     // wait 1 second before retrying
     await sleep();
 
-    return this._tryPostingEvents(events, this._eventsUri, payloadId, false);
+    return this._tryPostingEvents(events, uri, payloadId, false);
   }
 
   async sendEventData(type: LDEventType, data: any): Promise<LDEventSenderResult> {

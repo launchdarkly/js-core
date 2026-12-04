@@ -192,47 +192,13 @@ describe('given an event sender', () => {
     );
   });
 
-  it('does not request keepalive when the body is over the browser limit', async () => {
-    const largeEvent = { eventId: 'x'.repeat(64 * 1024) };
+  it('requests keepalive on the first attempt for a body over the browser limit', async () => {
+    const largeEvent = { eventId: 'x'.repeat(128 * 1024) };
     await runWithTimers(() => eventSender.sendEventData(LDEventType.AnalyticsEvents, largeEvent));
 
     expect(mockFetch).toHaveBeenLastCalledWith(
       `${basicConfig.serviceEndpoints.events}/bulk`,
-      expect.objectContaining({ keepalive: false }),
-    );
-  });
-
-  it('requests keepalive for a body just under the limit', async () => {
-    // The JSON wrapper adds a few bytes, so stay inside the limit.
-    const event = { eventId: 'x'.repeat(63 * 1024) };
-    await runWithTimers(() => eventSender.sendEventData(LDEventType.AnalyticsEvents, event));
-
-    expect(mockFetch).toHaveBeenLastCalledWith(
-      `${basicConfig.serviceEndpoints.events}/bulk`,
-      expect.objectContaining({ keepalive: true }),
-    );
-  });
-
-  it('requests keepalive for a body exactly at the limit', async () => {
-    // The JSON wrapper around the value adds 14 code units.
-    const event = { eventId: 'x'.repeat(64 * 1024 - 14) };
-    expect(JSON.stringify(event).length).toBe(64 * 1024);
-    await runWithTimers(() => eventSender.sendEventData(LDEventType.AnalyticsEvents, event));
-
-    expect(mockFetch).toHaveBeenLastCalledWith(
-      `${basicConfig.serviceEndpoints.events}/bulk`,
-      expect.objectContaining({ keepalive: true }),
-    );
-  });
-
-  it('does not request keepalive for a body one code unit over the limit', async () => {
-    const event = { eventId: 'x'.repeat(64 * 1024 - 13) };
-    expect(JSON.stringify(event).length).toBe(64 * 1024 + 1);
-    await runWithTimers(() => eventSender.sendEventData(LDEventType.AnalyticsEvents, event));
-
-    expect(mockFetch).toHaveBeenLastCalledWith(
-      `${basicConfig.serviceEndpoints.events}/bulk`,
-      expect.objectContaining({ keepalive: false }),
+      expect.objectContaining({ body: JSON.stringify(largeEvent), keepalive: true }),
     );
   });
 
@@ -271,6 +237,30 @@ describe('given an event sender', () => {
       2,
       `${basicConfig.serviceEndpoints.events}/bulk`,
       expect.objectContaining({ keepalive: false }),
+    );
+  });
+
+  it('retries a failed diagnostic post on the diagnostic URI', async () => {
+    mockFetch = jest
+      .fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue({ headers: { get: mockHeadersGet }, status: 200 });
+    mockPlatform.requests.fetch = mockFetch;
+    const { status } = await runWithTimers(() =>
+      eventSender.sendEventData(LDEventType.DiagnosticEvent, testEventData2),
+    );
+
+    expect(status).toEqual(LDDeliveryStatus.Succeeded);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
+      `${basicConfig.serviceEndpoints.events}/diagnostic`,
+      expect.anything(),
+    );
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      2,
+      `${basicConfig.serviceEndpoints.events}/diagnostic`,
+      expect.anything(),
     );
   });
 

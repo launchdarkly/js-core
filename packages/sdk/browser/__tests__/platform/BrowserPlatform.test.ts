@@ -1,3 +1,5 @@
+import { CompressionStream as NodeCompressionStream } from 'node:stream/web';
+
 import {
   EventSourceInitDict,
   LDEventSourceFactory,
@@ -101,5 +103,55 @@ it('uses the provided event source factory override', () => {
     customMethod: true,
     readTimeout: true,
     headers: true,
+  });
+});
+
+describe('given a mock fetch and a gzip CompressionStream', () => {
+  const originalFetch = (globalThis as any).fetch;
+  const originalCompressionStream = (globalThis as any).CompressionStream;
+  const eventsOptions = {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify([{ kind: 'custom', key: 'metric' }]),
+    compressBodyIfPossible: true,
+  };
+  let mockFetch: jest.Mock;
+
+  // jsdom does not provide fetch or CompressionStream. The restore deletes a global that was
+  // not there before the test.
+  function restoreGlobal(name: string, value: unknown) {
+    if (value === undefined) {
+      delete (globalThis as any)[name];
+    } else {
+      (globalThis as any)[name] = value;
+    }
+  }
+
+  beforeEach(() => {
+    mockFetch = jest.fn().mockResolvedValue({ status: 202 });
+    (globalThis as any).fetch = mockFetch;
+    (globalThis as any).CompressionStream = NodeCompressionStream;
+  });
+
+  afterEach(() => {
+    restoreGlobal('fetch', originalFetch);
+    restoreGlobal('CompressionStream', originalCompressionStream);
+  });
+
+  it('compresses marked request bodies when event compression is enabled', async () => {
+    const platform = new BrowserPlatform(logger, {}, undefined, undefined, true);
+
+    await platform.requests.fetch('https://events.example.com/bulk', eventsOptions);
+
+    expect(mockFetch.mock.calls[0][1].headers['content-encoding']).toBe('gzip');
+  });
+
+  it('does not compress request bodies by default', async () => {
+    const platform = new BrowserPlatform(logger, {});
+
+    await platform.requests.fetch('https://events.example.com/bulk', eventsOptions);
+
+    expect(mockFetch.mock.calls[0][1].headers).not.toHaveProperty('content-encoding');
+    expect(mockFetch.mock.calls[0][1].body).toBe(eventsOptions.body);
   });
 });
