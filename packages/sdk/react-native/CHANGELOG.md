@@ -1,5 +1,12 @@
 # Changelog
 
+## [10.23.8](https://github.com/launchdarkly/js-core/compare/react-native-client-sdk-v10.23.7...react-native-client-sdk-v10.23.8) (2026-12-04)
+
+
+### Bug Fixes
+
+* Restore the locale attribute under the React Native new architecture ([#2252](https://github.com/launchdarkly/js-core/issues/2252)) ([5bbc093](https://github.com/launchdarkly/js-core/commit/5bbc093be186ddbe034a004620729052d8a2aea0))
+
 ## [10.23.7](https://github.com/launchdarkly/js-core/compare/react-native-client-sdk-v10.23.6...react-native-client-sdk-v10.23.7) (2026-12-01)
 
 
