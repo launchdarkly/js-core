@@ -204,7 +204,7 @@ dependencies:
         repo_id: 189476904
     'actions/setup-node@v7':
         ref: 'v7'
-        commit: 'sha1-949feb2413d6458794dcd2491c4babbbce0c15c1'
+        commit: 'sha1-8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         owner_id: 44036562
         repo_id: 189476904
     'actions/stale@v11':
@@ -224,7 +224,7 @@ dependencies:
         repo_id: 192625955
     'amannn/action-semantic-pull-request@v6':
         ref: 'v6'
-        commit: 'sha1-c5e23b7e584519ee15caa684cf60d056aa9f035f'
+        commit: 'sha1-66e72920af32222769c386d81f89656ebcb6d6d5'
         owner_id: 4038316
         repo_id: 220418983
     'aws-actions/configure-aws-credentials@e7f100cf4c008499ea8adda475de1042d6975c7b':
@@ -244,7 +244,7 @@ dependencies:
         repo_id: 622026187
     'launchdarkly/gh-actions@main':
         ref: 'main'
-        commit: 'sha1-8ada35bee1320fc828f37abbcab50b098cfbf94a'
+        commit: 'sha1-c84ae3e21fb49b152d1ad3c40eb944f498343846'
         owner_id: 8039656
         repo_id: 622026187
         uses:
