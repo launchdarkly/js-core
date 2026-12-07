@@ -121,7 +121,7 @@ export default class EventSender implements LDEventSender {
     // wait 1 second before retrying
     await sleep();
 
-    return this._tryPostingEvents(events, this._eventsUri, payloadId, false);
+    return this._tryPostingEvents(events, uri, payloadId, false);
   }
 
   async sendEventData(type: LDEventType, data: any): Promise<LDEventSenderResult> {
