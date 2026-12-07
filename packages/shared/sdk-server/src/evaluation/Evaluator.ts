@@ -787,6 +787,7 @@ export default class Evaluator {
         segment,
         context,
         state,
+        segmentsVisited,
       )
         .then(cb)
         .catch(state.onError);
@@ -815,6 +816,7 @@ export default class Evaluator {
           segment,
           context,
           state,
+          segmentsVisited,
         );
       })
       .then(cb)
@@ -828,6 +830,7 @@ export default class Evaluator {
     segment: Segment,
     context: Context,
     state: EvalState,
+    segmentsVisited: VisitedPath | undefined,
   ): Promise<MatchOrError> {
     const segmentRef = makeBigSegmentRef(segment);
     const included = membership?.[segmentRef];
@@ -839,7 +842,9 @@ export default class Evaluator {
         resolve(makeMatch(included));
         return;
       }
-      this.simpleSegmentMatchContext(segment, context, state, undefined, resolve);
+      // The segment chain continues through the big segment's rules, so a cycle that passes
+      // through a big segment is detected like any other segment cycle.
+      this.simpleSegmentMatchContext(segment, context, state, segmentsVisited, resolve);
     });
   }
 }
