@@ -147,6 +147,15 @@ function makeSdkConfig(options: SDKConfigParams, tag: string) {
         : false;
 
       if (connMode.customConnectionModes) {
+        const modes = Object.values(connMode.customConnectionModes);
+        if (
+          connMode.initialConnectionMode === 'polling' &&
+          connMode.customConnectionModes.polling?.synchronizers?.some((sync) => sync.polling) &&
+          !modes.some((mode) => mode.synchronizers?.some((sync) => sync.streaming))
+        ) {
+          cf.streaming = false;
+        }
+
         const { fdv1Fallback } = options.dataSystem;
         const connectionModes: Record<string, any> = {};
         Object.entries(connMode.customConnectionModes).forEach(([modeName, modeDef]) => {

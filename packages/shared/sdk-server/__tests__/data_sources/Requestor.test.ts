@@ -158,6 +158,55 @@ describe('given a requestor', () => {
     expect(req2.options.headers?.['if-none-match']).toBe((testHeaders.etag = 'abc123'));
   });
 
+  it('clears the stored etag when a 200 response has no etag', async () => {
+    const request = () =>
+      promisify<{ err: any; body: any }>((cb) => {
+        requestor.requestAllData((err, body) => cb({ err, body }));
+      });
+
+    testHeaders = { etag: 'abc123' };
+    testResponse = 'first response';
+    await request();
+
+    testHeaders = {};
+    testResponse = 'second response';
+    const res2 = await request();
+
+    testResponse = 'third response';
+    const res3 = await request();
+
+    expect(res2.err).toBeUndefined();
+    expect(res2.body).toEqual('second response');
+    expect(res3.err).toBeUndefined();
+    expect(res3.body).toEqual('third response');
+
+    expect(requestsMade[1].options.headers?.['if-none-match']).toBe('abc123');
+    expect(requestsMade[2].options.headers?.['if-none-match']).toBe(undefined);
+  });
+
+  it('keeps the stored etag when a request fails', async () => {
+    const request = () =>
+      promisify<{ err: any; body: any }>((cb) => {
+        requestor.requestAllData((err, body) => cb({ err, body }));
+      });
+
+    testHeaders = { etag: 'abc123' };
+    testResponse = 'first response';
+    await request();
+
+    testStatus = 500;
+    testHeaders = { etag: 'error-etag' };
+    const res2 = await request();
+
+    testStatus = 304;
+    const res3 = await request();
+
+    expect(res2.err).toBeDefined();
+    expect(res3.err).toBeUndefined();
+    expect(res3.body).toEqual(null);
+    expect(requestsMade[2].options.headers?.['if-none-match']).toBe('abc123');
+  });
+
   it('passes response headers to callback', async () => {
     testHeaders = {
       header1: 'value1',

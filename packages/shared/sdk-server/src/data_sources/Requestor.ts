@@ -68,10 +68,16 @@ export default class Requestor implements LDFeatureRequestor {
     if (res.status === 304 && cacheEntry) {
       return { res, body: cacheEntry.body };
     }
-    const etag = res.headers.get('etag');
     const body = await res.text();
-    if (etag) {
-      this._eTagCache[requestUrl] = { etag, body };
+    if (res.status === 200) {
+      // Each new payload replaces the stored ETag. If the response has no ETag, clear the
+      // stored one. Otherwise the SDK sends the old ETag, and a 304 keeps this newer payload.
+      const etag = res.headers.get('etag');
+      if (etag) {
+        this._eTagCache[requestUrl] = { etag, body };
+      } else {
+        delete this._eTagCache[requestUrl];
+      }
     }
     return { res, body };
   }

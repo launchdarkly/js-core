@@ -18,7 +18,7 @@ const lifetimePromise = new Promise((resolve) => {
 });
 
 const electronApp = await electron.launch({
-  args: ['.vite/build/main.js'],
+  args: ['.vite/build/main.cjs'],
   cwd: process.cwd(),
 });
 

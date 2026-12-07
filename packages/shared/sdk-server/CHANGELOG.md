@@ -8,6 +8,27 @@ All notable changes to `@launchdarkly/js-server-sdk-common` will be documented i
   * dependencies
     * @launchdarkly/js-sdk-common bumped from 2.3.0 to 2.3.1
 
+## [2.27.0](https://github.com/launchdarkly/js-core/compare/js-server-sdk-common-v2.26.8...js-server-sdk-common-v2.27.0) (2026-12-01)
+
+
+### Features
+
+* Support TestData as an FDv2 data source ([#2220](https://github.com/launchdarkly/js-core/issues/2220)) ([ae17850](https://github.com/launchdarkly/js-core/commit/ae178508e3c28d86c58ca5cb2b86ae6f5610f19f))
+
+
+### Bug Fixes
+
+* Apply FDv2 changes whose object versions are lower than the stored ones ([#2215](https://github.com/launchdarkly/js-core/issues/2215)) ([abadec2](https://github.com/launchdarkly/js-core/commit/abadec231e9baf7cee59f1e4834a2c63481f4ccd))
+* Prevent polling from keeping a stale ETag after a response without one ([#2262](https://github.com/launchdarkly/js-core/issues/2262)) ([a52f763](https://github.com/launchdarkly/js-core/commit/a52f7638fa9978f979055cf9e0853837a35a3aec))
+* Stop sending the unsupported payload filter on FDv2 requests ([#2249](https://github.com/launchdarkly/js-core/issues/2249)) ([60b89ad](https://github.com/launchdarkly/js-core/commit/60b89ad5b7ff5a6a2907b051b87406d14f876e2e))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-sdk-common bumped from 2.32.3 to 2.32.4
+
 ## [2.26.8](https://github.com/launchdarkly/js-core/compare/js-server-sdk-common-v2.26.7...js-server-sdk-common-v2.26.8) (2026-11-20)
 
 
