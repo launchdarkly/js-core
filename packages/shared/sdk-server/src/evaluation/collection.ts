@@ -1,5 +1,5 @@
 /**
- * Iterate a collection any apply the specified operation. The first operation which
+ * Iterate a collection and apply the specified operation. The first operation which
  * returns a value will be returned and iteration will stop.
  *
  * @param collection The collection to enumerate.
@@ -28,6 +28,37 @@ export type IterationErrorHandler = (err: unknown) => void;
 
 const ITERATION_RECURSION_LIMIT = 50;
 
+// The recursion levels on the current stack.
+let recursionDepth = 0;
+
+function defer(step: () => void, onError?: IterationErrorHandler): void {
+  // When we hit the recursion limit we defer execution
+  // by using a resolved promise. This is similar to using setImmediate
+  // but more portable.
+  Promise.resolve().then(() => {
+    // This step runs from the microtask queue, outside any try/catch the caller has
+    // around the iteration, so an exception here goes to the caller's handler.
+    try {
+      step();
+    } catch (err) {
+      if (!onError) {
+        throw err;
+      }
+      onError(err);
+    }
+  });
+}
+
+/**
+ * Check the items of a collection one at a time, in order, starting at index.
+ *
+ * A check that completes before it returns gives control back to the loop, so the stack does not
+ * grow. A check that completes later continues the iteration from its callback. A check must call
+ * back with a boolean, because the loop reads an undefined result as pending.
+ *
+ * At the recursion limit, the iteration continues from a microtask. An exception from that step
+ * goes to onError.
+ */
 function seriesAsync<T>(
   collection: T[] | undefined,
   check: (val: T, index: number, cb: (res: boolean) => void) => void,
@@ -40,39 +71,69 @@ function seriesAsync<T>(
     cb(false);
     return;
   }
-  if (index < collection?.length) {
-    check(collection[index], index, (res) => {
-      if (all) {
-        if (!res) {
-          cb(false);
+  if (recursionDepth >= ITERATION_RECURSION_LIMIT && index < collection.length) {
+    defer(() => seriesAsync(collection, check, all, index, cb, onError), onError);
+    return;
+  }
+  for (let i = index; i < collection.length; i += 1) {
+    // True until check returns. A callback in that time only records the result.
+    let inCheck = true;
+    // The result of a check that completes before it returns. Undefined while the check is
+    // pending.
+    let syncResult: boolean | undefined;
+    recursionDepth += 1;
+    try {
+      check(collection[i], i, (res) => {
+        if (inCheck) {
+          syncResult = res;
           return;
         }
-      } else if (res) {
-        cb(true);
-        return;
-      }
-      if (collection.length > ITERATION_RECURSION_LIMIT) {
-        // When we hit the recursion limit we defer execution
-        // by using a resolved promise. This is similar to using setImmediate
-        // but more portable.
-        Promise.resolve().then(() => {
-          // This step runs from the microtask queue, outside any try/catch the caller has
-          // around the iteration, so an exception here goes to the caller's handler.
-          try {
-            seriesAsync(collection, check, all, index + 1, cb, onError);
-          } catch (err) {
-            if (!onError) {
-              throw err;
-            }
-            onError(err);
-          }
-        });
-      } else {
-        seriesAsync(collection, check, all, index + 1, cb, onError);
-      }
-    });
-  } else {
-    cb(all);
+        // eslint-disable-next-line no-use-before-define
+        continueAfter(collection, check, all, i, res, cb, onError);
+      });
+    } finally {
+      recursionDepth -= 1;
+    }
+    inCheck = false;
+    if (syncResult === undefined) {
+      // The check completes later, and its callback continues the iteration.
+      return;
+    }
+    if (all ? !syncResult : syncResult) {
+      cb(!all);
+      return;
+    }
+  }
+  cb(all);
+}
+
+/**
+ * Continue the iteration after the check at index completed later with res. The continuation is
+ * one recursion level, so a chain of completions that arrive later also continues from a microtask
+ * at the recursion limit.
+ */
+function continueAfter<T>(
+  collection: T[],
+  check: (val: T, index: number, cb: (res: boolean) => void) => void,
+  all: boolean,
+  index: number,
+  res: boolean,
+  cb: (res: boolean) => void,
+  onError?: IterationErrorHandler,
+): void {
+  if (recursionDepth >= ITERATION_RECURSION_LIMIT) {
+    defer(() => continueAfter(collection, check, all, index, res, cb, onError), onError);
+    return;
+  }
+  recursionDepth += 1;
+  try {
+    if (all ? !res : res) {
+      cb(!all);
+      return;
+    }
+    seriesAsync(collection, check, all, index + 1, cb, onError);
+  } finally {
+    recursionDepth -= 1;
   }
 }
 
@@ -110,14 +171,15 @@ export function firstSeriesAsync<T>(
 }
 
 /**
- * Iterate a collection and execute the the given check operation
+ * Iterate a collection and execute the given check operation
  * for all items concurrently.
  * @param collection The collection to iterate.
  * @param check The check to run for each item.
  * @param cb Callback executed when all items have been checked. The callback
  * will be called with true if each item resulted in true, otherwise it will
  * be called with false.
- * @param onError Receives an exception thrown by a check or by cb.
+ * @param onError Receives an exception that cb throws, or that a check throws before it calls
+ * back. An exception thrown after a check calls back is lost.
  */
 export function allAsync<T>(
   collection: T[] | undefined,
