@@ -7,7 +7,6 @@ updates:
       - '/actions/*'
     schedule:
       interval: 'monthly'
-    versioning-strategy: increase-if-necessary
     cooldown:
       default-days: 7
       exclude:
