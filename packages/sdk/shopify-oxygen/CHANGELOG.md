@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.12](https://github.com/launchdarkly/js-core/compare/shopify-oxygen-sdk-v0.2.11...shopify-oxygen-sdk-v0.2.12) (2026-12-08)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-server-sdk-common bumped from 2.27.0 to 2.27.1
+
 ## [0.2.11](https://github.com/launchdarkly/js-core/compare/shopify-oxygen-sdk-v0.2.10...shopify-oxygen-sdk-v0.2.11) (2026-12-01)
 
 

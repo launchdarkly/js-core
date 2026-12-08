@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.37](https://github.com/launchdarkly/js-core/compare/server-sdk-ai-openai-v0.7.36...server-sdk-ai-openai-v0.7.37) (2026-12-08)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @launchdarkly/js-server-sdk-common bumped from 2.27.0 to 2.27.1
+    * @launchdarkly/server-sdk-ai bumped from ^2.0.25 to ^2.0.26
+  * peerDependencies
+    * @launchdarkly/server-sdk-ai bumped from ^1.1.1 || ^2.0.0 to ^2.0.26
+
 ## [0.7.36](https://github.com/launchdarkly/js-core/compare/server-sdk-ai-openai-v0.7.35...server-sdk-ai-openai-v0.7.36) (2026-12-01)
 
 
