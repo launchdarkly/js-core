@@ -4,11 +4,6 @@
  *
  * When not specified, the SDK uses `baseUri` for polling and `streamUri` for
  * streaming from the base SDK configuration.
- *
- * This interface is not stable, and not subject to any backwards compatibility
- * guarantees or semantic versioning. It is in early access. If you want access
- * to this feature please join the EAP.
- * https://launchdarkly.com/docs/sdk/features/data-saving-mode
  */
 export interface EndpointConfig {
   /** Override for the polling base URI. Defaults to `baseUri` from SDK configuration. */
@@ -20,11 +15,6 @@ export interface EndpointConfig {
 /**
  * Configuration for a cache data source entry.
  * Cache is only valid as an initializer (not a synchronizer).
- *
- * This interface is not stable, and not subject to any backwards compatibility
- * guarantees or semantic versioning. It is in early access. If you want access
- * to this feature please join the EAP.
- * https://launchdarkly.com/docs/sdk/features/data-saving-mode
  */
 export interface CacheDataSourceEntry {
   readonly type: 'cache';
@@ -32,11 +22,6 @@ export interface CacheDataSourceEntry {
 
 /**
  * Configuration for a polling data source entry.
- *
- * This interface is not stable, and not subject to any backwards compatibility
- * guarantees or semantic versioning. It is in early access. If you want access
- * to this feature please join the EAP.
- * https://launchdarkly.com/docs/sdk/features/data-saving-mode
  */
 export interface PollingDataSourceEntry {
   readonly type: 'polling';
@@ -50,11 +35,6 @@ export interface PollingDataSourceEntry {
 
 /**
  * Configuration for a streaming data source entry.
- *
- * This interface is not stable, and not subject to any backwards compatibility
- * guarantees or semantic versioning. It is in early access. If you want access
- * to this feature please join the EAP.
- * https://launchdarkly.com/docs/sdk/features/data-saving-mode
  */
 export interface StreamingDataSourceEntry {
   readonly type: 'streaming';
@@ -70,11 +50,6 @@ export interface StreamingDataSourceEntry {
  * Configuration for the FDv1 polling fallback within a mode definition.
  * When fdv1Endpoints is provided at the platform level, this controls
  * how the FDv1 fallback synchronizer behaves for a specific mode.
- *
- * This interface is not stable, and not subject to any backwards compatibility
- * guarantees or semantic versioning. It is in early access. If you want access
- * to this feature please join the EAP.
- * https://launchdarkly.com/docs/sdk/features/data-saving-mode
  */
 export interface FDv1FallbackConfig {
   /** Poll interval for the FDv1 fallback in seconds. Minimum 30. */
@@ -87,11 +62,6 @@ export interface FDv1FallbackConfig {
 /**
  * An entry in the initializers list of a mode definition. Initializers
  * can be cache, polling, or streaming sources.
- *
- * This type is not stable, and not subject to any backwards compatibility
- * guarantees or semantic versioning. It is in early access. If you want access
- * to this feature please join the EAP.
- * https://launchdarkly.com/docs/sdk/features/data-saving-mode
  */
 export type InitializerEntry =
   | CacheDataSourceEntry
@@ -101,11 +71,6 @@ export type InitializerEntry =
 /**
  * An entry in the synchronizers list of a mode definition. Synchronizers
  * can be polling or streaming sources (not cache).
- *
- * This type is not stable, and not subject to any backwards compatibility
- * guarantees or semantic versioning. It is in early access. If you want access
- * to this feature please join the EAP.
- * https://launchdarkly.com/docs/sdk/features/data-saving-mode
  */
 export type SynchronizerEntry = PollingDataSourceEntry | StreamingDataSourceEntry;
 

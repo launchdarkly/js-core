@@ -6,11 +6,6 @@ import { ModeDefinition } from './ModeDefinition';
 
 /**
  * Configuration for the FDv2 client-side data system.
- *
- * This interface is not stable, and not subject to any backwards compatibility
- * guarantees or semantic versioning. It is in early access. If you want access
- * to this feature please join the EAP.
- * https://launchdarkly.com/docs/sdk/features/data-saving-mode
  */
 export interface LDClientDataSystemOptions {
   /**
@@ -53,11 +48,6 @@ export interface LDClientDataSystemOptions {
 
 /**
  * Granular control over which platform events trigger automatic mode switches.
- *
- * This interface is not stable, and not subject to any backwards compatibility
- * guarantees or semantic versioning. It is in early access. If you want access
- * to this feature please join the EAP.
- * https://launchdarkly.com/docs/sdk/features/data-saving-mode
  */
 export interface AutomaticModeSwitchingConfig {
   /** Discriminant — selects automatic mode switching. */
@@ -85,11 +75,6 @@ export interface AutomaticModeSwitchingConfig {
  *
  * Subsequent mode transitions must be triggered explicitly via
  * {@link FDv2DataManagerControl.setConnectionMode}.
- *
- * This interface is not stable, and not subject to any backwards compatibility
- * guarantees or semantic versioning. It is in early access. If you want access
- * to this feature please join the EAP.
- * https://launchdarkly.com/docs/sdk/features/data-saving-mode
  */
 export interface ManualModeSwitching {
   /** Discriminant — selects manual mode switching. */

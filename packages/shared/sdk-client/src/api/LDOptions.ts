@@ -229,10 +229,6 @@ export interface LDOptions {
    * If the data system falls back to the legacy polling endpoints, this option directs those
    * requests to use the REPORT method, so the context stays in the request body instead of
    * the URL.
-   *
-   * This is not stable, and not subject to any backwards compatibility guarantees or semantic
-   * versioning. It is in early access. If you want access to this feature please join the EAP.
-   * https://launchdarkly.com/docs/sdk/features/data-saving-mode
    */
   usePost?: boolean;
 
@@ -323,11 +319,6 @@ export interface LDOptions {
    * Configuration for the FDv2 data system. When present, the SDK uses
    * the FDv2 protocol for flag delivery instead of the default FDv1
    * protocol.
-   *
-   * This option is not stable, and not subject to any backwards compatibility
-   * guarantees or semantic versioning. It is in early access. If you want access
-   * to this feature please join the EAP.
-   * https://launchdarkly.com/docs/sdk/features/data-saving-mode
    */
   dataSystem?: LDClientDataSystemOptions;
 
