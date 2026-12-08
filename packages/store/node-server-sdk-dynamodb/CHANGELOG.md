@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.4.15](https://github.com/launchdarkly/js-core/compare/node-server-sdk-dynamodb-v6.4.14...node-server-sdk-dynamodb-v6.4.15) (2026-12-08)
+
+
+### Bug Fixes
+
+* Keep the DynamoDB store initialized when a full data rewrite fails ([#2281](https://github.com/launchdarkly/js-core/issues/2281)) ([8a41826](https://github.com/launchdarkly/js-core/commit/8a418267586ed575ae27ccd049775892b9d987e8))
+
 ## [6.4.14](https://github.com/launchdarkly/js-core/compare/node-server-sdk-dynamodb-v6.4.13...node-server-sdk-dynamodb-v6.4.14) (2026-12-08)
 
 
