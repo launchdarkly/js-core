@@ -1,5 +1,5 @@
-<!DOCTYPE html><html class="default" lang="en" data-base="../"><head><meta charset="utf-8"/><meta http-equiv="x-ua-compatible" content="IE=edge"/><title>EventSourceInitDict | @launchdarkly/eventsource - v0.2.6</title><meta name="description" content="Documentation for @launchdarkly/eventsource"/><meta name="viewport" content="width=device-width, initial-scale=1"/><link rel="stylesheet" href="../assets/style.css"/><link rel="stylesheet" href="../assets/highlight.css"/><script defer src="../assets/main.js"></script><script async src="../assets/icons.js" id="tsd-icons-script"></script><script async src="../assets/search.js" id="tsd-search-script"></script><script async src="../assets/navigation.js" id="tsd-nav-script"></script></head><body><script>document.documentElement.dataset.theme = localStorage.getItem("tsd-theme") || "os";document.body.style.display="none";setTimeout(() => window.app?app.showPage():document.body.style.removeProperty("display"),500)</script><header class="tsd-page-toolbar">
-<div class="tsd-toolbar-contents container"><a href="../index.html" class="title">@launchdarkly/eventsource - v0.2.6</a>
+<!DOCTYPE html><html class="default" lang="en" data-base="../"><head><meta charset="utf-8"/><meta http-equiv="x-ua-compatible" content="IE=edge"/><title>EventSourceInitDict | @launchdarkly/eventsource - v0.2.7</title><meta name="description" content="Documentation for @launchdarkly/eventsource"/><meta name="viewport" content="width=device-width, initial-scale=1"/><link rel="stylesheet" href="../assets/style.css"/><link rel="stylesheet" href="../assets/highlight.css"/><script defer src="../assets/main.js"></script><script async src="../assets/icons.js" id="tsd-icons-script"></script><script async src="../assets/search.js" id="tsd-search-script"></script><script async src="../assets/navigation.js" id="tsd-nav-script"></script></head><body><script>document.documentElement.dataset.theme = localStorage.getItem("tsd-theme") || "os";document.body.style.display="none";setTimeout(() => window.app?app.showPage():document.body.style.removeProperty("display"),500)</script><header class="tsd-page-toolbar">
+<div class="tsd-toolbar-contents container"><a href="../index.html" class="title">@launchdarkly/eventsource - v0.2.7</a>
 <div id="tsd-toolbar-links"></div><button id="tsd-search-trigger" class="tsd-widget" aria-label="Search"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-search"></use></svg></button><dialog id="tsd-search" aria-label="Search"><input role="combobox" id="tsd-search-input" aria-controls="tsd-search-results" aria-autocomplete="list" aria-expanded="true" autocapitalize="off" autocomplete="off" placeholder="Search the docs" maxLength="100"/>
 <ul role="listbox" id="tsd-search-results"></ul>
 <div id="tsd-search-status" aria-live="polite" aria-atomic="true">
@@ -21,7 +21,7 @@ supplies stays required here, to match the platform contract. A caller that call
 </div></section>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">EventSourceInitDict</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#body">body</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#createeventregistry">createEventRegistry</a><span class="tsd-signature-symbol">?:</span> <a href="../types/EventListenerRegistryFactory.html" class="tsd-signature-type tsd-kind-type-alias">EventListenerRegistryFactory</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#errorfilter">errorFilter</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">err</span><span class="tsd-signature-symbol">:</span> <a href="ErrorEvent.html" class="tsd-signature-type tsd-kind-interface">ErrorEvent</a><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#fetch">fetch</a><span class="tsd-signature-symbol">?:</span> <a href="../types/FetchLike.html" class="tsd-signature-type tsd-kind-type-alias">FetchLike</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#headers">headers</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-signature-symbol">[</span><span class="tsd-kind-index-signature">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">]:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">[]</span> <span class="tsd-signature-symbol">}</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#initialretrydelaymillis">initialRetryDelayMillis</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#jitterratio">jitterRatio</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#maxbackoffmillis">maxBackoffMillis</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#method">method</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#readtimeoutmillis">readTimeoutMillis</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#retrydelaystrategy">retryDelayStrategy</a><span class="tsd-signature-symbol">?:</span> <a href="../types/RetryDelayStrategy.html" class="tsd-signature-type tsd-kind-type-alias">RetryDelayStrategy</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#retryresetintervalmillis">retryResetIntervalMillis</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#skipdefaultheaders">skipDefaultHeaders</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#urlbuilder">urlBuilder</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">()</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#withcredentials">withCredentials</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/28171bae9349555bc38b8c26330fad33c704c1b8/packages/shared/eventsource/src/types.ts#L91">types.ts:91</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/c39f289d5bf654370575d88e0d0a61c032dcbea0/packages/shared/eventsource/src/types.ts#L91">types.ts:91</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -52,7 +52,7 @@ supplies stays required here, to match the platform contract. A caller that call
 <h3 class="tsd-anchor-link" id="body"><code class="tsd-tag">Optional</code><span>body</span><a href="#body" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">body</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/28171bae9349555bc38b8c26330fad33c704c1b8/packages/shared/eventsource/src/types.ts#L96">types.ts:96</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/c39f289d5bf654370575d88e0d0a61c032dcbea0/packages/shared/eventsource/src/types.ts#L96">types.ts:96</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="createeventregistry"><code class="tsd-tag">Optional</code><span>create<wbr/>Event<wbr/>Registry</span><a href="#createeventregistry" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">createEventRegistry</span><span class="tsd-signature-symbol">?:</span> <a href="../types/EventListenerRegistryFactory.html" class="tsd-signature-type tsd-kind-type-alias">EventListenerRegistryFactory</a></div>
@@ -73,7 +73,7 @@ per instance. When a factory returns one shared registry for more than one insta
 separate event sources deliver each other's events.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/28171bae9349555bc38b8c26330fad33c704c1b8/packages/shared/eventsource/src/types.ts#L193">types.ts:193</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/c39f289d5bf654370575d88e0d0a61c032dcbea0/packages/shared/eventsource/src/types.ts#L193">types.ts:193</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="errorfilter"><span>error<wbr/>Filter</span><a href="#errorfilter" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">errorFilter</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">err</span><span class="tsd-signature-symbol">:</span> <a href="ErrorEvent.html" class="tsd-signature-type tsd-kind-interface">ErrorEvent</a><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">boolean</span></div>
@@ -82,7 +82,7 @@ stream. When this field is not set, the client retries I/O errors and HTTP 500, 
 and 504.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/28171bae9349555bc38b8c26330fad33c704c1b8/packages/shared/eventsource/src/types.ts#L103">types.ts:103</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/c39f289d5bf654370575d88e0d0a61c032dcbea0/packages/shared/eventsource/src/types.ts#L103">types.ts:103</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="fetch"><code class="tsd-tag">Optional</code><span>fetch</span><a href="#fetch" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">fetch</span><span class="tsd-signature-symbol">?:</span> <a href="../types/FetchLike.html" class="tsd-signature-type tsd-kind-type-alias">FetchLike</a></div>
@@ -93,17 +93,17 @@ implementation satisfies this option without casts. A platform without a suitabl
 the same shape over its own transport.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/28171bae9349555bc38b8c26330fad33c704c1b8/packages/shared/eventsource/src/types.ts#L170">types.ts:170</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/c39f289d5bf654370575d88e0d0a61c032dcbea0/packages/shared/eventsource/src/types.ts#L170">types.ts:170</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="headers"><span>headers</span><a href="#headers" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">headers</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-signature-symbol">[</span><span class="tsd-kind-index-signature">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">]:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">[]</span> <span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/28171bae9349555bc38b8c26330fad33c704c1b8/packages/shared/eventsource/src/types.ts#L94">types.ts:94</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/c39f289d5bf654370575d88e0d0a61c032dcbea0/packages/shared/eventsource/src/types.ts#L94">types.ts:94</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="initialretrydelaymillis"><span>initial<wbr/>Retry<wbr/>Delay<wbr/>Millis</span><a href="#initialretrydelaymillis" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">initialRetryDelayMillis</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/28171bae9349555bc38b8c26330fad33c704c1b8/packages/shared/eventsource/src/types.ts#L105">types.ts:105</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/c39f289d5bf654370575d88e0d0a61c032dcbea0/packages/shared/eventsource/src/types.ts#L105">types.ts:105</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="jitterratio"><code class="tsd-tag">Optional</code><span>jitter<wbr/>Ratio</span><a href="#jitterratio" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">jitterRatio</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
@@ -111,24 +111,24 @@ the same shape over its own transport.</p>
 decrease is this fraction of the delay.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/28171bae9349555bc38b8c26330fad33c704c1b8/packages/shared/eventsource/src/types.ts#L115">types.ts:115</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/c39f289d5bf654370575d88e0d0a61c032dcbea0/packages/shared/eventsource/src/types.ts#L115">types.ts:115</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="maxbackoffmillis"><code class="tsd-tag">Optional</code><span>max<wbr/>Backoff<wbr/>Millis</span><a href="#maxbackoffmillis" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">maxBackoffMillis</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
 <div class="tsd-comment tsd-typography"><p>If set, retry delays grow exponentially up to this limit.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/28171bae9349555bc38b8c26330fad33c704c1b8/packages/shared/eventsource/src/types.ts#L120">types.ts:120</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/c39f289d5bf654370575d88e0d0a61c032dcbea0/packages/shared/eventsource/src/types.ts#L120">types.ts:120</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="method"><code class="tsd-tag">Optional</code><span>method</span><a href="#method" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">method</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/28171bae9349555bc38b8c26330fad33c704c1b8/packages/shared/eventsource/src/types.ts#L92">types.ts:92</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/c39f289d5bf654370575d88e0d0a61c032dcbea0/packages/shared/eventsource/src/types.ts#L92">types.ts:92</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="readtimeoutmillis"><span>read<wbr/>Timeout<wbr/>Millis</span><a href="#readtimeoutmillis" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">readTimeoutMillis</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/28171bae9349555bc38b8c26330fad33c704c1b8/packages/shared/eventsource/src/types.ts#L107">types.ts:107</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/c39f289d5bf654370575d88e0d0a61c032dcbea0/packages/shared/eventsource/src/types.ts#L107">types.ts:107</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="retrydelaystrategy"><code class="tsd-tag">Optional</code><span>retry<wbr/>Delay<wbr/>Strategy</span><a href="#retrydelaystrategy" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">retryDelayStrategy</span><span class="tsd-signature-symbol">?:</span> <a href="../types/RetryDelayStrategy.html" class="tsd-signature-type tsd-kind-type-alias">RetryDelayStrategy</a></div>
@@ -147,12 +147,12 @@ client falls back to the last reconnect interval for the delay, and the exceptio
 rethrows later, on a separate microtask.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/28171bae9349555bc38b8c26330fad33c704c1b8/packages/shared/eventsource/src/types.ts#L140">types.ts:140</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/c39f289d5bf654370575d88e0d0a61c032dcbea0/packages/shared/eventsource/src/types.ts#L140">types.ts:140</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="retryresetintervalmillis"><span>retry<wbr/>Reset<wbr/>Interval<wbr/>Millis</span><a href="#retryresetintervalmillis" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">retryResetIntervalMillis</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/28171bae9349555bc38b8c26330fad33c704c1b8/packages/shared/eventsource/src/types.ts#L109">types.ts:109</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/c39f289d5bf654370575d88e0d0a61c032dcbea0/packages/shared/eventsource/src/types.ts#L109">types.ts:109</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="skipdefaultheaders"><code class="tsd-tag">Optional</code><span>skip<wbr/>Default<wbr/>Headers</span><a href="#skipdefaultheaders" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">skipDefaultHeaders</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div>
@@ -160,7 +160,7 @@ rethrows later, on a separate microtask.</p>
 <code>Accept: text/event-stream</code> headers.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/28171bae9349555bc38b8c26330fad33c704c1b8/packages/shared/eventsource/src/types.ts#L146">types.ts:146</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/c39f289d5bf654370575d88e0d0a61c032dcbea0/packages/shared/eventsource/src/types.ts#L146">types.ts:146</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="urlbuilder"><code class="tsd-tag">Optional</code><span>url<wbr/>Builder</span><a href="#urlbuilder" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">urlBuilder</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">()</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">string</span></div>
@@ -169,7 +169,7 @@ immediately before each request, including the first. This keeps a query paramet
 when the parameter changes between attempts.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/28171bae9349555bc38b8c26330fad33c704c1b8/packages/shared/eventsource/src/types.ts#L160">types.ts:160</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/c39f289d5bf654370575d88e0d0a61c032dcbea0/packages/shared/eventsource/src/types.ts#L160">types.ts:160</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="withcredentials"><code class="tsd-tag">Optional</code><span>with<wbr/>Credentials</span><a href="#withcredentials" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">withCredentials</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div>
@@ -178,7 +178,7 @@ a cross-origin request. This flag maps to <code>credentials: 'include'</code> in
 credentials concept ignores it.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/28171bae9349555bc38b8c26330fad33c704c1b8/packages/shared/eventsource/src/types.ts#L153">types.ts:153</a></li></ul></aside></section></section></details></div>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/c39f289d5bf654370575d88e0d0a61c032dcbea0/packages/shared/eventsource/src/types.ts#L153">types.ts:153</a></li></ul></aside></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">
@@ -197,7 +197,7 @@ credentials concept ignores it.</p>
 <details open class="tsd-accordion tsd-page-navigation-section"><summary class="tsd-accordion-summary" data-key="section-Properties"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>Properties</summary>
 <div><a href="#body"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>body</span></a><a href="#createeventregistry"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>create<wbr/>Event<wbr/>Registry</span></a><a href="#errorfilter"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>error<wbr/>Filter</span></a><a href="#fetch"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>fetch</span></a><a href="#headers"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>headers</span></a><a href="#initialretrydelaymillis"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>initial<wbr/>Retry<wbr/>Delay<wbr/>Millis</span></a><a href="#jitterratio"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>jitter<wbr/>Ratio</span></a><a href="#maxbackoffmillis"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>max<wbr/>Backoff<wbr/>Millis</span></a><a href="#method"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>method</span></a><a href="#readtimeoutmillis"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>read<wbr/>Timeout<wbr/>Millis</span></a><a href="#retrydelaystrategy"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>retry<wbr/>Delay<wbr/>Strategy</span></a><a href="#retryresetintervalmillis"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>retry<wbr/>Reset<wbr/>Interval<wbr/>Millis</span></a><a href="#skipdefaultheaders"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>skip<wbr/>Default<wbr/>Headers</span></a><a href="#urlbuilder"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>url<wbr/>Builder</span></a><a href="#withcredentials"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>with<wbr/>Credentials</span></a></div></details></div></details></div>
 <div class="site-menu">
-<nav class="tsd-navigation"><a href="../index.html">@launchdarkly/eventsource - v0.2.6</a>
+<nav class="tsd-navigation"><a href="../index.html">@launchdarkly/eventsource - v0.2.7</a>
 <ul class="tsd-small-nested-navigation" id="tsd-nav-container">
 <li>Loading...</li></ul></nav></div></div></div><footer>
 <p class="tsd-generator">Generated using <a href="https://typedoc.org/" target="_blank">TypeDoc</a></p></footer>
