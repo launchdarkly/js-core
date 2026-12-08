@@ -89,6 +89,14 @@ interface EvalState {
   overrideAffected: boolean;
 
   /**
+   * True when any definition read during the evaluation carries the override marker, in a
+   * completed or an interrupted subtree. The property is set only when a marked definition is
+   * read. It is never reset, so an error result is marked even when the subtree that read the
+   * definition was interrupted by the exception.
+   */
+  overrideRead?: boolean;
+
+  /**
    * True once the top-level result has been handed to the caller. Nothing is delivered twice.
    */
   delivered: boolean;
@@ -204,6 +212,9 @@ export default class Evaluator {
           // Let it propagate as it did before.
           throw err;
         }
+        if (state.overrideRead) {
+          state.overrideAffected = true;
+        }
         deliverResult(
           state,
           EvalResult.forError(
@@ -215,6 +226,9 @@ export default class Evaluator {
         );
       },
     };
+    if (state.overrideAffected) {
+      state.overrideRead = true;
+    }
     // The evaluator assumes the definitions it reads are well formed; reading one that is not
     // throws. Most of an evaluation runs synchronously, so this try/catch turns such an
     // exception into an error result. The steps that resume after a store callback or a promise
@@ -360,6 +374,9 @@ export default class Evaluator {
             }
 
             state.overrideAffected = isOverrideEntry(prereqFlag);
+            if (state.overrideAffected) {
+              state.overrideRead = true;
+            }
             this._evaluateInternal(
               prereqFlag,
               context,
@@ -477,6 +494,7 @@ export default class Evaluator {
                 // a match, so the definition shapes the result either way.
                 if (isOverrideEntry(segment)) {
                   state.overrideAffected = true;
+                  state.overrideRead = true;
                 }
                 if (pathIncludes(segmentsVisited, segmentKey)) {
                   errorResult = EvalResult.forError(

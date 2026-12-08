@@ -84,12 +84,23 @@ class GatedQueries implements Queries {
   }
 }
 
+class AsyncQueries extends GatedQueries {
+  override getFlag(key: string, cb: (f: Flag | undefined) => void): void {
+    setTimeout(() => super.getFlag(key, cb), 0);
+  }
+
+  override getSegment(key: string, cb: (s: Segment | undefined) => void): void {
+    setTimeout(() => super.getSegment(key, cb), 0);
+  }
+}
+
 function setup(
   flags: Record<string, any>,
   segments: Record<string, any>,
   marked: { flags?: string[]; segments?: string[] },
   membership: BigSegmentStoreMembership | null = {},
   status = 'HEALTHY',
+  asyncStore = false,
 ) {
   const data = deserializePoll(JSON.stringify({ flags, segments }))!;
   marked.flags?.forEach((k) => {
@@ -98,7 +109,9 @@ function setup(
   marked.segments?.forEach((k) => {
     data.segments[k]._sdk_override = true;
   });
-  const queries = new GatedQueries(data, membership, status);
+  const queries = asyncStore
+    ? new AsyncQueries(data, membership, status)
+    : new GatedQueries(data, membership, status);
   const evaluator = new Evaluator(createBasicPlatform(), queries);
   return { data, queries, evaluator };
 }
@@ -340,6 +353,105 @@ describe('given prerequisite trees', () => {
     expect(marked(res)).toBe(true);
     expect(recMarked(rec(res, 'p'))).toBe(false);
   });
+
+  it.each(
+    [
+      {
+        name: 'a prerequisite of the prerequisite',
+        flags: { a: flag('a', ['b']), b: flag('b', ['c']), c: flag('c') },
+        segments: {},
+        marks: { flags: ['a'] },
+        expected: true,
+        malform: (data: FlagsAndSegments) => {
+          data.flags.c.targets = [{ variation: 0 } as any];
+        },
+      },
+      {
+        name: 'a segment of the prerequisite',
+        flags: { a: flag('a', ['b']), b: segFlag('b', ['s']) },
+        segments: { s: { key: 's', version: 1, rules: [] } },
+        marks: { flags: ['a'] },
+        expected: true,
+        malform: (data: FlagsAndSegments) => {
+          data.segments.s.rules = [null as any];
+        },
+      },
+      {
+        name: 'a marked segment that itself throws',
+        flags: { a: flag('a', ['b']), b: segFlag('b', ['s']) },
+        segments: { s: { key: 's', version: 1, rules: [] } },
+        marks: { segments: ['s'] },
+        expected: true,
+        malform: (data: FlagsAndSegments) => {
+          data.segments.s.rules = [null as any];
+        },
+      },
+      {
+        name: 'a segment read before a sibling prerequisite throws',
+        flags: {
+          a: flag('a', ['b', 'c']),
+          b: flag('b', [], {
+            rules: [
+              {
+                id: 'r0',
+                variation: 0,
+                clauses: [{ attribute: '', op: 'segmentMatch', values: ['s'] }],
+              },
+            ],
+          }),
+          c: flag('c', ['d']),
+          d: flag('d'),
+        },
+        segments: { s: { key: 's', version: 1, rules: [] } },
+        marks: { segments: ['s'] },
+        expected: true,
+        malform: (data: FlagsAndSegments) => {
+          data.flags.d.targets = [{ variation: 0 } as any];
+        },
+      },
+      {
+        name: 'a marked prerequisite whose descendant throws',
+        flags: {
+          a: flag('a', ['b']),
+          b: flag('b', ['c']),
+          c: flag('c', ['d']),
+          d: flag('d'),
+        },
+        segments: {},
+        marks: { flags: ['b'] },
+        expected: true,
+        malform: (data: FlagsAndSegments) => {
+          data.flags.d.targets = [{ variation: 0 } as any];
+        },
+      },
+      {
+        name: 'an unmarked flag that reads no override definition',
+        flags: { a: flag('a', ['b']), b: flag('b', ['c']), c: flag('c') },
+        segments: {},
+        marks: {},
+        expected: false,
+        malform: (data: FlagsAndSegments) => {
+          data.flags.c.targets = [{ variation: 0 } as any];
+        },
+      },
+    ].flatMap((row) => [
+      { ...row, store: 'sync', async: false },
+      { ...row, store: 'async', async: true },
+    ]),
+  )(
+    'returns the error result of $name with marking $expected using a $store store',
+    async ({ flags, segments, marks, expected, malform, async }) => {
+      const { data, evaluator } = setup(flags, segments, marks, {}, 'HEALTHY', async);
+      malform(data);
+
+      // Evaluate the top-level flag. A prerequisite or segment read further down throws.
+      const res = await evaluator.evaluate(data.flags.a, user, withReasons);
+
+      // The error result is delivered with the expected marking.
+      expect(res.detail.reason).toMatchObject({ kind: 'ERROR', errorKind: 'MALFORMED_FLAG' });
+      expect(marked(res)).toBe(expected);
+    },
+  );
 
   it('a cycle through a marked prerequisite marks only the reads of each record', async () => {
     // a (plain) -> b (marked) -> a (plain, second read) -> b: cycle error.
