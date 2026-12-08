@@ -82,7 +82,7 @@ const store = DynamoDBFeatureStore('YOUR TABLE NAME', { prefix: 'env1' });
 
 ## Required permissions
 
-The store reads and writes items with `dynamodb:Query`, `dynamodb:GetItem`, `dynamodb:PutItem`, and `dynamodb:BatchWriteItem`. It also uses `dynamodb:DeleteItem` to remove its initialized token before it rewrites the full dataset, so a partially written dataset is not treated as complete by other readers. If the credentials do not allow `dynamodb:DeleteItem`, the store logs a warning and initializes without that protection.
+The store reads and writes items with `dynamodb:Query`, `dynamodb:GetItem`, `dynamodb:PutItem`, and `dynamodb:BatchWriteItem`.
 
 ## Capacity planning
 

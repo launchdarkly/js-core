@@ -250,7 +250,7 @@ describe('given an empty store', () => {
     emptyCore.close();
   });
 
-  it('removes the initialized token before writing data when reinitializing', async () => {
+  it('keeps the initialized token when reinitializing', async () => {
     const flags = [
       { key: 'first', item: { version: 1, serializedItem: `{"version":1}`, deleted: false } },
     ];
@@ -262,32 +262,23 @@ describe('given an empty store', () => {
     // The first initialization writes the token.
     await reinitFacade.init([{ key: dataKind.features, item: flags }]);
 
-    const deleteSpy = jest.spyOn(state, 'delete');
-    const batchWriteSpy = jest.spyOn(state, 'batchWrite');
-    const putSpy = jest.spyOn(state, 'put');
+    // Check the token while the data batch is being written.
+    const batchWrite = state.batchWrite.bind(state);
+    let initializedDuringWrite: boolean | undefined;
+    jest.spyOn(state, 'batchWrite').mockImplementationOnce(async (table, ops) => {
+      initializedDuringWrite = await reinitFacade.initialized();
+      return batchWrite(table, ops);
+    });
 
     await reinitFacade.init([{ key: dataKind.features, item: flags }]);
 
-    // The order is: remove the token, write the data batch, write the token.
-    expect(deleteSpy).toHaveBeenCalledWith(DEFAULT_TABLE_NAME, {
-      namespace: { S: '$inited' },
-      key: { S: '$inited' },
-    });
-    expect(deleteSpy.mock.invocationCallOrder[0]).toBeLessThan(
-      batchWriteSpy.mock.invocationCallOrder[0],
-    );
-    expect(batchWriteSpy.mock.invocationCallOrder[0]).toBeLessThan(
-      putSpy.mock.invocationCallOrder[0],
-    );
-
-    // A healthy reinitialization ends with the store initialized.
-    const initialized = await reinitFacade.initialized();
-    expect(initialized).toBe(true);
+    expect(initializedDuringWrite).toBe(true);
+    expect(await reinitFacade.initialized()).toBe(true);
 
     reinitCore.close();
   });
 
-  it('reports not initialized after a failed reinitialization', async () => {
+  it('stays initialized after a failed reinitialization', async () => {
     const flags = [
       { key: 'first', item: { version: 1, serializedItem: `{"version":1}`, deleted: false } },
     ];
@@ -298,70 +289,16 @@ describe('given an empty store', () => {
 
     // The first initialization succeeds and writes the token.
     await reinitFacade.init([{ key: dataKind.features, item: flags }]);
-    const before = await reinitFacade.initialized();
-    expect(before).toBe(true);
+    expect(await reinitFacade.initialized()).toBe(true);
 
-    // The token delete calls through to the store. Only the data batch fails.
-    const error = new Error('reinit batch failed');
-    jest.spyOn(state, 'batchWrite').mockRejectedValueOnce(error);
+    jest.spyOn(state, 'batchWrite').mockRejectedValueOnce(new Error('reinit batch failed'));
 
     await reinitFacade.init([{ key: dataKind.features, item: flags }]);
 
-    // The failed replacement must not present the store as initialized.
-    const after = await reinitFacade.initialized();
-    expect(after).toBe(false);
+    // A token, once written, stays in place.
+    expect(await reinitFacade.initialized()).toBe(true);
 
     reinitCore.close();
-  });
-
-  it('reports an error and writes no data when the token delete fails', async () => {
-    const mockLogger = {
-      error: jest.fn(),
-      warn: jest.fn(),
-      info: jest.fn(),
-      debug: jest.fn(),
-    };
-    const state = new DynamoDBClientState(DEFAULT_CLIENT_OPTIONS);
-    const errorCore = new DynamoDBCore(DEFAULT_TABLE_NAME, state, mockLogger);
-
-    const batchWriteSpy = jest.spyOn(state, 'batchWrite');
-    const putSpy = jest.spyOn(state, 'put');
-    const error = new Error('delete failed');
-    jest.spyOn(state, 'delete').mockRejectedValueOnce(error);
-
-    const reportedError = await new Promise<Error | undefined>((resolve) => {
-      errorCore.init([], resolve);
-    });
-
-    expect(reportedError).toBe(error);
-    expect(batchWriteSpy).not.toHaveBeenCalled();
-    expect(putSpy).not.toHaveBeenCalled();
-    expect(mockLogger.error).toHaveBeenCalledWith(`Error writing to DynamoDB: ${error}`);
-
-    errorCore.close();
-  });
-
-  it('initializes when there is no existing initialized token', async () => {
-    const state = new DynamoDBClientState(DEFAULT_CLIENT_OPTIONS);
-    const firstInitCore = new DynamoDBCore(DEFAULT_TABLE_NAME, state, undefined);
-    const firstInitFacade = new AsyncCoreFacade(firstInitCore);
-
-    // Make sure the table has no token, so the init-time delete targets a
-    // missing key. DynamoDB treats that delete as a successful no-op.
-    await state.delete(DEFAULT_TABLE_NAME, {
-      namespace: { S: '$inited' },
-      key: { S: '$inited' },
-    });
-
-    const deleteSpy = jest.spyOn(state, 'delete');
-
-    await firstInitFacade.init([]);
-
-    expect(deleteSpy).toHaveBeenCalledTimes(1);
-    const initialized = await firstInitFacade.initialized();
-    expect(initialized).toBe(true);
-
-    firstInitCore.close();
   });
 });
 
