@@ -3,11 +3,6 @@
 A minimal browser app that exercises the Browser SDK's FDv2 **data saving mode**
 (`dataSystem`) configuration.
 
-> [!NOTE]
-> Data saving mode is a LaunchDarkly Early Access Program (EAP) feature. The
-> `dataSystem` option and its behaviors are not stable and may change before
-> General Availability.
-
 ## What it demonstrates
 
 - Enabling the FDv2 data system with `dataSystem: {}` in the `createClient`

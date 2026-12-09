@@ -3,11 +3,6 @@
 A minimal [Vite](https://vitejs.dev/) + React app that exercises the React SDK's
 FDv2 **data saving mode** (`dataSystem`) configuration.
 
-> [!NOTE]
-> Data saving mode is a LaunchDarkly Early Access Program (EAP) feature. The
-> `dataSystem` option and its behaviors are not stable and may change before
-> General Availability.
-
 ## What it demonstrates
 
 - Enabling the FDv2 data system through the provider's `ldOptions`

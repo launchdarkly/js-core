@@ -3,11 +3,6 @@
 A minimal [Vite](https://vitejs.dev/) + Vue 3 app that exercises the Vue SDK's
 FDv2 **data saving mode** (`dataSystem`) configuration.
 
-> [!NOTE]
-> Data saving mode is a LaunchDarkly Early Access Program (EAP) feature. The
-> `dataSystem` option and its behaviors are not stable and may change before
-> General Availability.
-
 ## What it demonstrates
 
 - Enabling the FDv2 data system through the plugin's `ldOptions`
