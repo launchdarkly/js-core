@@ -64,4 +64,4 @@ jobs:
       - uses: launchdarkly/gh-actions/actions/notify-workflow-failure@notify-workflow-failure/v0
         with:
           token: ${{ secrets.SLACK_APP_TOKEN }}
-          channel: "#sdks-node"
+          channel: "#sdks-javascript"
