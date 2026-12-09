@@ -87,8 +87,6 @@ function addLog(line: string) {
 }
 
 function onSetConnectionMode(next?: ConnectionMode) {
-  // setConnectionMode is part of the FDv2 data saving mode Early Access feature, and is
-  // not subject to backwards compatibility guarantees until the API stabilizes.
   ldc.setConnectionMode(next);
   mode.value = next ?? 'automatic';
   addLog(`setConnectionMode(${next ?? 'undefined'})`);

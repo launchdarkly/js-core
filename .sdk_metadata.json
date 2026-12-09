@@ -183,6 +183,7 @@
         "fdv2": { "introduced": "9.10" },
         "fileDataSource": { "introduced": "1.0" },
         "flagChanges": { "introduced": "1.0" },
+        "flagOverrides": { "introduced": "9.15" },
         "hooks": { "introduced": "9.3" },
         "inlineContextCustomEvents": { "introduced": "9.7.7" },
         "migrations": { "introduced": "9.0" },

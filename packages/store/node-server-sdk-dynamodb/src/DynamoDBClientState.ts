@@ -2,7 +2,6 @@ import {
   AttributeValue,
   BatchWriteItemCommand,
   ConditionalCheckFailedException,
-  DeleteItemCommand,
   DynamoDBClient,
   GetItemCommand,
   ProvisionedThroughputExceededException,
@@ -285,18 +284,6 @@ export default class DynamoDBClientState {
         throw err;
       }
     }
-  }
-
-  async delete(table: string, key: Record<string, AttributeValue>): Promise<void> {
-    await this._withDeadline((callOptions) =>
-      this._client.send(
-        new DeleteItemCommand({
-          TableName: table,
-          Key: key,
-        }),
-        callOptions,
-      ),
-    );
   }
 
   close() {

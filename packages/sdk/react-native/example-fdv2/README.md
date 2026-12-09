@@ -1,10 +1,7 @@
 # LaunchDarkly React Native SDK - FDv2 Example App
 
-This is a minimal example app that demonstrates the experimental FDv2 data system
-for the React Native SDK.
-
-> **Note:** FDv2 support is `@internal` and experimental. It is not ready for
-> production use and may change or be removed without notice.
+This is a minimal example app that demonstrates the FDv2 data system for the
+React Native SDK.
 
 ## Features Demonstrated
 

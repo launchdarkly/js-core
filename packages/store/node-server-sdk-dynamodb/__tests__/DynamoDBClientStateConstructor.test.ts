@@ -78,7 +78,6 @@ it('passes an abort signal with every send', async () => {
     .fn()
     .mockResolvedValueOnce({ Item: undefined }) // get
     .mockResolvedValueOnce({}) // put
-    .mockResolvedValueOnce({}) // delete
     .mockResolvedValueOnce({ UnprocessedItems: {} }) // batchWrite
     .mockResolvedValueOnce({ Items: [] }); // query page
   // @ts-ignore Partial client mock for testing.
@@ -88,13 +87,12 @@ it('passes an abort signal with every send', async () => {
   const key = { namespace: { S: 'ns' }, key: { S: 'key' } };
   await state.get('table', key);
   await state.put({ TableName: 'table', Item: key });
-  await state.delete('table', key);
   await state.batchWrite('table', [{ PutRequest: { Item: key } }]);
   await state.query({ TableName: 'table' });
 
   // The elapsed-time backstop must apply to every operation and to
   // user-supplied clients, whose handler configuration is unknown.
-  expect(send).toHaveBeenCalledTimes(5);
+  expect(send).toHaveBeenCalledTimes(4);
   send.mock.calls.forEach((call) => {
     expect(call[1]?.abortSignal).toBeInstanceOf(AbortSignal);
   });

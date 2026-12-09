@@ -20,11 +20,6 @@ const DEFAULT_FLUSH_INTERVAL_SECONDS = 2;
  * The browser SDK does not support automatic mode switching (lifecycle or
  * network-based). Use `false` (the default) to disable automatic switching,
  * or {@link ManualModeSwitching} to specify an explicit initial connection mode.
- *
- * This interface is not stable, and not subject to any backwards compatibility
- * guarantees or semantic versioning. It is in early access. If you want access
- * to this feature please join the EAP.
- * https://launchdarkly.com/docs/sdk/features/data-saving-mode
  */
 export interface BrowserDataSystemOptions extends Omit<
   LDClientDataSystemOptions,
@@ -45,11 +40,6 @@ export interface BrowserOptions extends Omit<LDOptionsBase, 'initialConnectionMo
    * The browser SDK restricts `automaticModeSwitching` to `false` or
    * {@link ManualModeSwitching} only -- automatic switching has no effect
    * in browser environments.
-   *
-   * This option is not stable, and not subject to any backwards compatibility
-   * guarantees or semantic versioning. It is in early access. If you want access
-   * to this feature please join the EAP.
-   * https://launchdarkly.com/docs/sdk/features/data-saving-mode
    */
   dataSystem?: BrowserDataSystemOptions;
   /**

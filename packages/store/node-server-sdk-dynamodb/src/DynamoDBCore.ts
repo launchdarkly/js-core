@@ -57,11 +57,13 @@ export function calculateSize(item: Record<string, AttributeValue>, logger?: LDL
  * process that did the init() will also receive the new data shortly and do its own upsert.
  *
  * Concurrent init() calls from two processes that share a table and prefix are not atomic
- * either. One process can delete the initialized token and start a slow batch write while
- * another process finishes its own write and puts the token back, so initialized() can
- * report true while the slower write is still mutating data. This is the same trade-off as
- * above: the store settles on the data of the init that completes last, which can be the
- * older payload, and later version-checked upserts heal the difference.
+ * either. This is the same trade-off as above: the store settles on the data of the init
+ * that completes last, which can be the older payload, and later version-checked upserts
+ * heal the difference.
+ *
+ * Once the initialized token is written, it stays in place. A later init that fails partway
+ * can leave a mix of old and new items behind the token. The store reports that failure, and
+ * the SDK writes the full data set again.
  *
  * The initialized token is read with a strongly consistent read, but flag and segment
  * reads stay eventually consistent to keep read cost down. A reader in another process
@@ -74,11 +76,6 @@ export function calculateSize(item: Record<string, AttributeValue>, logger?: LDL
  * @internal
  */
 export default class DynamoDBCore implements interfaces.PersistentDataStore {
-  // True once a token delete was denied for a missing dynamodb:DeleteItem
-  // permission. Later initializations skip the delete instead of failing one
-  // request and logging on every attempt.
-  private _tokenDeleteDenied = false;
-
   constructor(
     private readonly _tableName: string,
     private readonly _state: DynamoDBClientState,
@@ -119,7 +116,7 @@ export default class DynamoDBCore implements interfaces.PersistentDataStore {
   ): Record<string, AttributeValue> {
     // A version that is not a safe integer either fails to marshal here or is
     // rejected by DynamoDB later, and a server-side rejection fails the whole
-    // batch after the token delete. Fail here so the callers' guards handle it.
+    // batch partway through the write. Fail here so the callers' guards handle it.
     // A file data source can produce such versions (missing, Infinity, NaN).
     if (!Number.isSafeInteger(item.item.version)) {
       throw new Error(`Item '${item.key}' has a version that is not a safe integer`);
@@ -211,33 +208,6 @@ export default class DynamoDBCore implements interfaces.PersistentDataStore {
     });
 
     try {
-      // Remove the initialized token before any data changes. The batch
-      // write is not atomic, so a partial failure can leave a mix of old
-      // and new items. If the token stayed in place, other readers would
-      // see that mixed data as a complete dataset. A delete for a key
-      // that does not exist is a successful no-op, so this is safe on the
-      // first initialization.
-      if (!this._tokenDeleteDenied) {
-        try {
-          await this._state.delete(this._tableName, this._initializedToken());
-        } catch (error) {
-          if ((error as Error)?.name !== 'AccessDeniedException') {
-            throw error;
-          }
-          // The credentials do not allow dynamodb:DeleteItem. Initialize
-          // without removing the token first, which matches the behavior of
-          // versions before the token delete existed. The store assumes the
-          // permissions stay static for the life of the process, so it does
-          // not retry; a policy change takes effect after a restart.
-          this._tokenDeleteDenied = true;
-          this._logger?.warn(
-            'The DynamoDB credentials do not allow dynamodb:DeleteItem. The store initializes ' +
-              'without removing the initialized token first, so readers can treat a partially ' +
-              'written dataset as complete while an initialization runs or after one fails. ' +
-              'Grant dynamodb:DeleteItem to restore this protection.',
-          );
-        }
-      }
       await this._state.batchWrite(this._tableName, ops);
       // Write the initialized token on its own, after the data batch
       // succeeds. A batch write is not atomic, so writing the token as
@@ -340,8 +310,8 @@ export default class DynamoDBCore implements interfaces.PersistentDataStore {
     let initialized = false;
     try {
       const token = this._initializedToken();
-      // A consistent read. An eventually consistent read could return a stale,
-      // pre-delete token while a reinitialization is still writing data.
+      // A consistent read. An eventually consistent read could miss a token
+      // that another process wrote a moment ago.
       const data = await this._state.get(this._tableName, token, true);
       initialized = !!(data?.key?.S === token.key.S);
     } catch (err) {

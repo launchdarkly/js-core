@@ -16,8 +16,7 @@ const options: LDReactProviderOptions = {
     // default: a one-time flag fetch at page load (cache, then polling, then
     // streaming as fallbacks), with no further updates afterward.
     //
-    // Data saving mode is an Early Access feature. To get live updates, or to
-    // pin a specific connection mode, use manual mode switching, for example:
+    // To get live updates or pin a specific connection mode, use manual mode switching:
     //   dataSystem: {
     //     automaticModeSwitching: { type: 'manual', initialConnectionMode: 'polling' },
     //   },

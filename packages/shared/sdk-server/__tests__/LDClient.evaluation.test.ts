@@ -11,11 +11,76 @@ import makeCallbacks from './makeCallbacks';
 
 const defaultUser = { key: 'user' };
 
+// Runs fn while collecting unhandled rejections. The extra event-loop turn gives a detached
+// rejection time to surface before the assertion reads the list.
+async function watchUnhandled<T>(
+  fn: () => Promise<T>,
+): Promise<{ result: T; unhandled: unknown[] }> {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const result = await fn();
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
+    return { result, unhandled };
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+}
+
+/**
+ * Adds a flag with many rules. Each rule matches the first segment of a chain of nested
+ * segments, and the rule of each segment matches the next segment in the chain. The rule of the
+ * last segment matches only the context key "other-user". For any other context, no rule of the
+ * flag matches, and the flag falls through to the value false. One evaluation of the flag visits
+ * every rule and every segment, so a test can use the flag to check that stack use does not grow
+ * with the number of visited items.
+ */
+async function useDeepSegmentChainFlag(td: TestData, flagKey: string, segmentCount = 10) {
+  const depth = segmentCount;
+  await Promise.all(
+    Array.from({ length: depth }, (_, level) =>
+      td.usePreconfiguredSegment({
+        key: `segment${level}`,
+        version: 1,
+        included: [],
+        excluded: [],
+        rules: [
+          {
+            id: `segment${level}-rule`,
+            clauses:
+              level === depth - 1
+                ? [{ attribute: 'key', op: 'in', values: ['other-user'], contextKind: 'user' }]
+                : [{ attribute: '', op: 'segmentMatch', values: [`segment${level + 1}`] }],
+          },
+        ],
+      }),
+    ),
+  );
+  await td.usePreconfiguredFlag({
+    key: flagKey,
+    version: 1,
+    on: true,
+    variations: [true, false],
+    fallthrough: { variation: 1 },
+    offVariation: 1,
+    rules: Array.from({ length: 50 }, (_, index) => ({
+      id: `rule${index}`,
+      variation: 0,
+      clauses: [{ attribute: '', op: 'segmentMatch', values: ['segment0'] }],
+    })),
+  });
+}
+
 describe('given an LDClient with test data', () => {
   let client: LDClientImpl;
   let td: TestData;
+  let logger: TestLogger;
 
   beforeEach(async () => {
+    logger = new TestLogger();
     td = new TestData();
     client = new LDClientImpl(
       'sdk-key-evaluation-test-data',
@@ -23,6 +88,7 @@ describe('given an LDClient with test data', () => {
       {
         updateProcessor: td.getFactory(),
         sendEvents: false,
+        logger,
       },
       makeCallbacks(true),
     );
@@ -53,6 +119,114 @@ describe('given an LDClient with test data', () => {
       reason: { kind: 'ERROR', errorKind: 'MALFORMED_FLAG' },
     });
     expect(await client.variation('malformed', defaultUser, 'default')).toBe('default');
+  });
+
+  it('evaluates a flag with many rules that each reference a deep chain of segments', async () => {
+    await useDeepSegmentChainFlag(td, 'deep-flag');
+
+    // Evaluate the flag for a context that is in no segment.
+    const detail = await client.variationDetail('deep-flag', defaultUser, true);
+
+    // The flag falls through.
+    expect(detail).toEqual({ value: false, variationIndex: 1, reason: { kind: 'FALLTHROUGH' } });
+  });
+
+  it('returns a rule match through a deep chain of deferred segments', async () => {
+    // A 20-segment chain pushes the match path past the iteration recursion limit, so part of
+    // the chain evaluates from a microtask.
+    await useDeepSegmentChainFlag(td, 'deep-flag', 20);
+
+    // Evaluate for the context that the last segment includes.
+    const detail = await client.variationDetail('deep-flag', { key: 'other-user' }, false);
+
+    // The first flag rule returns its variation and match reason.
+    expect(detail).toEqual({
+      value: true,
+      variationIndex: 0,
+      reason: { kind: 'RULE_MATCH', ruleId: 'rule0', ruleIndex: 0 },
+    });
+  });
+
+  it('returns the value of a flag at the top of a deep chain of prerequisites', async () => {
+    // Each flag has the next flag as its only prerequisite. Every flag is on and falls through to
+    // the value true, so every prerequisite is met.
+    const depth = 500;
+    await Promise.all(
+      Array.from({ length: depth }, (_, level) =>
+        td.usePreconfiguredFlag({
+          key: `prereq${level}`,
+          version: 1,
+          on: true,
+          variations: [true, false],
+          fallthrough: { variation: 0 },
+          offVariation: 1,
+          prerequisites: level === depth - 1 ? [] : [{ key: `prereq${level + 1}`, variation: 0 }],
+        }),
+      ),
+    );
+
+    // Evaluate the flag at the top of the chain.
+    const detail = await client.variationDetail('prereq0', defaultUser, false);
+
+    // The flag falls through, because every prerequisite is met.
+    expect(detail).toEqual({ value: true, variationIndex: 0, reason: { kind: 'FALLTHROUGH' } });
+  });
+
+  it('resolves when the variationDetail callback throws on a deferred evaluation', async () => {
+    // Each flag has the next flag as its only prerequisite. The 500-deep chain pushes the
+    // evaluation past the iteration recursion limit, so part of it runs from a microtask.
+    const depth = 500;
+    await Promise.all(
+      Array.from({ length: depth }, (_, level) =>
+        td.usePreconfiguredFlag({
+          key: `prereq${level}`,
+          version: 1,
+          on: true,
+          variations: [true, false],
+          fallthrough: { variation: 0 },
+          offVariation: 1,
+          prerequisites: level === depth - 1 ? [] : [{ key: `prereq${level + 1}`, variation: 0 }],
+        }),
+      ),
+    );
+
+    // An exception from the callback must not surface as an unhandled rejection, because that
+    // terminates the process under Node's default policy.
+    const { result: detail, unhandled } = await watchUnhandled(() =>
+      client.variationDetail('prereq0', defaultUser, false, () => {
+        throw new Error('callback boom');
+      }),
+    );
+    expect(detail).toEqual({ value: true, variationIndex: 0, reason: { kind: 'FALLTHROUGH' } });
+    expect(unhandled).toEqual([]);
+    logger.expectMessages([
+      { level: LogLevel.Error, matches: /variationDetail callback threw: Error: callback boom/ },
+    ]);
+  });
+
+  it('resolves when the variation callback throws', async () => {
+    await td.usePreconfiguredFlag({
+      key: 'variation-callback',
+      version: 1,
+      on: true,
+      variations: ['a', 'b'],
+      fallthrough: { variation: 0 },
+      offVariation: 1,
+    });
+
+    const { result: value, unhandled } = await watchUnhandled(() =>
+      client.variation('variation-callback', defaultUser, 'z', () => {
+        throw new Error('variation callback boom');
+      }),
+    );
+    expect(value).toEqual('a');
+    expect(unhandled).toEqual([]);
+    logger.expectMessages([
+      {
+        level: LogLevel.Error,
+        matches: /variation callback threw: Error: variation callback boom/,
+      },
+    ]);
   });
 
   it('evaluates a flag which has a fallthrough and a rule', async () => {
