@@ -2,6 +2,16 @@
 
 All notable changes to `@launchdarkly/node-server-sdk` will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org).
 
+## [9.17.3](https://github.com/launchdarkly/js-core/compare/node-server-sdk-v9.17.2...node-server-sdk-v9.17.3) (2026-12-08)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/eventsource bumped from 0.2.6 to 0.2.7
+    * @launchdarkly/js-server-sdk-common bumped from 2.27.0 to 2.27.1
+
 ## [9.17.2](https://github.com/launchdarkly/js-core/compare/node-server-sdk-v9.17.1...node-server-sdk-v9.17.2) (2026-12-01)
 
 

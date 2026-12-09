@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.5.3](https://github.com/launchdarkly/js-core/compare/node-server-sdk-redis-v4.5.2...node-server-sdk-redis-v4.5.3) (2026-12-08)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @launchdarkly/node-server-sdk bumped from 9.17.2 to 9.17.3
+  * peerDependencies
+    * @launchdarkly/node-server-sdk bumped from >=9.14.1 to >=9.17.3
+
 ## [4.5.2](https://github.com/launchdarkly/js-core/compare/node-server-sdk-redis-v4.5.1...node-server-sdk-redis-v4.5.2) (2026-12-01)
 
 

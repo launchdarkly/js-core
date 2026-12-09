@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.35.6](https://github.com/launchdarkly/js-core/compare/js-client-sdk-common-v1.35.5...js-client-sdk-common-v1.35.6) (2026-12-08)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-sdk-common bumped from 2.32.4 to 2.33.0
+
 ## [1.35.5](https://github.com/launchdarkly/js-core/compare/js-client-sdk-common-v1.35.4...js-client-sdk-common-v1.35.5) (2026-12-01)
 
 

@@ -274,6 +274,25 @@ describe('given an event sender', () => {
     );
   });
 
+  it('retries diagnostic events to the diagnostic endpoint', async () => {
+    setupMockFetch(503);
+    await runWithTimers(() =>
+      eventSender.sendEventData(LDEventType.DiagnosticEvent, testEventData2),
+    );
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
+      `${basicConfig.serviceEndpoints.events}/diagnostic`,
+      expect.objectContaining({ headers: diagnosticHeaders }),
+    );
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      2,
+      `${basicConfig.serviceEndpoints.events}/diagnostic`,
+      expect.objectContaining({ headers: diagnosticHeaders }),
+    );
+  });
+
   describe.each([400, 408, 429, 503])('given recoverable errors', (responseStatusCode) => {
     beforeEach(async () => {
       setupMockFetch(responseStatusCode);

@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.14.6](https://github.com/launchdarkly/js-core/compare/js-client-sdk-v4.14.5...js-client-sdk-v4.14.6) (2026-12-08)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-client-sdk-common bumped from 1.35.5 to 1.35.6
+  * optionalDependencies
+    * @launchdarkly/eventsource bumped from 0.2.6 to 0.2.7
+
 ## [4.14.5](https://github.com/launchdarkly/js-core/compare/js-client-sdk-v4.14.4...js-client-sdk-v4.14.5) (2026-12-01)
 
 

@@ -8,6 +8,21 @@ All notable changes to `@launchdarkly/js-server-sdk-common` will be documented i
   * dependencies
     * @launchdarkly/js-sdk-common bumped from 2.3.0 to 2.3.1
 
+## [2.27.1](https://github.com/launchdarkly/js-core/compare/js-server-sdk-common-v2.27.0...js-server-sdk-common-v2.27.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* Keep the override marking on a failed evaluation when a prerequisite or segment in its path is overridden ([#2269](https://github.com/launchdarkly/js-core/issues/2269)) ([f8fe648](https://github.com/launchdarkly/js-core/commit/f8fe648cc4236b32d11a15008eabb28af7060cea))
+* Prevent a stack overflow during evaluation of flags with many rules and nested segments ([#2263](https://github.com/launchdarkly/js-core/issues/2263)) ([1d73d3b](https://github.com/launchdarkly/js-core/commit/1d73d3b76bc98bac2a3327634b32ae7837790f3d))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-sdk-common bumped from 2.32.4 to 2.33.0
+
 ## [2.27.0](https://github.com/launchdarkly/js-core/compare/js-server-sdk-common-v2.26.8...js-server-sdk-common-v2.27.0) (2026-12-01)
 
 

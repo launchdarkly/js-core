@@ -203,6 +203,283 @@ describe.each([
     expect(result.prerequisites).toBeUndefined();
     expect(result.events).toBeUndefined();
   });
+
+  it('delivers the parent result when a prerequisite key throws after its first read', async () => {
+    // The key reads normally while the evaluator checks the path, records it, and queries the
+    // store. The evaluator reads it once, so the cleanups in the store callback use that value
+    // and the getter never runs again. If a cleanup read the key again, the throw would leave
+    // the evaluation without a result.
+    let reads = 0;
+    const parent = makeFlag({
+      offVariation: 0,
+      prerequisites: [
+        {
+          get key(): string {
+            reads += 1;
+            if (reads > 1) {
+              throw new Error('key failed');
+            }
+            return 'prerequisite';
+          },
+          variation: 1,
+        },
+      ],
+    });
+    const evaluator = new Evaluator(createBasicPlatform(), new TestQueries({}, callsBackAsync));
+
+    // The prerequisite is missing, so the parent takes its off variation.
+    const result = await evaluator.evaluate(parent, userContext, new EventFactory(true));
+
+    expect(result.isError).toBe(false);
+    expect(result.detail).toMatchObject({
+      value: 'zero',
+      variationIndex: 0,
+      reason: { kind: 'PREREQUISITE_FAILED', prerequisiteKey: 'prerequisite' },
+    });
+    expect(reads).toBe(1);
+  });
+
+  it('returns a malformed flag result when a prerequisite key throws when it is read', async () => {
+    // A key that cannot be read at all is a malformed prerequisite reference. The evaluation
+    // must deliver the error result, not reject or stay pending.
+    const parent = makeFlag({
+      offVariation: 0,
+      prerequisites: [
+        {
+          get key(): string {
+            throw new Error('key failed');
+          },
+          variation: 1,
+        },
+      ],
+    });
+    const evaluator = new Evaluator(createBasicPlatform(), new TestQueries({}, callsBackAsync));
+
+    const result = await evaluator.evaluate(parent, userContext, new EventFactory(true));
+
+    expectMalformed(result);
+    expect(result.message).toContain('references a malformed prerequisite');
+  });
+});
+
+it('returns a malformed flag result for a flag that cannot be read after a deep chain of prerequisites', async () => {
+  // Each flag in the chain has the next flag as its only prerequisite. The targets of the
+  // flag at the top cannot be read, and they are read after every prerequisite is met.
+  const depth = 200;
+  const chain = Array.from({ length: depth }, (_, level) =>
+    makeFlag({
+      key: `prereq${level}`,
+      fallthrough: { variation: 0 },
+      prerequisites: level === depth - 1 ? [] : [{ key: `prereq${level + 1}`, variation: 0 }],
+    }),
+  );
+  const flag = makeFlag({
+    prerequisites: [{ key: 'prereq0', variation: 0 }],
+    targets: [{ variation: 0 }],
+  });
+  const evaluator = new Evaluator(createBasicPlatform(), new TestQueries({ flags: chain }));
+
+  // Evaluate the flag at the top of the chain.
+  const result = await evaluator.evaluate(flag, userContext);
+
+  // The flag gets the error result.
+  expectMalformed(result);
+  expect(result.message).toContain('Flag "malformed-flag" has a malformed definition');
+});
+
+it('returns a malformed flag result for a prerequisite cycle through three flags', async () => {
+  // Flag A requires B, B requires C, and C requires A. The cycle closes on A, which is not the
+  // newest flag of the path when C is read.
+  const flagA = makeFlag({ key: 'A', prerequisites: [{ key: 'B', variation: 0 }] });
+  const flagB = makeFlag({ key: 'B', prerequisites: [{ key: 'C', variation: 0 }] });
+  const flagC = makeFlag({ key: 'C', prerequisites: [{ key: 'A', variation: 0 }] });
+  const evaluator = new Evaluator(
+    createBasicPlatform(),
+    new TestQueries({ flags: [flagA, flagB, flagC] }),
+  );
+
+  // Evaluate flag A, which starts the cycle.
+  const result = await evaluator.evaluate(flagA, userContext);
+
+  // The flag gets the error result for the cycle.
+  expectMalformed(result);
+  expect(result.message).toContain('circular reference');
+});
+
+it('returns a malformed flag result for a segment cycle through three segments', async () => {
+  // Each segment matches when the next segment matches, and the last segment refers to the
+  // first. The cycle closes on s0, which is not the newest segment of the path when s2 is read.
+  const segments = [
+    makeSegment({
+      key: 's0',
+      rules: [{ clauses: [makeClause({ op: 'segmentMatch', values: ['s1'] })] }],
+    }),
+    makeSegment({
+      key: 's1',
+      rules: [{ clauses: [makeClause({ op: 'segmentMatch', values: ['s2'] })] }],
+    }),
+    makeSegment({
+      key: 's2',
+      rules: [{ clauses: [makeClause({ op: 'segmentMatch', values: ['s0'] })] }],
+    }),
+  ];
+  const evaluator = new Evaluator(createBasicPlatform(), new TestQueries({ segments }));
+
+  // Evaluate the flag whose rule matches s0.
+  const result = await evaluator.evaluate(makeFlagMatchingSegment('s0'), userContext);
+
+  // The flag gets the error result for the cycle.
+  expectMalformed(result);
+  expect(result.message).toContain('circular reference');
+});
+
+it('returns a malformed flag result when a malformed clause follows a deep segment chain', async () => {
+  // Each segment matches only when the next segment matches, so the chain is read to its end
+  // before the flag reads its next clause.
+  const depth = 20;
+  const segments = Array.from({ length: depth }, (_, level) =>
+    makeSegment({
+      key: `seg${level}`,
+      rules: [
+        {
+          clauses: [
+            level === depth - 1
+              ? makeClause({})
+              : makeClause({ op: 'segmentMatch', values: [`seg${level + 1}`] }),
+          ],
+        },
+      ],
+    }),
+  );
+  const flag = makeFlag({
+    rules: [
+      {
+        id: 'rule',
+        variation: 0,
+        clauses: [
+          makeClause({ op: 'segmentMatch', values: ['seg0'] }),
+          makeClause({ values: undefined }),
+        ],
+      },
+    ],
+  });
+  const evaluator = new Evaluator(createBasicPlatform(), new TestQueries({ segments }, false));
+
+  // Evaluate the flag whose rule reads the segment chain and then the malformed clause.
+  const result = await evaluator.evaluate(flag, userContext);
+
+  // The flag gets the error result.
+  expectMalformed(result);
+  expect(result.message).toContain('Flag "malformed-flag" has a malformed definition');
+});
+
+// A store for flags whose keys are given. The stores for the keys in throwAfterCallback call
+// back and then throw, like a store that loses its connection mid-call. The stores for the keys
+// in callsBackAsync call back from a promise, so the descent continues off the caller's stack.
+class ThrowingStoreQueries implements Queries {
+  private readonly _calls = new Map<string, number>();
+
+  constructor(
+    private readonly _flags: Record<string, Flag>,
+    private readonly _throwAfterCallback: string[],
+    private readonly _callsBackAsync: string[] = [],
+  ) {}
+
+  getFlag(key: string, cb: (flag: Flag | undefined) => void): void {
+    this._calls.set(key, (this._calls.get(key) ?? 0) + 1);
+    const flag = this._flags[key];
+    if (this._callsBackAsync.includes(key)) {
+      Promise.resolve().then(() => cb(flag));
+      return;
+    }
+    cb(flag);
+    if (this._throwAfterCallback.includes(key)) {
+      throw new Error(`store failed for ${key}`);
+    }
+  }
+
+  getSegment(key: string, cb: (segment: Segment | undefined) => void): void {
+    cb(undefined);
+  }
+
+  getBigSegmentsMembership(): Promise<[BigSegmentStoreMembership | null, string] | undefined> {
+    return Promise.resolve([null, 'HEALTHY']);
+  }
+
+  calls(key: string): number {
+    return this._calls.get(key) ?? 0;
+  }
+}
+
+it('keeps cycle protection when a store throws after calling back during a prerequisite descent', async () => {
+  // R requires P, P requires Q, Q requires S, and S requires P. The stores for P and Q call
+  // back and then throw, and the store for S calls back from a promise, so the descent from S
+  // is still pending while the exceptions unwind. The path keeps the keys of the aborted
+  // descents, so S still sees P on the path and the store for P is read only once.
+  const flagP = makeFlag({
+    key: 'P',
+    fallthrough: { variation: 0 },
+    prerequisites: [{ key: 'Q', variation: 0 }],
+  });
+  const flagQ = makeFlag({
+    key: 'Q',
+    fallthrough: { variation: 0 },
+    prerequisites: [{ key: 'S', variation: 0 }],
+  });
+  const flagS = makeFlag({
+    key: 'S',
+    fallthrough: { variation: 0 },
+    prerequisites: [{ key: 'P', variation: 0 }],
+  });
+  const top = makeFlag({
+    key: 'R',
+    fallthrough: { variation: 0 },
+    prerequisites: [{ key: 'P', variation: 0 }],
+  });
+  const queries = new ThrowingStoreQueries({ P: flagP, Q: flagQ, S: flagS }, ['P', 'Q'], ['S']);
+  const evaluator = new Evaluator(createBasicPlatform(), queries);
+
+  // The cycle between the flags ends the evaluation with the error result.
+  const result = await evaluator.evaluate(top, userContext);
+
+  expectMalformed(result);
+  // Reading P a second time would mean the aborted descents lost their cycle protection.
+  expect(queries.calls('P')).toBe(1);
+});
+
+it('evaluates a healthy prerequisite chain for a parent whose key cannot be read again', async () => {
+  // The evaluator reads a flag key at most once for its own bookkeeping. Reading the parent key
+  // again while recording the path would turn a healthy evaluation into an error.
+  let reads = 0;
+  const parent = {
+    get key(): string {
+      reads += 1;
+      if (reads > 1) {
+        throw new Error('key failed');
+      }
+      return 'parent';
+    },
+    version: 1,
+    on: true,
+    fallthrough: { variation: 0 },
+    variations: ['zero', 'one'],
+    prerequisites: [{ key: 'prerequisite', variation: 0 }],
+  } as unknown as Flag;
+  const prerequisite = makeFlag({ key: 'prerequisite', fallthrough: { variation: 0 } });
+  const evaluator = new Evaluator(
+    createBasicPlatform(),
+    new TestQueries({ flags: [prerequisite] }),
+  );
+
+  // The prerequisite is met, so the parent takes its fallthrough value.
+  const result = await evaluator.evaluate(parent, userContext);
+
+  expect(result.isError).toBe(false);
+  expect(result.detail).toMatchObject({
+    value: 'zero',
+    variationIndex: 0,
+    reason: { kind: 'FALLTHROUGH' },
+  });
 });
 
 describe('given an unbounded segment whose rules cannot be read', () => {

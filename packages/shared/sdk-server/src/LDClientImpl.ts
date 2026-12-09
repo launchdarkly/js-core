@@ -4,6 +4,7 @@ import {
   CompositeDataSource,
   Context,
   defaultHeaders,
+  errorMessage,
   internal,
   LDClientError,
   LDContext,
@@ -14,6 +15,7 @@ import {
   LDPluginEnvironmentMetadata,
   LDTimeoutError,
   Platform,
+  safeString,
   ServiceEndpoints,
   subsystem,
   TypeValidators,
@@ -118,6 +120,11 @@ const NUMBER_VARIATION_DETAIL_METHOD_NAME = 'LDClient.numberVariationDetail';
 const STRING_VARIATION_DETAIL_METHOD_NAME = 'LDClient.stringVariationDetail';
 const JSON_VARIATION_DETAIL_METHOD_NAME = 'LDClient.jsonVariationDetail';
 const VARIATION_METHOD_DETAIL_NAME = 'LDClient.variationDetail';
+
+// The state that allFlagsState gives when it cannot evaluate the flags.
+function emptyInvalidState(): LDFlagsState {
+  return new FlagsStateBuilder(false, false).build();
+}
 
 function constructFDv1(
   sdkKey: string,
@@ -1032,7 +1039,7 @@ export default class LDClientImpl implements LDClient {
         this._featureStore.getInitMetaData?.()?.environmentId,
       )
       .then((detail) => {
-        callback?.(null, detail.value);
+        this._runCallback(VARIATION_METHOD_NAME, callback, detail.value);
         return detail.value;
       });
   }
@@ -1057,12 +1064,25 @@ export default class LDClientImpl implements LDClient {
             this._eventFactoryWithReasons,
             (res) => {
               resolve(res.detail);
-              callback?.(null, res.detail);
+              this._runCallback(VARIATION_METHOD_DETAIL_NAME, callback, res.detail);
             },
           );
         }),
       this._featureStore.getInitMetaData?.()?.environmentId,
     );
+  }
+
+  // An exception from the callback is logged, so it cannot reject the returned promise.
+  private _runCallback(
+    methodName: string,
+    callback: ((err: any, res: any) => void) | undefined,
+    value: any,
+  ): void {
+    try {
+      callback?.(null, value);
+    } catch (err) {
+      this._logger?.error(`${methodName} callback threw: ${safeString(err)}`);
+    }
   }
 
   private _typedEval<TResult>(
@@ -1321,17 +1341,24 @@ export default class LDClientImpl implements LDClient {
     options?: LDFlagsStateOptions,
     callback?: (err: Error | null, res: LDFlagsState) => void,
   ): Promise<LDFlagsState> {
+    const runCallback = (res: LDFlagsState) => {
+      this._runCallback('allFlagsState', callback, res);
+    };
+    const logEvalError = (err: unknown) => {
+      this._logger?.error(`Error while evaluating all flags: ${safeString(err)}`);
+    };
+
     if (this._config.offline) {
       this._logger?.info('allFlagsState() called in offline mode. Returning empty state.');
-      const allFlagState = new FlagsStateBuilder(false, false).build();
-      callback?.(null, allFlagState);
+      const allFlagState = emptyInvalidState();
+      runCallback(allFlagState);
       return Promise.resolve(allFlagState);
     }
 
     const evalContext = Context.fromLDContext(context);
     if (!evalContext.valid) {
       this._logger?.info(`${evalContext.message ?? 'Invalid context.'}. Returning empty state.`);
-      return Promise.resolve(new FlagsStateBuilder(false, false).build());
+      return Promise.resolve(emptyInvalidState());
     }
 
     return new Promise<LDFlagsState>((resolve) => {
@@ -1340,21 +1367,52 @@ export default class LDClientImpl implements LDClient {
         const clientOnly = !!options?.clientSideOnly;
         const detailsOnlyIfTracked = !!options?.detailsOnlyForTrackedFlags;
 
+        // The promise resolves before the callback runs, so an exception from the callback
+        // cannot leave the promise pending.
+        const finish = () => {
+          const res = builder.build();
+          resolve(res);
+          runCallback(res);
+        };
+
+        // Runs one step of the check of a flag. An exception from the step is logged. The check
+        // always completes, so the other flags continue and the state stays valid.
+        const completeCheck = (iterCb: (res: boolean) => void, step: () => void) => {
+          try {
+            step();
+          } catch (err) {
+            logEvalError(err);
+          } finally {
+            iterCb(true);
+          }
+        };
+
         allAsync(
           Object.values(allFlags),
           (storeItem, iterCb) => {
             const flag = storeItem as Flag;
-            if (clientOnly && !flag.clientSideAvailability?.usingEnvironmentId) {
-              iterCb(true);
-              return;
-            }
-            this._evaluator.evaluateCb(flag, evalContext, (res) => {
-              if (res.isError) {
+            // The flag is added to the state once, and its error is reported once. A later result
+            // or an exception after delivery does not replace the first result.
+            let added = false;
+            let reported = false;
+            const reportError = (message: string | undefined) => {
+              if (reported) {
+                return;
+              }
+              reported = true;
+              try {
                 this._onError(
                   new Error(
-                    `Error for feature flag "${flag.key}" while evaluating all flags: ${res.message}`,
+                    `Error for feature flag "${flag.key}" while evaluating all flags: ${message}`,
                   ),
                 );
+              } catch (err) {
+                this._logger?.error(`allFlagsState error listener threw: ${safeString(err)}`);
+              }
+            };
+            const addResult = (res: EvalResult) => {
+              if (added) {
+                return;
               }
               const requireExperimentData = isExperiment(flag, res.detail.reason);
               let trackEvents = flag.trackEvents || requireExperimentData;
@@ -1379,14 +1437,42 @@ export default class LDClientImpl implements LDClient {
                 detailsOnlyIfTracked,
                 res.prerequisites,
               );
+              added = true;
+              if (res.isError) {
+                reportError(res.message);
+              }
+            };
+            // When only client-side flags are requested, a store item whose client-side
+            // availability cannot be read is logged and left out. It cannot stop the other flags,
+            // and a server-side flag cannot enter a client-side state.
+            try {
+              if (clientOnly && !flag.clientSideAvailability?.usingEnvironmentId) {
+                iterCb(true);
+                return;
+              }
+            } catch (err) {
+              logEvalError(err);
               iterCb(true);
-            });
+              return;
+            }
+            // An exception that escapes the evaluation of one flag gives that flag an error result
+            // when the flag has no result yet.
+            try {
+              this._evaluator.evaluateCb(flag, evalContext, (res) =>
+                completeCheck(iterCb, () => addResult(res)),
+              );
+            } catch (err) {
+              completeCheck(iterCb, () => {
+                const message = errorMessage(err);
+                if (added) {
+                  reportError(message);
+                } else {
+                  addResult(EvalResult.forError(ErrorKinds.MalformedFlag, message));
+                }
+              });
+            }
           },
-          () => {
-            const res = builder.build();
-            callback?.(null, res);
-            resolve(res);
-          },
+          finish,
         );
       };
       // The read goes through the store read boundary, so it has override precedence and includes

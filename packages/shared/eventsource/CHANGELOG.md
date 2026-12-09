@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.7](https://github.com/launchdarkly/js-core/compare/eventsource-v0.2.6...eventsource-v0.2.7) (2026-12-08)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @launchdarkly/js-sdk-common bumped from 2.32.4 to 2.33.0
+
 ## [0.2.6](https://github.com/launchdarkly/js-core/compare/eventsource-v0.2.5...eventsource-v0.2.6) (2026-12-01)
 
 

@@ -1,4 +1,10 @@
-import { Context, internal, LDEvaluationReason, Platform } from '@launchdarkly/js-sdk-common';
+import {
+  Context,
+  errorMessage,
+  internal,
+  LDEvaluationReason,
+  Platform,
+} from '@launchdarkly/js-sdk-common';
 
 import { BigSegmentStoreMembership } from '../api/interfaces';
 import EventFactory from '../events/EventFactory';
@@ -26,9 +32,10 @@ const { ErrorKinds } = internal;
  * PERFORMANCE NOTE: The evaluation algorithm uses callbacks instead of async/await to optimize
  * performance. This is most important for collections where iterating through rules/clauses
  * has substantial overhead if each iteration involves a promise. For evaluations which do not
- * involve large collections the evaluation should not have to defer execution. Large collections
- * cannot be iterated recursively because stack could become exhausted, when a collection is large
- * we defer the execution of the iterations to prevent stack overflows.
+ * involve deeply nested collections the evaluation should not have to defer execution. Deeply
+ * nested collections cannot be iterated recursively because stack could become exhausted, when
+ * collections are deeply nested we defer the execution of the iterations to prevent stack
+ * overflows.
  */
 
 type BigSegmentStoreStatusString = 'HEALTHY' | 'STALE' | 'STORE_ERROR' | 'NOT_CONFIGURED';
@@ -82,6 +89,14 @@ interface EvalState {
   overrideAffected: boolean;
 
   /**
+   * True when any definition read during the evaluation carries the override marker, in a
+   * completed or an interrupted subtree. The property is set only when a marked definition is
+   * read. It is never reset, so an error result is marked even when the subtree that read the
+   * definition was interrupted by the exception.
+   */
+  overrideRead?: boolean;
+
+  /**
    * True once the top-level result has been handed to the caller. Nothing is delivered twice.
    */
   delivered: boolean;
@@ -116,6 +131,16 @@ function makeError(result: EvalResult): MatchError {
 }
 
 /**
+ * A set of keys on the active path. Each descent adds its key before evaluation and removes it
+ * when evaluation completes. Serial iteration keeps sibling paths independent.
+ */
+type VisitedPath = Set<string>;
+
+function pathIncludes(path: VisitedPath | undefined, key: string): boolean {
+  return path?.has(key) ?? false;
+}
+
+/**
  * Deliver the top-level result to the caller exactly once, decorated with the state
  * accumulated during the evaluation.
  */
@@ -141,10 +166,6 @@ function deliverResult(state: EvalState, res: EvalResult, cb: (res: EvalResult) 
   }
   res.events = state.events;
   cb(res);
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 /**
@@ -191,6 +212,9 @@ export default class Evaluator {
           // Let it propagate as it did before.
           throw err;
         }
+        if (state.overrideRead) {
+          state.overrideAffected = true;
+        }
         deliverResult(
           state,
           EvalResult.forError(
@@ -202,6 +226,9 @@ export default class Evaluator {
         );
       },
     };
+    if (state.overrideAffected) {
+      state.overrideRead = true;
+    }
     // The evaluator assumes the definitions it reads are well formed; reading one that is not
     // throws. Most of an evaluation runs synchronously, so this try/catch turns such an
     // exception into an error result. The steps that resume after a store callback or a promise
@@ -211,7 +238,7 @@ export default class Evaluator {
         flag,
         context,
         state,
-        [],
+        undefined,
         (res) => deliverResult(state, res, cb),
         true,
         eventFactory,
@@ -229,15 +256,15 @@ export default class Evaluator {
    * @param context The context to evaluate the flag against.
    * @param state The current evaluation state.
    * @param visitedFlags The flags that have been visited during this evaluation.
-   * This is not part of the state, because it needs to be forked during prerequisite evaluations.
+   * This is not part of the state, because each descent adds and removes its own key in the shared set.
    * @param topLevel True when this function is being called in the direct evaluation of a flag,
-   * versus the evaluataion of a prerequisite.
+   * versus the evaluation of a prerequisite.
    */
   private _evaluateInternal(
     flag: Flag,
     context: Context,
     state: EvalState,
-    visitedFlags: string[],
+    visitedFlags: VisitedPath | undefined,
     cb: (res: EvalResult) => void,
     topLevel: boolean,
     eventFactory?: EventFactory,
@@ -290,13 +317,13 @@ export default class Evaluator {
    * an {@link EvalResult} containing an error result or `undefined` if the prerequisites
    * are met.
    * @param topLevel True when this function is being called in the direct evaluation of a flag,
-   * versus the evaluataion of a prerequisite.
+   * versus the evaluation of a prerequisite.
    */
   private _checkPrerequisites(
     flag: Flag,
     context: Context,
     state: EvalState,
-    visitedFlags: string[],
+    visitedFlags: VisitedPath | undefined,
     cb: (res: EvalResult | undefined) => void,
     topLevel: boolean,
     eventFactory?: EventFactory,
@@ -313,7 +340,10 @@ export default class Evaluator {
     allSeriesAsync(
       flag.prerequisites,
       (prereq, _index, iterCb) => {
-        if (visitedFlags.indexOf(prereq.key) !== -1) {
+        // The key can come from an untrusted descriptor. Read it once, because the cleanups below
+        // must not re-read it after it has thrown once.
+        const prereqKey = prereq.key;
+        if (pathIncludes(visitedFlags, prereqKey)) {
           prereqResult = EvalResult.forError(
             ErrorKinds.MalformedFlag,
             `Prerequisite of ${flag.key} causing a circular reference.` +
@@ -322,8 +352,12 @@ export default class Evaluator {
           iterCb(true);
           return;
         }
-        const updatedVisitedFlags = [...visitedFlags, prereq.key];
-        this._queries.getFlag(prereq.key, (prereqFlag) => {
+        const updatedVisitedFlags = visitedFlags ?? new Set<string>();
+        updatedVisitedFlags.add(prereqKey);
+        // If the store throws before or after invoking its callback, the serial iteration aborts.
+        // No sibling resumes. The entry stays: a deferred continuation of this descent still
+        // needs the cycle protection, and without one the entry dies with the evaluation.
+        this._queries.getFlag(prereqKey, (prereqFlag) => {
           // The prerequisite is an evaluation in its own right. Its marker starts from its own
           // definition and merges into this flag's marker when it completes, so the marking
           // propagates upward only. Its record reflects only the definitions that its own
@@ -333,18 +367,23 @@ export default class Evaluator {
           // evaluation has left the stack, so this continuation catches its own exceptions.
           try {
             if (!prereqFlag) {
-              prereqResult = getOffVariation(flag, Reasons.prerequisiteFailed(prereq.key));
+              updatedVisitedFlags.delete(prereqKey);
+              prereqResult = getOffVariation(flag, Reasons.prerequisiteFailed(prereqKey));
               iterCb(false);
               return;
             }
 
             state.overrideAffected = isOverrideEntry(prereqFlag);
+            if (state.overrideAffected) {
+              state.overrideRead = true;
+            }
             this._evaluateInternal(
               prereqFlag,
               context,
               state,
               updatedVisitedFlags,
               (res) => {
+                updatedVisitedFlags.delete(prereqKey);
                 const prereqOverrideAffected = state.overrideAffected;
                 state.overrideAffected = parentOverrideAffected || prereqOverrideAffected;
                 if (prereqOverrideAffected) {
@@ -377,7 +416,7 @@ export default class Evaluator {
                 }
 
                 if (res.isOff || res.detail.variationIndex !== prereq.variation) {
-                  prereqResult = getOffVariation(flag, Reasons.prerequisiteFailed(prereq.key));
+                  prereqResult = getOffVariation(flag, Reasons.prerequisiteFailed(prereqKey));
                   return iterCb(false);
                 }
                 return iterCb(true);
@@ -421,7 +460,7 @@ export default class Evaluator {
     firstSeriesAsync(
       flag.rules,
       (rule, ruleIndex, iterCb: (res: boolean) => void) => {
-        this._ruleMatchContext(flag, rule, ruleIndex, context, state, [], (res) => {
+        this._ruleMatchContext(flag, rule, ruleIndex, context, state, undefined, (res) => {
           ruleResult = res;
           iterCb(!!res);
         });
@@ -434,7 +473,7 @@ export default class Evaluator {
   private _clauseMatchContext(
     clause: Clause,
     context: Context,
-    segmentsVisited: string[],
+    segmentsVisited: VisitedPath | undefined,
     state: EvalState,
     cb: (res: MatchOrError) => void,
   ): void {
@@ -447,16 +486,20 @@ export default class Evaluator {
             // The store may call back asynchronously; see _checkPrerequisites.
             try {
               if (segment) {
+                // The key can come from an untrusted descriptor. Read it once, because the
+                // cleanups below must not re-read it after it has thrown once.
+                const segmentKey = segment.key;
                 // The segment definition is read at this point, so an override segment marks the
                 // evaluation here. A match is not required: a negated clause turns a non-match into
                 // a match, so the definition shapes the result either way.
                 if (isOverrideEntry(segment)) {
                   state.overrideAffected = true;
+                  state.overrideRead = true;
                 }
-                if (segmentsVisited.includes(segment.key)) {
+                if (pathIncludes(segmentsVisited, segmentKey)) {
                   errorResult = EvalResult.forError(
                     ErrorKinds.MalformedFlag,
-                    `Segment rule referencing segment ${segment.key} caused a circular reference. ` +
+                    `Segment rule referencing segment ${segmentKey} caused a circular reference. ` +
                       'This is probably a temporary condition due to an incomplete update',
                   );
                   // There was an error, so stop checking further segments.
@@ -464,8 +507,13 @@ export default class Evaluator {
                   return;
                 }
 
-                const newVisited = [...segmentsVisited, segment?.key];
+                const newVisited = segmentsVisited ?? new Set<string>();
+                newVisited.add(segmentKey);
+                // If segmentMatchContext throws, the entry stays: a deferred continuation of this
+                // descent still needs the cycle protection, and without one the entry dies with
+                // the evaluation. The surrounding catch sends the exception to state.onError.
                 this.segmentMatchContext(segment, context, state, newVisited, (res) => {
+                  newVisited.delete(segmentKey);
                   if (res.error) {
                     errorResult = res.result;
                   }
@@ -518,7 +566,7 @@ export default class Evaluator {
     ruleIndex: number,
     context: Context,
     state: EvalState,
-    segmentsVisited: string[],
+    segmentsVisited: VisitedPath | undefined,
     cb: (res: EvalResult | undefined) => void,
   ): void {
     if (!rule.clauses) {
@@ -629,7 +677,7 @@ export default class Evaluator {
     rule: SegmentRule,
     context: Context,
     state: EvalState,
-    segmentsVisited: string[],
+    segmentsVisited: VisitedPath | undefined,
     cb: (res: MatchOrError) => void,
   ): void {
     let errorResult: EvalResult | undefined;
@@ -682,7 +730,7 @@ export default class Evaluator {
     segment: Segment,
     context: Context,
     state: EvalState,
-    segmentsVisited: string[],
+    segmentsVisited: VisitedPath | undefined,
     cb: (res: MatchOrError) => void,
   ): void {
     if (!segment.unbounded) {
@@ -717,7 +765,7 @@ export default class Evaluator {
     segment: Segment,
     context: Context,
     state: EvalState,
-    segmentsVisited: string[],
+    segmentsVisited: VisitedPath | undefined,
     cb: (res: MatchOrError) => void,
   ): void {
     if (!segment.unbounded) {
@@ -757,6 +805,7 @@ export default class Evaluator {
         segment,
         context,
         state,
+        segmentsVisited,
       )
         .then(cb)
         .catch(state.onError);
@@ -785,6 +834,7 @@ export default class Evaluator {
           segment,
           context,
           state,
+          segmentsVisited,
         );
       })
       .then(cb)
@@ -798,6 +848,7 @@ export default class Evaluator {
     segment: Segment,
     context: Context,
     state: EvalState,
+    segmentsVisited: VisitedPath | undefined,
   ): Promise<MatchOrError> {
     const segmentRef = makeBigSegmentRef(segment);
     const included = membership?.[segmentRef];
@@ -809,7 +860,9 @@ export default class Evaluator {
         resolve(makeMatch(included));
         return;
       }
-      this.simpleSegmentMatchContext(segment, context, state, [], resolve);
+      // The segment chain continues through the big segment's rules, so a cycle that passes
+      // through a big segment is detected like any other segment cycle.
+      this.simpleSegmentMatchContext(segment, context, state, segmentsVisited, resolve);
     });
   }
 }
