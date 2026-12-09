@@ -7,6 +7,7 @@ on:
 
 jobs:
   contract-tests:
+    timeout-minutes: 180
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -52,3 +53,15 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           stop_service: 'false'
           extra_params: '--enable-long-running-tests --skip-from=./packages/sdk/server-node/contract-tests/testharness-suppressions.txt'
+
+  notify-failure:
+    needs: [contract-tests]
+    # always() keeps this job from being skipped when contract-tests fails.
+    # A timeout reports as failure or cancelled, so != 'success' covers it too.
+    if: ${{ always() && needs.contract-tests.result != 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: launchdarkly/gh-actions/actions/notify-workflow-failure@notify-workflow-failure/v0
+        with:
+          token: ${{ secrets.SLACK_APP_TOKEN }}
+          channel: "#sdks-javascript"
