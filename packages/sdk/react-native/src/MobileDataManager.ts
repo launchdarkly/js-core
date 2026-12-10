@@ -25,6 +25,8 @@ const logTag = '[MobileDataManager]';
 interface PendingIdentify {
   resolve: () => void;
   reject: (err: Error) => void;
+  // Connections opened during the cache load must not settle the identify.
+  waitingForConnection: boolean;
 }
 
 export default class MobileDataManager extends BaseDataManager {
@@ -93,6 +95,7 @@ export default class MobileDataManager extends BaseDataManager {
         }
         identifyReject(err);
       },
+      waitingForConnection: false,
     };
     this._pendingIdentify = pendingIdentify;
 
@@ -108,6 +111,7 @@ export default class MobileDataManager extends BaseDataManager {
     const waitForNetworkResults = !!identifyOptions?.waitForNetworkResults && !offline;
 
     const loadedFromCache = await this.flagManager.loadCached(context);
+    pendingIdentify.waitingForConnection = true;
     if (loadedFromCache && !waitForNetworkResults && !resolvedFromBootstrap) {
       this._debugLog('Identify completing with cached flags');
       pendingIdentify.resolve();
@@ -222,11 +226,13 @@ export default class MobileDataManager extends BaseDataManager {
       case 'streaming':
         if (this.context) {
           // An identify may wait for a network result from this new
-          // connection. Give its callbacks to the new update processor.
+          // connection. Give its callbacks to the new update processor only
+          // after its cache load completes.
+          const pendingIdentify = this._pendingIdentify;
           this._setupConnection(
             this.context,
-            this._pendingIdentify?.resolve,
-            this._pendingIdentify?.reject,
+            pendingIdentify?.waitingForConnection ? pendingIdentify.resolve : undefined,
+            pendingIdentify?.waitingForConnection ? pendingIdentify.reject : undefined,
           );
         }
 

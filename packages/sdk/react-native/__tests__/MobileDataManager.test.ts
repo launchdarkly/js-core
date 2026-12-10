@@ -742,4 +742,34 @@ describe('given a MobileDataManager with mocked dependencies', () => {
     expect(secondResolve).toHaveBeenCalledTimes(1);
     expect(secondReject).not.toHaveBeenCalled();
   });
+
+  it('does not settle an identify from a connection opened during its cache load', async () => {
+    const context = Context.fromLDContext({ kind: 'user', key: 'test-user' });
+    const identifyResolve = jest.fn();
+    const identifyReject = jest.fn();
+    const createEventSource = platform.requests.createEventSource as jest.Mock;
+
+    let releaseCache!: (loaded: boolean) => void;
+    flagManager.loadCached.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        releaseCache = resolve;
+      }),
+    );
+    const identifyPromise = mobileDataManager.identify(identifyResolve, identifyReject, context);
+
+    // A background and foreground cycle opens a connection before the cache load completes.
+    await mobileDataManager.setConnectionMode('offline');
+    await mobileDataManager.setConnectionMode('streaming');
+    createEventSource.mock.calls[0][1].errorFilter({ status: 401, message: 'Unauthorized' });
+
+    expect(identifyResolve).not.toHaveBeenCalled();
+    expect(identifyReject).not.toHaveBeenCalled();
+
+    // The cache hit still completes the identify after the early connection fails.
+    releaseCache(true);
+    await identifyPromise;
+
+    expect(identifyResolve).toHaveBeenCalledTimes(1);
+    expect(identifyReject).not.toHaveBeenCalled();
+  });
 });
