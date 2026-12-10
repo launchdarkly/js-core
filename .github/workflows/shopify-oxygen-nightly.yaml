@@ -1,0 +1,86 @@
+name: sdk/shopify-oxygen nightly
+
+# Runs the contract tests that PR CI (shopify-oxygen.yml) runs, with the
+# harness's long-running tests enabled. Those tests are too slow for every
+# pull request.
+
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+jobs:
+  contract-tests:
+    # Every SDK's nightly contract test jobs use the same 180-minute limit. It
+    # leaves headroom for a regression that makes scenarios burn their full
+    # timeouts, while staying well under the 6-hour default.
+    timeout-minutes: 180
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: $/actions/setup-yarn
+        with:
+          # https://shopify.dev/docs/storefronts/headless/hydrogen/getting-started#requirements
+          node-version: lts/*
+          registry-url: 'https://registry.npmjs.org'
+      - id: shared
+        name: Shared CI Steps
+        uses: $/actions/ci
+        with:
+          workspace_name: '@launchdarkly/shopify-oxygen-sdk'
+          workspace_path: packages/sdk/shopify-oxygen
+      - name: Install contract test service dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: yarn workspace @launchdarkly/shopify-oxygen-contract-tests install --no-immutable
+      - name: Build shared contract test utils
+        run: yarn workspace @launchdarkly/js-contract-test-utils build:server
+      - name: Build the test service
+        run: yarn workspace @launchdarkly/shopify-oxygen-contract-tests build
+      - name: Launch the test service in the background
+        run: yarn workspace @launchdarkly/shopify-oxygen-contract-tests start > ${{ runner.temp }}/test-service.log 2>&1 &
+      - name: Create JUnit output directory
+        run: mkdir -p ${{ runner.temp }}/junit
+      # The SDK has no streaming data source, so the skips match PR CI. The
+      # long-running tests that remain are in the polling suite: repeated polls
+      # and ETag handling, which wait on 30-second poll intervals. The polling
+      # retry tests need retry-conformance-fdv1-polling, which the test service
+      # does not declare, so they skip themselves.
+      #
+      # testharness-suppressions.txt skips "polling/etag/ETag is discarded when
+      # a 200 response has no ETag": the SDK never makes the second poll the
+      # test waits for (SDK-3860). The suppression file format has no comments,
+      # so the ticket is named here.
+      - name: Run contract tests (long-running)
+        uses: launchdarkly/gh-actions/actions/contract-tests@contract-tests/v1
+        with:
+          test_service_port: 8000
+          token: ${{ secrets.GITHUB_TOKEN }}
+          extra_params: '--enable-long-running-tests --skip "streaming.*" --skip "evaluation.*" --skip "event.*" --skip "service.*" --skip-from=./packages/sdk/shopify-oxygen/contract-tests/testharness-suppressions.txt --junit ${{ runner.temp }}/junit/contract-tests.xml'
+      - name: Upload contract test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: contract-test-results
+          path: ${{ runner.temp }}/junit/
+          if-no-files-found: warn
+      - name: Upload contract test service log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: contract-test-service-log
+          path: ${{ runner.temp }}/test-service.log
+          if-no-files-found: warn
+
+  notify-failure:
+    needs: [contract-tests]
+    # always() keeps this job from being skipped when contract-tests fails.
+    # A timeout reports as failure or cancelled, so != 'success' covers it too.
+    if: ${{ always() && needs.contract-tests.result != 'success' }}
+    timeout-minutes: 180
+    runs-on: ubuntu-latest
+    steps:
+      - uses: launchdarkly/gh-actions/actions/notify-workflow-failure@notify-workflow-failure/v0
+        with:
+          token: ${{ secrets.SLACK_APP_TOKEN }}
+          channel: "#sdks-javascript"

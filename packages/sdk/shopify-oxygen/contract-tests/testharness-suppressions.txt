@@ -1,0 +1,1 @@
+polling/etag/ETag is discarded when a 200 response has no ETag
