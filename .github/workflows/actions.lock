@@ -15,7 +15,7 @@ workflows:
     '.github/workflows/browser-nightly.yaml':
         - 'actions/checkout@v7'
         - 'actions/setup-node@v7'
-        - 'launchdarkly/gh-actions@notify-workflow-failure/v0.1.0'
+        - 'launchdarkly/gh-actions@notify-workflow-failure/v0'
         - 'launchdarkly/gh-actions@release-secrets/v1'
     '.github/workflows/browser.yml':
         - 'actions/checkout@v7'
@@ -78,7 +78,7 @@ workflows:
     '.github/workflows/openfeature-node-server-nightly.yaml':
         - 'actions/checkout@v7'
         - 'actions/setup-node@v7'
-        - 'launchdarkly/gh-actions@notify-workflow-failure/v0.1.0'
+        - 'launchdarkly/gh-actions@notify-workflow-failure/v0'
         - 'launchdarkly/gh-actions@release-secrets/v1'
     '.github/workflows/openfeature-node-server.yaml':
         - 'actions/checkout@v7'
@@ -112,7 +112,7 @@ workflows:
     '.github/workflows/react-nightly.yaml':
         - 'actions/checkout@v7'
         - 'actions/setup-node@v7'
-        - 'launchdarkly/gh-actions@notify-workflow-failure/v0.1.0'
+        - 'launchdarkly/gh-actions@notify-workflow-failure/v0'
         - 'launchdarkly/gh-actions@release-secrets/v1'
     '.github/workflows/react.yml':
         - 'actions/checkout@v7'
@@ -258,14 +258,7 @@ dependencies:
             - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
     'launchdarkly/gh-actions@notify-workflow-failure/v0':
         ref: 'notify-workflow-failure/v0'
-        commit: 'sha1-a583a4e1224fff0072979dfd5157a14f94f4ced2'
-        owner_id: 8039656
-        repo_id: 622026187
-        uses:
-            - 'slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa'
-    'launchdarkly/gh-actions@notify-workflow-failure/v0.1.0':
-        ref: 'notify-workflow-failure/v0.1.0'
-        commit: 'sha1-a583a4e1224fff0072979dfd5157a14f94f4ced2'
+        commit: 'sha1-1f42291c6f53c1c8494a5b05e2791724e59bf7ed'
         owner_id: 8039656
         repo_id: 622026187
         uses:
