@@ -676,4 +676,70 @@ describe('given a MobileDataManager with mocked dependencies', () => {
     expect(identifyResolve).toHaveBeenCalledTimes(1);
     expect(identifyReject).not.toHaveBeenCalled();
   });
+
+  it('does not call the identify callbacks again after the identify has rejected', async () => {
+    const context = Context.fromLDContext({ kind: 'user', key: 'test-user' });
+    const identifyResolve = jest.fn();
+    const identifyReject = jest.fn();
+    const createEventSource = platform.requests.createEventSource as jest.Mock;
+
+    await mobileDataManager.identify(identifyResolve, identifyReject, context, {
+      waitForNetworkResults: true,
+    });
+
+    await mobileDataManager.setConnectionMode('offline');
+    await mobileDataManager.setConnectionMode('streaming');
+    createEventSource.mock.calls[1][1].errorFilter({ status: 401, message: 'Unauthorized' });
+
+    expect(identifyReject).toHaveBeenCalledTimes(1);
+
+    // A later connection mode change must not reuse the rejected callbacks.
+    await mobileDataManager.setConnectionMode('offline');
+    await mobileDataManager.setConnectionMode('streaming');
+    emitPut(getEventSource(2));
+    createEventSource.mock.calls[2][1].errorFilter({ status: 401, message: 'Unauthorized' });
+    await flushPromises();
+
+    expect(identifyResolve).not.toHaveBeenCalled();
+    expect(identifyReject).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not let a stale stream clear a newer pending identify', async () => {
+    const firstContext = Context.fromLDContext({ kind: 'user', key: 'first-user' });
+    const secondContext = Context.fromLDContext({ kind: 'user', key: 'second-user' });
+    const firstResolve = jest.fn();
+    const firstReject = jest.fn();
+    const secondResolve = jest.fn();
+    const secondReject = jest.fn();
+
+    // The first identify resolves from cache and leaves its stream active.
+    flagManager.loadCached.mockResolvedValueOnce(true);
+    await mobileDataManager.identify(firstResolve, firstReject, firstContext);
+    expect(firstResolve).toHaveBeenCalledTimes(1);
+
+    // Hold the second identify at its cache load.
+    let releaseCache!: (loaded: boolean) => void;
+    flagManager.loadCached.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        releaseCache = resolve;
+      }),
+    );
+    const secondIdentify = mobileDataManager.identify(secondResolve, secondReject, secondContext, {
+      waitForNetworkResults: true,
+    });
+
+    // An event from the first stream must not clear the second identify.
+    emitPut(getEventSource(0));
+    await flushPromises();
+
+    releaseCache(false);
+    await secondIdentify;
+    await mobileDataManager.setConnectionMode('offline');
+    await mobileDataManager.setConnectionMode('streaming');
+    emitPut(getEventSource(2));
+    await flushPromises();
+
+    expect(secondResolve).toHaveBeenCalledTimes(1);
+    expect(secondReject).not.toHaveBeenCalled();
+  });
 });
