@@ -300,6 +300,23 @@ it('applies the default TTL for an x-ld-fd-fallback-ttl value a fraction over on
   }
 });
 
+it('applies the default TTL for an x-ld-fd-fallback-ttl value under one millisecond over one hour', () => {
+  // The truncated milliseconds would be exactly one hour. The pinned jitter
+  // makes the default distinguishable from it.
+  const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0.5);
+  try {
+    const result = readFallbackDirective(
+      makeHeaders({ 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '3600.0005' }),
+    );
+    expect(result).toEqual({
+      fdv1Fallback: true,
+      fdv1FallbackTtlMs: DEFAULT_FDV1_FALLBACK_TTL_MS * 0.75,
+    });
+  } finally {
+    randomSpy.mockRestore();
+  }
+});
+
 it('converts a fractional x-ld-fd-fallback-ttl value to whole milliseconds', () => {
   const result = readFallbackDirective(
     makeHeaders({ 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '59.9' }),
@@ -323,10 +340,32 @@ it('applies the default TTL for a protocolFallbackTTL a fraction over one hour',
   }
 });
 
+it('applies the default TTL for a protocolFallbackTTL under one millisecond over one hour', () => {
+  const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0.5);
+  try {
+    const result = readGoodbyeFallbackDirective({
+      reason: 'falling back',
+      protocolFallbackTTL: 3600.0005,
+    });
+    expect(result).toEqual({
+      fdv1Fallback: true,
+      fdv1FallbackTtlMs: DEFAULT_FDV1_FALLBACK_TTL_MS * 0.75,
+    });
+  } finally {
+    randomSpy.mockRestore();
+  }
+});
+
 it('uses the default for a TTL a fraction over one hour', () => {
   // Jitter of 0.5 gives three quarters of the default, which a truncated
   // 3600 seconds could never produce.
   expect(resolveFallbackTtlMs(3600.5, () => 0.5)).toBe(DEFAULT_FDV1_FALLBACK_TTL_MS * 0.75);
+});
+
+it('uses the default for a TTL under one millisecond over one hour', () => {
+  // The truncated milliseconds would be exactly one hour. The jittered
+  // default can never produce that value at this jitter.
+  expect(resolveFallbackTtlMs(3600.0005, () => 0.5)).toBe(DEFAULT_FDV1_FALLBACK_TTL_MS * 0.75);
 });
 
 it('converts a fractional TTL to whole milliseconds', () => {

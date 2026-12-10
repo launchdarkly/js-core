@@ -21,8 +21,8 @@ const DECIMAL_SECONDS_PATTERN = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
  *
  * A TTL is only honored when it falls in the range `(0, 1 hour]`. The value
  * is truncated to whole milliseconds, so a TTL under one millisecond counts
- * as zero. The bound applies to the TTL in milliseconds, so a TTL a fraction
- * over one hour is out of range. An absent,
+ * as zero. The upper bound applies to the value as given, so a TTL a
+ * fraction over one hour is out of range. An absent,
  * unparseable, zero, negative, or too-large TTL is replaced with the default
  * of 1 hour, minus a jitter value drawn uniformly from `[0, half the default]`
  * so that a fleet of SDKs that fell back together does not retry FDv2 in
@@ -45,11 +45,14 @@ export function resolveFallbackTtlMs(
   if (ttlSeconds === undefined || !Number.isFinite(ttlSeconds)) {
     return jitteredDefault();
   }
-  const ttlMs = Math.trunc(ttlSeconds * 1000);
-  if (ttlMs <= 0 || ttlMs > DEFAULT_FDV1_FALLBACK_TTL_MS) {
+  // The bounds apply to the value as given, not to the truncated
+  // milliseconds. A value a fraction over one hour must select the default,
+  // not truncate to exactly one hour.
+  const ttlMs = ttlSeconds * 1000;
+  if (ttlMs < 1 || ttlMs > DEFAULT_FDV1_FALLBACK_TTL_MS) {
     return jitteredDefault();
   }
-  return ttlMs;
+  return Math.trunc(ttlMs);
 }
 
 /**
@@ -107,9 +110,10 @@ export function readFallbackDirective(headers: {
  * goodbye message's `protocolFallbackTTL` field. Any non-null value in that
  * field signals FDv1 fallback. The value carries the same semantics as the
  * `x-ld-fd-fallback-ttl` header. An out-of-range value is replaced with the
- * jittered default. So is a value that is not a finite number of seconds
- * (a string, `NaN`, or `Infinity`). An absent field or a `null` value is
- * not a fallback signal and yields `{ fdv1Fallback: false }`.
+ * jittered default. The parser also uses the jittered default when the
+ * value is not a finite number of seconds (a string, `NaN`, or `Infinity`).
+ * An absent field or a `null` value is not a fallback signal and yields
+ * `{ fdv1Fallback: false }`.
  *
  * @param data The raw, parsed goodbye event data (typed `unknown` because the
  *   caller has not narrowed it).
