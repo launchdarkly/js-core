@@ -127,7 +127,9 @@ describe('given a MobileDataManager with mocked dependencies', () => {
     emitter = {
       emit: jest.fn(),
     } as unknown as jest.Mocked<LDEmitter>;
-    diagnosticsManager = {} as unknown as jest.Mocked<internal.DiagnosticsManager>;
+    diagnosticsManager = {
+      recordStreamInit: jest.fn(),
+    } as unknown as jest.Mocked<internal.DiagnosticsManager>;
 
     mobileDataManager = new MobileDataManager(
       platform,
@@ -580,5 +582,98 @@ describe('given a MobileDataManager with mocked dependencies', () => {
       expect.not.stringContaining('withReasons=true'),
       expect.anything(),
     );
+  });
+
+  // The event source that createEventSource made for the given call.
+  const getEventSource = (call: number) =>
+    (platform.requests.createEventSource as jest.Mock).mock.results[call].value;
+
+  // Deliver a put event to the given event source, like the stream would.
+  const emitPut = (eventSource: any) => {
+    const putListener = eventSource.addEventListener.mock.calls.find(
+      ([name]: [string]) => name === 'put',
+    )?.[1];
+    putListener({ data: JSON.stringify({ flagA: { version: 1, value: true, variation: 0 } }) });
+  };
+
+  const flushPromises = async () => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  };
+
+  it('resolves a pending identify from the new stream after a connection mode change', async () => {
+    const context = Context.fromLDContext({ kind: 'user', key: 'test-user' });
+    const identifyResolve = jest.fn();
+    const identifyReject = jest.fn();
+
+    await mobileDataManager.identify(identifyResolve, identifyReject, context, {
+      waitForNetworkResults: true,
+    });
+    expect(platform.requests.createEventSource).toHaveBeenCalledTimes(1);
+
+    // The app goes to the background, then returns to the foreground.
+    await mobileDataManager.setConnectionMode('offline');
+    await mobileDataManager.setConnectionMode('streaming');
+
+    expect(platform.requests.createEventSource).toHaveBeenCalledTimes(2);
+    expect(identifyResolve).not.toHaveBeenCalled();
+    expect(identifyReject).not.toHaveBeenCalled();
+
+    // The new stream delivers the first flags.
+    emitPut(getEventSource(1));
+    await flushPromises();
+
+    expect(identifyResolve).toHaveBeenCalledTimes(1);
+    expect(identifyReject).not.toHaveBeenCalled();
+  });
+
+  it('rejects a pending identify from an unrecoverable error of the new stream', async () => {
+    const context = Context.fromLDContext({ kind: 'user', key: 'test-user' });
+    const identifyResolve = jest.fn();
+    const identifyReject = jest.fn();
+
+    await mobileDataManager.identify(identifyResolve, identifyReject, context, {
+      waitForNetworkResults: true,
+    });
+
+    await mobileDataManager.setConnectionMode('offline');
+    await mobileDataManager.setConnectionMode('streaming');
+
+    expect(identifyResolve).not.toHaveBeenCalled();
+    expect(identifyReject).not.toHaveBeenCalled();
+
+    // The new stream fails with a 401. The stream reports it through the error filter.
+    const createEventSource = platform.requests.createEventSource as jest.Mock;
+    const { errorFilter } = createEventSource.mock.calls[1][1];
+    errorFilter({ status: 401, message: 'Unauthorized' });
+
+    expect(identifyReject).toHaveBeenCalledTimes(1);
+    expect(identifyReject.mock.calls[0][0]).toBeInstanceOf(Error);
+    expect(identifyResolve).not.toHaveBeenCalled();
+  });
+
+  it('does not call the identify callbacks again after the identify has settled', async () => {
+    const context = Context.fromLDContext({ kind: 'user', key: 'test-user' });
+    const identifyResolve = jest.fn();
+    const identifyReject = jest.fn();
+
+    await mobileDataManager.identify(identifyResolve, identifyReject, context, {
+      waitForNetworkResults: true,
+    });
+
+    // The first stream completes the identify.
+    emitPut(getEventSource(0));
+    await flushPromises();
+    expect(identifyResolve).toHaveBeenCalledTimes(1);
+
+    // A later connection mode change must not reuse the settled callbacks.
+    await mobileDataManager.setConnectionMode('offline');
+    await mobileDataManager.setConnectionMode('streaming');
+    emitPut(getEventSource(1));
+    await flushPromises();
+
+    expect(identifyResolve).toHaveBeenCalledTimes(1);
+    expect(identifyReject).not.toHaveBeenCalled();
   });
 });
