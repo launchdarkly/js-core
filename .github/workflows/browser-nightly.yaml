@@ -3,9 +3,11 @@ name: sdk/browser nightly
 on:
   schedule:
     - cron: '0 0 * * *'
+  workflow_dispatch:
 
 jobs:
   run-example:
+    timeout-minutes: 180
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -21,6 +23,7 @@ jobs:
           before_test: 'yarn workspace @launchdarkly/js-client-sdk-example-getting-started playwright install --with-deps chromium'
 
   run-extension-example:
+    timeout-minutes: 180
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -34,3 +37,16 @@ jobs:
           workspace_name: '@launchdarkly/js-client-sdk-example-browser-extension'
           aws_assume_role: ${{ vars.AWS_ROLE_ARN }}
           before_test: 'yarn workspace @launchdarkly/js-client-sdk-example-browser-extension playwright install --with-deps chromium'
+
+  notify-failure:
+    needs: [run-example, run-extension-example]
+    timeout-minutes: 180
+    # always() keeps this job from being skipped when a needed job fails.
+    # A timeout reports as failure or cancelled, so != 'success' covers it too.
+    if: ${{ always() && (needs.run-example.result != 'success' || needs.run-extension-example.result != 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: launchdarkly/gh-actions/actions/notify-workflow-failure@notify-workflow-failure/v0.1.0
+        with:
+          token: ${{ secrets.SLACK_APP_TOKEN }}
+          channel: "#sdks-javascript"
