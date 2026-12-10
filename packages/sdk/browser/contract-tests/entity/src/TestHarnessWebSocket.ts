@@ -33,6 +33,7 @@ const BASE_CAPABILITIES = [
   // native transport cannot report a status, so the harness already
   // skips those tests in native mode.
   'retry-conformance-fdv1-streaming',
+  'retry-conformance-fdv2',
 ];
 
 // The native browser EventSource cannot send a POST request or request headers, and
