@@ -1,11 +1,11 @@
-import { createClient } from '@vercel/edge-config';
+import { createClient } from '@vercel/global-config';
 
 import { init } from '@launchdarkly/vercel-server-sdk';
 import type { LDClient } from '@launchdarkly/vercel-server-sdk';
 
 let client: LDClient | undefined;
 export function getClient(): LDClient {
-  client ??= init('test-client-side-id', createClient(process.env.EDGE_CONFIG!));
+  client ??= init('test-client-side-id', createClient(process.env.GLOBAL_CONFIG));
   return client;
 }
 export async function evaluate(entry: string) {

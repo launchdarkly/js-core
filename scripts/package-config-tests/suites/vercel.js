@@ -7,9 +7,9 @@ const { check, startServer } = require('./edge');
 
 const NEXT = '16.4.2';
 
-// Serves the Edge Config item API that @vercel/edge-config calls for an "external"
+// Serves the Global Config item API that @vercel/global-config calls for an "external"
 // connection string, so the SDK reads its flag data through the real client.
-function startEdgeConfigMock(data) {
+function startGlobalConfigMock(data) {
   const server = http.createServer((req, res) => {
     if (
       new URL(req.url, 'http://localhost').pathname === '/ecfg_test/item/LD-Env-test-client-side-id'
@@ -38,18 +38,18 @@ async function runSuite({ work, packs }) {
       next: NEXT,
       react: '19.1.10',
       'react-dom': '19.1.10',
-      '@vercel/edge-config': '1.5.1',
+      '@vercel/global-config': '1.5.1',
       typescript: '5.9.3',
       '@types/react': '19.3.0',
       '@types/node': '24.19.2',
     },
   });
 
-  const mock = await startEdgeConfigMock(
+  const mock = await startGlobalConfigMock(
     fs.readFileSync(path.join(__dirname, '../fixtures/flag-data.json')),
   );
   const env = {
-    EDGE_CONFIG: `http://127.0.0.1:${mock.address().port}/ecfg_test?token=test`,
+    GLOBAL_CONFIG: `http://127.0.0.1:${mock.address().port}/ecfg_test?token=test`,
     NEXT_TELEMETRY_DISABLED: '1',
   };
   const next = path.join(dir, 'node_modules/next/dist/bin/next');

@@ -37,7 +37,7 @@
   },
   "dependencies": {
     "@launchdarkly/js-server-sdk-common-edge": "2.7.3",
-    "@vercel/edge-config": "^1.5.0"
+    "@vercel/global-config": "^1.5.0"
   },
   "devDependencies": {
     "@opentelemetry/api": "^1.9.0",

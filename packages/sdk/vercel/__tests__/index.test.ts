@@ -1,7 +1,7 @@
 import { LDClient, LDContext } from '@launchdarkly/js-server-sdk-common-edge';
 
 import { init } from '../src/index';
-import mockEdgeConfigClient from './utils/mockEdgeConfigClient';
+import mockGlobalConfigClient from './utils/mockGlobalConfigClient';
 import testData from './utils/testData.json';
 
 const sdkKey = 'test-sdk-key';
@@ -12,11 +12,11 @@ const context: LDContext = { kind: 'user', key: 'test-user-key-1' };
 
 describe('init', () => {
   let ldClient: LDClient;
-  const mockGet = mockEdgeConfigClient.get as jest.Mock;
+  const mockGet = mockGlobalConfigClient.get as jest.Mock;
 
   beforeAll(async () => {
     mockGet.mockImplementation(() => Promise.resolve(testData));
-    ldClient = init(sdkKey, mockEdgeConfigClient);
+    ldClient = init(sdkKey, mockGlobalConfigClient);
     await ldClient.waitForInitialization();
   });
 
