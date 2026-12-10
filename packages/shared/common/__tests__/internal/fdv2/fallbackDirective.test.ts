@@ -64,6 +64,26 @@ it('applies the default TTL for a non-numeric x-ld-fd-fallback-ttl value', () =>
   expect(result.fdv1FallbackTtlMs).toBeLessThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
 
+it('applies the default TTL for a TTL header with a numeric prefix and invalid trailing content', () => {
+  // A transport may join repeated TTL headers into one value, such as
+  // "60, 120". The value is malformed, not 60 seconds.
+  const result = readFallbackDirective(
+    makeHeaders({ 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '60, 120' }),
+  );
+  expect(result.fdv1Fallback).toBe(true);
+  expect(result.fdv1FallbackTtlMs).toBeGreaterThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS / 2);
+  expect(result.fdv1FallbackTtlMs).toBeLessThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS);
+});
+
+it('applies the default TTL for a TTL header padded with spaces', () => {
+  const result = readFallbackDirective(
+    makeHeaders({ 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': ' 60 ' }),
+  );
+  expect(result.fdv1Fallback).toBe(true);
+  expect(result.fdv1FallbackTtlMs).toBeGreaterThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS / 2);
+  expect(result.fdv1FallbackTtlMs).toBeLessThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS);
+});
+
 it('applies the default TTL for a negative TTL', () => {
   const result = readFallbackDirective(
     makeHeaders({ 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '-5' }),
@@ -98,45 +118,67 @@ it('header lookup is case-insensitive', () => {
   expect(result.fdv1FallbackTtlMs).toBe(30000);
 });
 
-it('readGoodbyeFallbackDirective: returns fdv1Fallback false when protocolFallbackTTL is absent', () => {
+it('returns fdv1Fallback false when protocolFallbackTTL is absent', () => {
   const result = readGoodbyeFallbackDirective({ reason: 'bye' });
   expect(result.fdv1Fallback).toBe(false);
   expect(result.fdv1FallbackTtlMs).toBeUndefined();
 });
 
-it('readGoodbyeFallbackDirective: returns fdv1Fallback false when data is null', () => {
+it('treats a null protocolFallbackTTL the same as an absent one', () => {
+  const result = readGoodbyeFallbackDirective({ reason: 'bye', protocolFallbackTTL: null });
+  expect(result.fdv1Fallback).toBe(false);
+  expect(result.fdv1FallbackTtlMs).toBeUndefined();
+});
+
+it('returns fdv1Fallback false when data is null', () => {
   const result = readGoodbyeFallbackDirective(null);
   expect(result.fdv1Fallback).toBe(false);
   expect(result.fdv1FallbackTtlMs).toBeUndefined();
 });
 
-it('readGoodbyeFallbackDirective: returns fdv1Fallback false when data is undefined', () => {
+it('returns fdv1Fallback false when data is undefined', () => {
   const result = readGoodbyeFallbackDirective(undefined);
   expect(result.fdv1Fallback).toBe(false);
   expect(result.fdv1FallbackTtlMs).toBeUndefined();
 });
 
-it('readGoodbyeFallbackDirective: converts a protocolFallbackTTL of 60 seconds to 60000 ms', () => {
+it('converts a protocolFallbackTTL of 60 seconds to 60000 ms', () => {
   const result = readGoodbyeFallbackDirective({ reason: 'falling back', protocolFallbackTTL: 60 });
   expect(result.fdv1Fallback).toBe(true);
   expect(result.fdv1FallbackTtlMs).toBe(60000);
 });
 
-it('readGoodbyeFallbackDirective: applies the default TTL for a protocolFallbackTTL of 0', () => {
+it('converts a fractional protocolFallbackTTL to whole milliseconds', () => {
+  const result = readGoodbyeFallbackDirective({
+    reason: 'falling back',
+    protocolFallbackTTL: 59.9,
+  });
+  expect(result).toEqual({ fdv1Fallback: true, fdv1FallbackTtlMs: 59900 });
+});
+
+it('honors a fractional protocolFallbackTTL under one second', () => {
+  const result = readGoodbyeFallbackDirective({
+    reason: 'falling back',
+    protocolFallbackTTL: 0.5,
+  });
+  expect(result).toEqual({ fdv1Fallback: true, fdv1FallbackTtlMs: 500 });
+});
+
+it('applies the default TTL for a protocolFallbackTTL of 0', () => {
   const result = readGoodbyeFallbackDirective({ reason: 'falling back', protocolFallbackTTL: 0 });
   expect(result.fdv1Fallback).toBe(true);
   expect(result.fdv1FallbackTtlMs).toBeGreaterThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS / 2);
   expect(result.fdv1FallbackTtlMs).toBeLessThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
 
-it('readGoodbyeFallbackDirective: applies the default TTL for a negative protocolFallbackTTL', () => {
+it('applies the default TTL for a negative protocolFallbackTTL', () => {
   const result = readGoodbyeFallbackDirective({ reason: 'falling back', protocolFallbackTTL: -5 });
   expect(result.fdv1Fallback).toBe(true);
   expect(result.fdv1FallbackTtlMs).toBeGreaterThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS / 2);
   expect(result.fdv1FallbackTtlMs).toBeLessThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
 
-it('readGoodbyeFallbackDirective: treats a present but unparseable TTL as a directive with the default TTL', () => {
+it('treats a present but unparseable TTL as a directive with the default TTL', () => {
   const result = readGoodbyeFallbackDirective({
     reason: 'falling back',
     protocolFallbackTTL: 'not-a-number',
@@ -146,14 +188,14 @@ it('readGoodbyeFallbackDirective: treats a present but unparseable TTL as a dire
   expect(result.fdv1FallbackTtlMs).toBeLessThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
 
-it('readGoodbyeFallbackDirective: treats a present NaN TTL as a directive with the default TTL', () => {
+it('treats a present NaN TTL as a directive with the default TTL', () => {
   const result = readGoodbyeFallbackDirective({ reason: 'falling back', protocolFallbackTTL: NaN });
   expect(result.fdv1Fallback).toBe(true);
   expect(result.fdv1FallbackTtlMs).toBeGreaterThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS / 2);
   expect(result.fdv1FallbackTtlMs).toBeLessThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
 
-it('readGoodbyeFallbackDirective: accepts a protocolFallbackTTL of exactly one hour', () => {
+it('accepts a protocolFallbackTTL of exactly one hour', () => {
   const result = readGoodbyeFallbackDirective({
     reason: 'falling back',
     protocolFallbackTTL: 3600,
@@ -161,7 +203,7 @@ it('readGoodbyeFallbackDirective: accepts a protocolFallbackTTL of exactly one h
   expect(result.fdv1FallbackTtlMs).toBe(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
 
-it('readGoodbyeFallbackDirective: applies the default TTL for a protocolFallbackTTL over one hour', () => {
+it('applies the default TTL for a protocolFallbackTTL over one hour', () => {
   const result = readGoodbyeFallbackDirective({
     reason: 'falling back',
     protocolFallbackTTL: 7200,
@@ -170,17 +212,17 @@ it('readGoodbyeFallbackDirective: applies the default TTL for a protocolFallback
   expect(result.fdv1FallbackTtlMs).toBeLessThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
 
-it('readGoodbyeFallbackDirective: applies the default TTL for a protocolFallbackTTL under one second', () => {
+it('applies the default TTL for a protocolFallbackTTL under one millisecond', () => {
   const result = readGoodbyeFallbackDirective({
     reason: 'falling back',
-    protocolFallbackTTL: 0.001,
+    protocolFallbackTTL: 0.0004,
   });
   expect(result.fdv1Fallback).toBe(true);
   expect(result.fdv1FallbackTtlMs).toBeGreaterThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS / 2);
   expect(result.fdv1FallbackTtlMs).toBeLessThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
 
-it('readGoodbyeFallbackDirective: applies the default TTL for a non-numeric protocolFallbackTTL', () => {
+it('applies the default TTL for a non-numeric protocolFallbackTTL', () => {
   const result = readGoodbyeFallbackDirective({
     reason: 'falling back',
     protocolFallbackTTL: 'soon',
@@ -190,7 +232,7 @@ it('readGoodbyeFallbackDirective: applies the default TTL for a non-numeric prot
   expect(result.fdv1FallbackTtlMs).toBeLessThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
 
-it('readGoodbyeFallbackDirective: applies the default TTL for a non-finite protocolFallbackTTL', () => {
+it('applies the default TTL for a non-finite protocolFallbackTTL', () => {
   const result = readGoodbyeFallbackDirective({
     reason: 'falling back',
     protocolFallbackTTL: Infinity,
@@ -200,40 +242,40 @@ it('readGoodbyeFallbackDirective: applies the default TTL for a non-finite proto
   expect(result.fdv1FallbackTtlMs).toBeLessThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
 
-it('resolveFallbackTtlMs: converts a whole number of seconds to milliseconds without jitter', () => {
+it('converts a whole number of seconds to milliseconds without jitter', () => {
   expect(resolveFallbackTtlMs(60, () => 1)).toBe(60000);
 });
 
-it('resolveFallbackTtlMs: accepts a TTL of exactly one hour unchanged', () => {
+it('accepts a TTL of exactly one hour unchanged', () => {
   expect(resolveFallbackTtlMs(3600, () => 1)).toBe(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
 
-it('resolveFallbackTtlMs: uses the default for a TTL greater than one hour', () => {
+it('uses the default for a TTL greater than one hour', () => {
   expect(resolveFallbackTtlMs(3601, () => 0)).toBe(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
 
-it('resolveFallbackTtlMs: uses the default for a TTL of zero', () => {
+it('uses the default for a TTL of zero', () => {
   expect(resolveFallbackTtlMs(0, () => 0)).toBe(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
 
-it('resolveFallbackTtlMs: uses the default for a negative TTL', () => {
+it('uses the default for a negative TTL', () => {
   expect(resolveFallbackTtlMs(-5, () => 0)).toBe(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
 
-it('resolveFallbackTtlMs: uses the default for an absent TTL', () => {
+it('uses the default for an absent TTL', () => {
   expect(resolveFallbackTtlMs(undefined, () => 0)).toBe(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
 
-it('resolveFallbackTtlMs: uses the default for a TTL that is not a number', () => {
+it('uses the default for a TTL that is not a number', () => {
   expect(resolveFallbackTtlMs(NaN, () => 0)).toBe(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
 
-it('resolveFallbackTtlMs: subtracts jitter of up to half the default TTL', () => {
+it('subtracts jitter of up to half the default TTL', () => {
   expect(resolveFallbackTtlMs(undefined, () => 0.5)).toBe(DEFAULT_FDV1_FALLBACK_TTL_MS * 0.75);
   expect(resolveFallbackTtlMs(undefined, () => 1)).toBe(DEFAULT_FDV1_FALLBACK_TTL_MS / 2);
 });
 
-it('resolveFallbackTtlMs: defaults to Math.random for jitter and stays within bounds', () => {
+it('defaults to Math.random for jitter and stays within bounds', () => {
   for (let i = 0; i < 50; i += 1) {
     const ttl = resolveFallbackTtlMs(undefined);
     expect(ttl).toBeGreaterThanOrEqual(DEFAULT_FDV1_FALLBACK_TTL_MS / 2);
@@ -258,14 +300,14 @@ it('applies the default TTL for an x-ld-fd-fallback-ttl value a fraction over on
   }
 });
 
-it('drops the fraction of a second from an in-range x-ld-fd-fallback-ttl value', () => {
+it('converts a fractional x-ld-fd-fallback-ttl value to whole milliseconds', () => {
   const result = readFallbackDirective(
     makeHeaders({ 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '59.9' }),
   );
-  expect(result).toEqual({ fdv1Fallback: true, fdv1FallbackTtlMs: 59000 });
+  expect(result).toEqual({ fdv1Fallback: true, fdv1FallbackTtlMs: 59900 });
 });
 
-it('readGoodbyeFallbackDirective: applies the default TTL for a protocolFallbackTTL a fraction over one hour', () => {
+it('applies the default TTL for a protocolFallbackTTL a fraction over one hour', () => {
   const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0.5);
   try {
     const result = readGoodbyeFallbackDirective({
@@ -281,16 +323,16 @@ it('readGoodbyeFallbackDirective: applies the default TTL for a protocolFallback
   }
 });
 
-it('resolveFallbackTtlMs: uses the default for a TTL a fraction over one hour', () => {
+it('uses the default for a TTL a fraction over one hour', () => {
   // Jitter of 0.5 gives three quarters of the default, which a truncated
   // 3600 seconds could never produce.
   expect(resolveFallbackTtlMs(3600.5, () => 0.5)).toBe(DEFAULT_FDV1_FALLBACK_TTL_MS * 0.75);
 });
 
-it('resolveFallbackTtlMs: drops the fraction of a second from an in-range TTL', () => {
-  expect(resolveFallbackTtlMs(59.9, () => 1)).toBe(59000);
+it('converts a fractional TTL to whole milliseconds', () => {
+  expect(resolveFallbackTtlMs(59.9, () => 1)).toBe(59900);
 });
 
-it('resolveFallbackTtlMs: uses the default for a TTL under one second', () => {
-  expect(resolveFallbackTtlMs(0.5, () => 0)).toBe(DEFAULT_FDV1_FALLBACK_TTL_MS);
+it('uses the default for a TTL under one millisecond', () => {
+  expect(resolveFallbackTtlMs(0.0004, () => 0)).toBe(DEFAULT_FDV1_FALLBACK_TTL_MS);
 });
