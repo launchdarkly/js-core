@@ -166,7 +166,7 @@ function resolvePollingRequestor(
 /**
  * Build a streaming base instance using per-entry config with context defaults
  * as fallbacks. The `sg` selector getter is the canonical source of truth for
- * the current selector — both the stream and its ping handler use it.
+ * the current selector; both the stream and its ping handler use it.
  */
 function buildStreamingBase(
   entry: { endpoints?: EndpointConfig; initialReconnectDelay?: number },
@@ -209,12 +209,14 @@ export function createDefaultSourceFactoryProvider(): SourceFactoryProvider {
         case 'polling': {
           const requestor = resolvePollingRequestor(ctx, entry.endpoints);
           return {
+            name: 'FDv2 Polling Initializer',
             create: (sg) => createPollingInitializer(requestor, ctx.logger, sg),
           };
         }
 
         case 'streaming':
           return {
+            name: 'FDv2 Streaming Initializer',
             create: (sg) => createStreamingInitializer(buildStreamingBase(entry, ctx, sg)),
           };
 
@@ -241,12 +243,14 @@ export function createDefaultSourceFactoryProvider(): SourceFactoryProvider {
           const intervalMs = (entry.pollInterval ?? ctx.polling.intervalSeconds) * 1000;
           const requestor = resolvePollingRequestor(ctx, entry.endpoints);
           return createSynchronizerSlot({
+            name: 'FDv2 Polling',
             create: (sg) => createPollingSynchronizer(requestor, ctx.logger, sg, intervalMs),
           });
         }
 
         case 'streaming':
           return createSynchronizerSlot({
+            name: 'FDv2 Streaming',
             create: (sg) => createStreamingSynchronizer(buildStreamingBase(entry, ctx, sg)),
           });
 

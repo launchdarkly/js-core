@@ -398,7 +398,7 @@ it('delivers changeSet from synchronizer to callback', async () => {
   ds.close();
 });
 
-it('blocks synchronizer on terminal error and moves to next', async () => {
+it('parks a terminal synchronizer and moves to next', async () => {
   const dataCallback = jest.fn();
   const statusManager = makeStatusManager();
   const logger = makeLogger();
@@ -419,6 +419,7 @@ it('blocks synchronizer on terminal error and moves to next', async () => {
     statusManager,
     selectorGetter: noSelector,
     logger,
+    failoverDelayOverrideMs: 0,
   });
 
   await ds.start();
@@ -617,62 +618,53 @@ it('falls back to next synchronizer when fallback condition fires', async () => 
   ds.close();
 });
 
-it('recovers to primary synchronizer when recovery condition fires', async () => {
+it('recovers to primary after the fallback remains valid for the recovery timeout', async () => {
   const dataCallback = jest.fn();
   const statusManager = makeStatusManager();
   const logger = makeLogger();
-  const payload = makePayload({ state: 'selector' });
-
-  // Scenario: sync1 (primary) gets interrupted, fallback fires after 10ms
-  // moving to sync2 (secondary). Recovery fires after 20ms, resetting
-  // back to sync1 which now produces data.
-
-  // sync1: first time sends interrupted then blocks. Second time sends data.
-  let sync1CallCount = 0;
-  const sync1Factory = () => {
-    sync1CallCount += 1;
-    if (sync1CallCount === 1) {
-      // First invocation: interrupted then blocks
-      let blockResolve: ((r: FDv2SourceResult) => void) | undefined;
+  const primaryPayload = makePayload({ state: 'primary-recovered' });
+  const fallbackPayload = makePayload({ state: 'fallback-valid' });
+  let primaryCreations = 0;
+  let primaryPending: ((result: FDv2SourceResult) => void) | undefined;
+  const primaryFactory = () => {
+    primaryCreations += 1;
+    if (primaryCreations === 1) {
       return {
         next: jest
           .fn<Promise<FDv2SourceResult>, []>()
           .mockResolvedValueOnce(interrupted(makeErrorInfo(), { fdv1Fallback: false }))
           .mockReturnValue(
             new Promise<FDv2SourceResult>((resolve) => {
-              blockResolve = resolve;
+              primaryPending = resolve;
             }),
           ),
         close() {
-          blockResolve?.(shutdown());
+          primaryPending?.(shutdown());
         },
       } as Synchronizer;
     }
-    // Second invocation (after recovery): sends data
-    return makeMockSynchronizer([changeSet(payload, { fdv1Fallback: false })]);
+    return makeMockSynchronizer([changeSet(primaryPayload, { fdv1Fallback: false })]);
   };
-
-  // sync2: blocks immediately (just waits)
-  let sync2BlockResolve: ((r: FDv2SourceResult) => void) | undefined;
-  const sync2Factory = () => ({
-    next: jest.fn<Promise<FDv2SourceResult>, []>().mockReturnValue(
-      new Promise<FDv2SourceResult>((resolve) => {
-        sync2BlockResolve = resolve;
-      }),
-    ),
+  let fallbackPending: ((result: FDv2SourceResult) => void) | undefined;
+  const fallbackFactory = () => ({
+    next: jest
+      .fn<Promise<FDv2SourceResult>, []>()
+      .mockResolvedValueOnce(changeSet(fallbackPayload, { fdv1Fallback: false }))
+      .mockReturnValue(
+        new Promise<FDv2SourceResult>((resolve) => {
+          fallbackPending = resolve;
+        }),
+      ),
     close() {
-      sync2BlockResolve?.(shutdown());
+      fallbackPending?.(shutdown());
     },
   });
-
-  const slots: SynchronizerSlot[] = [
-    createSynchronizerSlot({ create: sync1Factory }),
-    createSynchronizerSlot({ create: sync2Factory }),
-  ];
-
   const ds = createFDv2DataSource({
     initializerFactories: [],
-    synchronizerSlots: slots,
+    synchronizerSlots: [
+      createSynchronizerSlot({ create: primaryFactory }),
+      createSynchronizerSlot({ create: fallbackFactory }),
+    ],
     dataCallback,
     statusManager,
     selectorGetter: noSelector,
@@ -681,12 +673,11 @@ it('recovers to primary synchronizer when recovery condition fires', async () =>
     recoveryTimeoutMs: 20,
   });
 
-  // start() resolves once sync1 interrupts, fallback (10ms) moves to sync2,
-  // recovery (20ms) moves back, and sync1's second invocation delivers the changeSet.
   await ds.start();
-
+  await statusManager.waitForState('VALID', 2);
+  expect(primaryCreations).toBe(2);
   expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Recovery condition fired'));
-  expect(dataCallback).toHaveBeenCalledWith(payload);
+  expect(dataCallback).toHaveBeenCalledWith(primaryPayload);
   ds.close();
 });
 
@@ -839,11 +830,8 @@ it('resolves with initializer data even when no synchronizers exist', async () =
 
 // -- shutdown exits immediately --
 
-it('shutdown result from synchronizer exits without moving to next', async () => {
-  const dataCallback = jest.fn();
-  const statusManager = makeStatusManager();
+it('parks a synchronizer that shuts down without a close request', async () => {
   const payload = makePayload({ state: 'selector' });
-
   const secondSyncFactory = jest.fn(() =>
     makeMockSynchronizer([changeSet(payload, { fdv1Fallback: false })]),
   );
@@ -853,21 +841,19 @@ it('shutdown result from synchronizer exits without moving to next', async () =>
     }),
     createSynchronizerSlot({ create: secondSyncFactory }),
   ];
-
+  const statusManager = makeStatusManager();
   const ds = createFDv2DataSource({
     initializerFactories: [],
     synchronizerSlots: slots,
-    dataCallback,
+    dataCallback: jest.fn(),
     statusManager,
     selectorGetter: noSelector,
+    failoverDelayOverrideMs: 0,
   });
 
   await ds.start();
-
-  // Wait for the shutdown to be processed before asserting the second synchronizer was never created.
-  await statusManager.waitForState('VALID', 1);
-  expect(dataCallback).toHaveBeenCalledTimes(1);
-  expect(secondSyncFactory).not.toHaveBeenCalled();
+  await statusManager.waitForState('VALID', 2);
+  expect(secondSyncFactory).toHaveBeenCalledTimes(1);
   ds.close();
 });
 
@@ -1074,7 +1060,7 @@ it('fdv1 fallback blocks other synchronizers', async () => {
   ds.close();
 });
 
-it('fdv1 fallback ignored when no FDv1 synchronizer is configured', async () => {
+it('stops FDv2 when no FDv1 synchronizer is configured', async () => {
   const dataCallback = jest.fn();
   const statusManager = makeStatusManager();
   const payload = makePayload({ state: 'selector' });

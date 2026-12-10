@@ -1367,3 +1367,47 @@ it('builds the FDv1 fallback requestor with override endpoints', async () => {
 
   manager.close();
 });
+
+it('drops park and directed-fallback state but carries the selector across a mode switch', async () => {
+  const manager = createFDv2DataManagerBase(makeBaseConfig({ foregroundMode: 'streaming' }));
+  await identifyManager(manager);
+  const first = capturedDataSourceConfigs[0];
+  first.dataCallback({ type: 'full', updates: [], state: 'S1' });
+  first.synchronizerSlots[0].parkCount = 3;
+  first.synchronizerSlots[0].unparkTime = 999999;
+  first.synchronizerSlots[0].state = 'blocked';
+
+  manager.setConnectionMode('polling');
+  capturedOnReconcile?.({
+    networkState: 'available',
+    lifecycleState: 'foreground',
+    requestedMode: 'polling',
+  });
+
+  const second = capturedDataSourceConfigs[1];
+  expect(createdDataSources[0].close).toHaveBeenCalledTimes(1);
+  expect(second.selectorGetter()).toBe('S1');
+  expect(second.synchronizerSlots[0]).toMatchObject({ state: 'available', parkCount: 0 });
+  expect(second.synchronizerSlots[0].unparkTime).toBeUndefined();
+  expect(second.synchronizerSlots[0]).not.toBe(first.synchronizerSlots[0]);
+  manager.close();
+});
+
+it('drops park state and the selector on identify without debounce', async () => {
+  const manager = createFDv2DataManagerBase(makeBaseConfig({ foregroundMode: 'streaming' }));
+  await identifyManager(manager);
+  const first = capturedDataSourceConfigs[0];
+  first.dataCallback({ type: 'full', updates: [], state: 'S1' });
+  first.synchronizerSlots[0].parkCount = 2;
+  first.synchronizerSlots[0].unparkTime = 999999;
+
+  await identifyManager(manager);
+
+  const second = capturedDataSourceConfigs[1];
+  expect(createdDataSources[0].close).toHaveBeenCalledTimes(1);
+  expect(second.selectorGetter()).toBeUndefined();
+  expect(second.synchronizerSlots[0]).toMatchObject({ parkCount: 0 });
+  expect(second.synchronizerSlots[0].unparkTime).toBeUndefined();
+  expect(mockDebounceManager.setRequestedMode).not.toHaveBeenCalled();
+  manager.close();
+});

@@ -550,3 +550,108 @@ it('stamps TTL on a non-success error response', async () => {
   expect(result.fdv1Fallback).toBe(true);
   expect((result as any).fdv1FallbackTtlMs).toBe(30000);
 });
+
+it('classifies a normal HTTP failure and forwards its server-directed delay', async () => {
+  const requestor = makeRequestor({
+    status: 429,
+    headers: makeHeaders({ 'retry-after': '12' }),
+    body: null,
+  });
+
+  const result = await poll(requestor, undefined, logger);
+
+  expect(result).toMatchObject({
+    type: 'status',
+    state: 'interrupted',
+    failureClass: 'normal',
+    serverDirectedDelay: 12000,
+  });
+});
+
+it('classifies an unexpected HTTP failure and caps its server-directed delay', async () => {
+  const requestor = makeRequestor({
+    status: 401,
+    headers: makeHeaders({ 'retry-after': '7200' }),
+    body: null,
+  });
+
+  const result = await poll(requestor, undefined, logger);
+
+  expect(result).toMatchObject({
+    type: 'status',
+    state: 'terminal_error',
+    failureClass: 'unexpected',
+    serverDirectedDelay: 3600000,
+  });
+});
+
+it('emits an unexpected failure for a polling goodbye with protocolFallbackTTL', async () => {
+  const requestor = makeRequestor({
+    status: 200,
+    headers: makeHeaders(),
+    body: makeFDv2Body([
+      { event: 'goodbye', data: { reason: 'use FDv1', protocolFallbackTTL: 60 } },
+    ]),
+  });
+
+  const result = await poll(requestor, undefined, logger);
+
+  expect(result).toMatchObject({
+    type: 'status',
+    state: 'terminal_error',
+    failureClass: 'unexpected',
+    fdv1Fallback: true,
+    fdv1FallbackTtlMs: 60000,
+  });
+});
+
+it('attaches a trailing goodbye directive to the preceding payload', async () => {
+  const events = JSON.parse(makeFullPayloadBody({ flagA: { value: true } })).events;
+  events.push({ event: 'goodbye', data: { reason: 'use FDv1', protocolFallbackTTL: 60 } });
+  const requestor = makeRequestor({
+    status: 200,
+    headers: makeHeaders(),
+    body: JSON.stringify({ events }),
+  });
+
+  const result = await poll(requestor, undefined, logger);
+
+  expect(result).toMatchObject({
+    type: 'changeSet',
+    payload: { type: 'full' },
+    fdv1Fallback: true,
+    fdv1FallbackTtlMs: 60000,
+  });
+});
+
+it('uses the in-band TTL instead of the opening header TTL', async () => {
+  const requestor = makeRequestor({
+    status: 200,
+    headers: makeHeaders({ 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '45' }),
+    body: makeFDv2Body([
+      { event: 'goodbye', data: { reason: 'use FDv1', protocolFallbackTTL: 60 } },
+    ]),
+  });
+
+  const result = await poll(requestor, undefined, logger);
+
+  expect(result.fdv1FallbackTtlMs).toBe(60000);
+});
+
+it('retains a preceding payload when a trailing goodbye has no directive', async () => {
+  const events = JSON.parse(makeFullPayloadBody({ flagA: { value: true } })).events;
+  events.push({ event: 'goodbye', data: null });
+  const requestor = makeRequestor({
+    status: 200,
+    headers: makeHeaders(),
+    body: JSON.stringify({ events }),
+  });
+
+  const result = await poll(requestor, undefined, logger);
+
+  expect(result).toMatchObject({
+    type: 'changeSet',
+    payload: { type: 'full' },
+    fdv1Fallback: false,
+  });
+});

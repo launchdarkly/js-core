@@ -204,3 +204,65 @@ it('handles 304 responses as changeSet with type none', async () => {
 
   synchronizer.close();
 });
+
+it('does not schedule another poll after an unexpected failure', async () => {
+  const requestor: FDv2Requestor = {
+    poll: jest.fn().mockResolvedValue({ status: 401, headers: makeHeaders(), body: null }),
+  };
+  const synchronizer = createPollingSynchronizer(requestor, logger, () => undefined, 1000);
+
+  await jest.advanceTimersByTimeAsync(0);
+  const result = await synchronizer.next();
+  expect(result).toMatchObject({
+    state: 'terminal_error',
+    failureClass: 'unexpected',
+  });
+
+  await jest.advanceTimersByTimeAsync(60000);
+  expect(requestor.poll).toHaveBeenCalledTimes(1);
+  synchronizer.close();
+});
+
+it('emits retryReset on the second consecutive valid poll only once', async () => {
+  const requestor: FDv2Requestor = {
+    poll: jest
+      .fn()
+      .mockImplementation(() => Promise.resolve(makeSuccessResponse({ flag: { value: true } }))),
+  };
+  const synchronizer = createPollingSynchronizer(requestor, logger, () => undefined, 1000);
+
+  await jest.advanceTimersByTimeAsync(0);
+  expect((await synchronizer.next()).retryReset).toBe(false);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect((await synchronizer.next()).retryReset).toBe(true);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect((await synchronizer.next()).retryReset).toBe(false);
+  synchronizer.close();
+});
+
+it('applies a normal Retry-After without shortening the poll cadence', async () => {
+  const requestor: FDv2Requestor = {
+    poll: jest
+      .fn()
+      .mockResolvedValueOnce({
+        status: 429,
+        headers: makeHeaders({ 'retry-after': '5' }),
+        body: null,
+      })
+      .mockResolvedValueOnce(makeSuccessResponse({ flag: { value: true } })),
+  };
+  const synchronizer = createPollingSynchronizer(requestor, logger, () => undefined, 1000);
+
+  await jest.advanceTimersByTimeAsync(0);
+  expect(await synchronizer.next()).toMatchObject({
+    state: 'interrupted',
+    failureClass: 'normal',
+    serverDirectedDelay: 5000,
+  });
+  await jest.advanceTimersByTimeAsync(4999);
+  expect(requestor.poll).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(requestor.poll).toHaveBeenCalledTimes(2);
+  expect((await synchronizer.next()).type).toBe('changeSet');
+  synchronizer.close();
+});

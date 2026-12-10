@@ -1,8 +1,10 @@
 import {
+  classifyHttpStatus,
+  classifyTransportFailure,
+  createAfterConsecutiveSuccesses,
   httpErrorMessage,
   HttpErrorResponse,
   internal,
-  isHttpRecoverable,
   LDLogger,
 } from '@launchdarkly/js-sdk-common';
 
@@ -15,39 +17,40 @@ import {
   errorInfoFromInvalidData,
   errorInfoFromNetworkError,
   FDv2SourceResult,
+  interrupted,
+  NO_FALLBACK,
   shutdown,
   terminalError,
 } from './FDv2SourceResult';
+import { MAX_SERVER_DIRECTED_DELAY_MS, readServerDirectedDelayMs } from './serverDirectedDelay';
 import { Synchronizer } from './Synchronizer';
 
 function flagsToPayload(flags: Flags): internal.Payload {
   const updates: internal.Update[] = Object.entries(flags).map(([key, flag]) => ({
     kind: 'flag-eval',
     key,
-    // The envelope requires a numeric version; default to 1 if FDv1 omits it
+    // FDv1 responses can omit flag versions, but payload updates require
+    // a numeric version.
     version: flag.version ?? 1,
     object: flag,
   }));
-
-  return {
-    version: 1,
-    type: 'full',
-    updates,
-  };
+  return { version: 1, type: 'full', updates };
 }
 
 /**
- * Creates a polling synchronizer that polls an FDv1 endpoint and produces
- * results in the FDv2 {@link Synchronizer} pull model.
+ * Creates a polling synchronizer that polls an FDv1 endpoint and yields
+ * results through `next()`.
  *
- * This is a standalone implementation (not a wrapper around the existing FDv1
- * `PollingProcessor`) because the FDv1 fallback is temporary and will be
- * removed in the next major version. A focused implementation is simpler than
- * an adapter layer.
+ * Polling starts lazily on the first `next()` call. Each new poll starts only
+ * after the previous poll finishes. This keeps requests sequential.
  *
- * Polling starts lazily on the first call to `next()`. Each poll returns the
- * complete flag set as a `changeSet` result with `type: 'full'` and an empty
- * selector.
+ * The synchronizer sets `retryReset` after two consecutive successful polls.
+ * It emits the reset signal only once, until the next failure.
+ *
+ * The synchronizer parks after an unexpected failure. A parked synchronizer
+ * stops scheduling new polls.
+ *
+ * `close()` stops polling. The next `next()` call returns a shutdown result.
  *
  * @param requestor FDv1 requestor configured with the appropriate endpoint.
  * @param pollIntervalMs Interval between polls in milliseconds.
@@ -60,6 +63,8 @@ export function createFDv1PollingSynchronizer(
   logger?: LDLogger,
 ): Synchronizer {
   const resultQueue = createAsyncQueue<FDv2SourceResult>();
+  const resetPolicy = createAfterConsecutiveSuccesses(2);
+  let resetEmitted = false;
   let shutdownResolve: ((result: FDv2SourceResult) => void) | undefined;
   const shutdownPromise = new Promise<FDv2SourceResult>((resolve) => {
     shutdownResolve = resolve;
@@ -68,84 +73,110 @@ export function createFDv1PollingSynchronizer(
   let stopped = false;
   let started = false;
 
-  function scheduleNextPoll(startTime: number): void {
-    if (!stopped) {
-      // Subtract time already spent on the request so the poll cadence stays
-      // fixed to pollIntervalMs instead of drifting later with each slow response.
-      const elapsed = Date.now() - startTime;
-      const sleepFor = Math.min(Math.max(pollIntervalMs - elapsed, 0), pollIntervalMs);
-      // eslint-disable-next-line @typescript-eslint/no-use-before-define
-      timeoutHandle = setTimeout(doPoll, sleepFor);
+  function withRetryReset(result: FDv2SourceResult): FDv2SourceResult {
+    if (result.type !== 'changeSet' && result.state !== 'valid') {
+      resetPolicy.noteFailure();
+      resetEmitted = false;
+      return result;
     }
+    resetPolicy.noteHealthy();
+    const retryReset = result.retryReset || (resetPolicy.isSatisfied() && !resetEmitted);
+    if (retryReset) {
+      resetEmitted = true;
+    }
+    return { ...result, retryReset };
+  }
+
+  function scheduleNextPoll(startTime: number, serverDirectedDelay?: number): void {
+    if (stopped) {
+      return;
+    }
+    const elapsed = Date.now() - startTime;
+    const cadenceDelay = Math.min(Math.max(pollIntervalMs - elapsed, 0), pollIntervalMs);
+    const directedDelay =
+      serverDirectedDelay === undefined
+        ? 0
+        : Math.min(serverDirectedDelay, MAX_SERVER_DIRECTED_DELAY_MS);
+    // The timer callback enters the same sequential polling loop.
+    // eslint-disable-next-line @typescript-eslint/no-use-before-define
+    timeoutHandle = setTimeout(doPoll, Math.max(cadenceDelay, directedDelay));
+  }
+
+  async function fetchPoll(): Promise<{
+    body: string;
+    headers: { get(name: string): string | null };
+  }> {
+    if (requestor.requestPayloadWithHeaders) {
+      return requestor.requestPayloadWithHeaders();
+    }
+    return { body: await requestor.requestPayload(), headers: { get: () => null } };
   }
 
   async function doPoll(): Promise<void> {
     if (stopped) {
       return;
     }
-
     logger?.debug('Polling FDv1 endpoint for feature flag updates');
     const startTime = Date.now();
 
-    // Results below always carry fdv1Fallback: false; this synchronizer only
-    // runs once already on the FDv1 fallback path, so there's no further
-    // fallback for it to signal.
     try {
-      const body = await requestor.requestPayload();
-
+      const { body, headers } = await fetchPoll();
       if (stopped) {
         return;
       }
-
-      let payload: internal.Payload;
+      // The server may repeat the fallback directive on a successful poll; the
+      // newest directive supersedes any earlier one without restarting FDv1.
+      const directive = internal.readFallbackDirective(headers);
       try {
         const flags: Flags = JSON.parse(body);
-        payload = flagsToPayload(flags);
+        resultQueue.put(withRetryReset(changeSet(flagsToPayload(flags), directive)));
       } catch {
         logger?.error('FDv1 polling received malformed data');
-        resultQueue.put({
-          type: 'status',
-          state: 'interrupted',
-          errorInfo: errorInfoFromInvalidData('Malformed data in FDv1 polling response'),
-          fdv1Fallback: false,
-        });
-        scheduleNextPoll(startTime);
-        return;
+        resultQueue.put(
+          withRetryReset(
+            interrupted(
+              errorInfoFromInvalidData('Malformed data in FDv1 polling response'),
+              directive,
+            ),
+          ),
+        );
       }
-
-      resultQueue.put(changeSet(payload, { fdv1Fallback: false }));
+      scheduleNextPoll(startTime);
     } catch (err) {
       if (stopped) {
         return;
       }
-
       const requestError = err as LDRequestError;
-      if (requestError.status !== undefined) {
-        if (!isHttpRecoverable(requestError.status)) {
-          logger?.error(httpErrorMessage(err as HttpErrorResponse, 'FDv1 polling request'));
-          stopped = true;
-          shutdownResolve?.(
-            terminalError(errorInfoFromHttpError(requestError.status), { fdv1Fallback: false }),
-          );
-          shutdownResolve = undefined;
-          return;
-        }
+      const serverDirectedDelay = requestError.responseHeaders
+        ? readServerDirectedDelayMs(requestError.responseHeaders)
+        : undefined;
+      const directive = requestError.responseHeaders
+        ? internal.readFallbackDirective(requestError.responseHeaders)
+        : NO_FALLBACK;
+      const failureClass =
+        requestError.status === undefined
+          ? classifyTransportFailure()
+          : classifyHttpStatus(requestError.status);
+      const errorInfo = requestError.status
+        ? errorInfoFromHttpError(requestError.status)
+        : errorInfoFromNetworkError(requestError.message);
+
+      if (failureClass === 'unexpected') {
+        logger?.error(httpErrorMessage(err as HttpErrorResponse, 'FDv1 polling request'));
+        stopped = true;
+        shutdownResolve?.(terminalError(errorInfo, directive, serverDirectedDelay));
+        shutdownResolve = undefined;
+        return;
       }
 
       logger?.warn(
         httpErrorMessage(err as HttpErrorResponse, 'FDv1 polling request', 'will retry'),
       );
-      resultQueue.put({
-        type: 'status',
-        state: 'interrupted',
-        errorInfo: requestError.status
-          ? errorInfoFromHttpError(requestError.status)
-          : errorInfoFromNetworkError(requestError.message),
-        fdv1Fallback: false,
-      });
+      resultQueue.put(
+        withRetryReset(interrupted(errorInfo, directive, 'normal', false, serverDirectedDelay)),
+      );
+      scheduleNextPoll(startTime, serverDirectedDelay);
     }
-
-    scheduleNextPoll(startTime);
   }
 
   return {

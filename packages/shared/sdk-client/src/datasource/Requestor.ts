@@ -15,20 +15,37 @@ function isOk(status: number) {
 
 export class LDRequestError extends Error implements HttpErrorResponse {
   public status?: number;
+  public responseHeaders?: { get(name: string): string | null };
 
-  constructor(message: string, status?: number) {
+  constructor(message: string, status?: number, headers?: { get(name: string): string | null }) {
     super(message);
     this.status = status;
+    this.responseHeaders = headers;
     this.name = 'LaunchDarklyRequestError';
   }
 }
 
 /**
- * Note: The requestor is implemented independently from polling such that it can be used to
- * make a one-off request.
+ * A successful poll response: the body and the response headers.
+ */
+export interface RequestorSuccess {
+  body: string;
+  headers: { get(name: string): string | null };
+}
+
+/**
+ * The requestor is independent of polling so it can serve a one-off request.
  */
 export interface Requestor {
   requestPayload(): Promise<string>;
+
+  /**
+   * Like {@link requestPayload}, but also returns the response headers of the
+   * successful request, so callers can read directives the server sent
+   * alongside a 2xx response. Optional; a requestor without it never reports
+   * headers.
+   */
+  requestPayloadWithHeaders?(): Promise<RequestorSuccess>;
 }
 
 export function makeRequestor(
@@ -50,7 +67,7 @@ export function makeRequestor(
   if (useReport) {
     method = 'REPORT';
     headers['content-type'] = 'application/json';
-    body = plainContextString; // context is in body for REPORT
+    body = plainContextString; // REPORT carries the context in the body
   }
 
   const path = useReport
@@ -67,25 +84,32 @@ export function makeRequestor(
 
   const uri = getPollingUri(serviceEndpoints, path, parameters);
 
+  async function fetchPayload(): Promise<RequestorSuccess> {
+    let status: number | undefined;
+    let errorHeaders: { get(name: string): string | null } | undefined;
+    try {
+      const res = await requests.fetch(uri, {
+        method,
+        headers,
+        body,
+      });
+      if (isOk(res.status)) {
+        return { body: await res.text(), headers: res.headers };
+      }
+      // Assigned here so it can be thrown after the try/catch.
+      status = res.status;
+      errorHeaders = res.headers;
+    } catch (err: any) {
+      throw new LDRequestError(err?.message);
+    }
+    throw new LDRequestError(`Unexpected status code: ${status}`, status, errorHeaders);
+  }
+
   return {
     async requestPayload(): Promise<string> {
-      let status: number | undefined;
-      try {
-        const res = await requests.fetch(uri, {
-          method,
-          headers,
-          body,
-        });
-        if (isOk(res.status)) {
-          return await res.text();
-        }
-        // Assigning so it can be thrown after the try/catch.
-        status = res.status;
-      } catch (err: any) {
-        throw new LDRequestError(err?.message);
-      }
-      throw new LDRequestError(`Unexpected status code: ${status}`, status);
+      return (await fetchPayload()).body;
     },
+    requestPayloadWithHeaders: fetchPayload,
   };
 }
 

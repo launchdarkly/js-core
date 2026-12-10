@@ -81,17 +81,15 @@ async function loadFromCache(config: CacheInitializerConfig): Promise<FDv2Source
  * The cache initializer reads flag data and freshness from persistent storage
  * for the given context and returns them as a changeSet without a selector.
  * This allows the orchestrator to provide cached data immediately while
- * continuing to the next initializer for network-verified data.
- *
- * Per spec Requirement 4.1.2, the payload has `persist=false` semantics
- * (no selector) so the consuming layer should not re-persist it.
+ * continuing to the next initializer for network-verified data. Because the
+ * changeSet carries no selector, the consuming layer will not re-persist it.
  *
  * @internal
  */
 export function createCacheInitializerFactory(config: CacheInitializerConfig): InitializerFactory {
   return {
+    name: 'Cache',
     isCache: true,
-    // The selectorGetter is ignored: cache data has no selector.
     create(_selectorGetter: () => string | undefined): Initializer {
       let shutdownResolve: ((result: FDv2SourceResult) => void) | undefined;
       const shutdownPromise = new Promise<FDv2SourceResult>((resolve) => {

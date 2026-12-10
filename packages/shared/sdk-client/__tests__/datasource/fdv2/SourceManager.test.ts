@@ -7,6 +7,7 @@ import {
 import { Synchronizer } from '../../../src/datasource/fdv2/Synchronizer';
 import {
   makeInitFactory,
+  makeLogger,
   makeMockInitializer,
   makeMockSynchronizer,
   makeSyncFactory,
@@ -507,4 +508,116 @@ it('isCurrentSynchronizerFDv1Fallback returns false when synchronizer index is -
   const sm = createSourceManager([], slots, () => undefined);
   // No selection made yet (index = -1)
   expect(sm.isCurrentSynchronizerFDv1Fallback).toBe(false);
+});
+
+// -- park state --
+
+it('parks the current slot with shared delay math and preserves its count', () => {
+  const first = makeMockSynchronizer();
+  const slots = [createSynchronizerSlot(makeSyncFactory(first))];
+  const manager = createSourceManager([], slots, () => undefined, {
+    now: () => 1000,
+    random: () => 0,
+  });
+  manager.getNextAvailableSynchronizerAndSetActive();
+
+  expect(manager.parkCurrentSynchronizer()).toBe(300000);
+  expect(slots[0]).toMatchObject({ parkCount: 1, unparkTime: 301000 });
+  expect(manager.getEligibleSynchronizerCount()).toBe(0);
+  expect(manager.getNextAvailableSynchronizerAndSetActive()).toBeUndefined();
+  expect(first.closed).toBe(true);
+});
+
+it('uses the greater of park delay and capped server-directed delay', () => {
+  const slots = [createSynchronizerSlot(makeSyncFactory(makeMockSynchronizer()))];
+  const manager = createSourceManager([], slots, () => undefined, {
+    now: () => 1000,
+    random: () => 0,
+  });
+  manager.getNextAvailableSynchronizerAndSetActive();
+
+  expect(manager.parkCurrentSynchronizer(400000)).toBe(400000);
+  expect(slots[0].unparkTime).toBe(401000);
+
+  expect(manager.parkCurrentSynchronizer(7200000)).toBe(3600000);
+  expect(slots[0].unparkTime).toBe(3601000);
+});
+
+it('unparks lazily and starts a fresh source without an extra backoff', () => {
+  let now = 0;
+  const first = makeMockSynchronizer();
+  const second = makeMockSynchronizer();
+  const factory = {
+    name: 'primary',
+    create: jest.fn().mockReturnValueOnce(first).mockReturnValueOnce(second),
+  };
+  const slots = [createSynchronizerSlot(factory)];
+  const logger = makeLogger();
+  const manager = createSourceManager([], slots, () => undefined, {
+    now: () => now,
+    random: () => 0,
+    logger,
+  });
+  manager.getNextAvailableSynchronizerAndSetActive();
+  manager.parkCurrentSynchronizer();
+
+  now = 300000;
+  manager.unparkExpired();
+  expect(slots[0]).toMatchObject({ parkCount: 1, unparkTime: undefined });
+  expect(manager.getNextAvailableSynchronizerAndSetActive()).toBe(second);
+  expect(logger.info).toHaveBeenCalledWith("Synchronizer 'primary' is eligible to run again.");
+});
+
+it('selects the next eligible slot with wrap-around and can select the preferred slot', () => {
+  const sources = [makeMockSynchronizer(), makeMockSynchronizer(), makeMockSynchronizer()];
+  const slots = sources.map((source) => createSynchronizerSlot(makeSyncFactory(source)));
+  const manager = createSourceManager([], slots, () => undefined, { random: () => 0 });
+
+  expect(manager.getNextAvailableSynchronizerAndSetActive()).toBe(sources[0]);
+  manager.parkCurrentSynchronizer();
+  expect(manager.getNextAvailableSynchronizerAndSetActive()).toBe(sources[1]);
+  expect(manager.hasMorePreferredEligible()).toBe(false);
+  expect(manager.selectPreferredSynchronizer()).toBe(sources[1]);
+});
+
+it('keeps the failed construction slot current so it can be parked', () => {
+  const factory = {
+    name: 'broken',
+    create: jest.fn(() => {
+      throw new Error('build failed');
+    }),
+  };
+  const slots = [createSynchronizerSlot(factory)];
+  const manager = createSourceManager([], slots, () => undefined, {
+    now: () => 0,
+    random: () => 0,
+  });
+
+  expect(() => manager.getNextAvailableSynchronizerAndSetActive()).toThrow('build failed');
+  expect(manager.currentName).toBe('broken');
+  expect(manager.parkCurrentSynchronizer()).toBe(300000);
+  expect(slots[0].parkCount).toBe(1);
+});
+
+it('keeps unpark deadlines running while directed fallback blocks FDv2', () => {
+  let now = 0;
+  const fdv2 = makeMockSynchronizer();
+  const fdv1 = makeMockSynchronizer();
+  const slots = [
+    createSynchronizerSlot(makeSyncFactory(fdv2)),
+    createSynchronizerSlot(makeSyncFactory(fdv1), { isFDv1Fallback: true }),
+  ];
+  const manager = createSourceManager([], slots, () => undefined, {
+    now: () => now,
+    random: () => 0,
+  });
+  manager.getNextAvailableSynchronizerAndSetActive();
+  manager.parkCurrentSynchronizer();
+  manager.fdv1Fallback();
+
+  now = 300000;
+  manager.unparkExpired();
+  manager.fdv2Recovery();
+  expect(slots[0].unparkTime).toBeUndefined();
+  expect(manager.getEligibleSynchronizerCount()).toBe(1);
 });

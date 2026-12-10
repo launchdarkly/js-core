@@ -1,0 +1,497 @@
+import { internal } from '@launchdarkly/js-sdk-common';
+
+import { createDataSourceStatusManager } from '../../../src/datasource/DataSourceStatusManager';
+import { createFDv1PollingSynchronizer } from '../../../src/datasource/fdv2/FDv1PollingSynchronizer';
+import { createFDv2DataSource } from '../../../src/datasource/fdv2/FDv2DataSource';
+import {
+  changeSet,
+  interrupted,
+  terminalError,
+} from '../../../src/datasource/fdv2/FDv2SourceResult';
+import { createSynchronizerSlot } from '../../../src/datasource/fdv2/SourceManager';
+import { Requestor } from '../../../src/datasource/Requestor';
+import {
+  makeErrorInfo,
+  makeLogger,
+  makeMockInitializer,
+  makeMockSynchronizer,
+  makePayload,
+  makeStatusManager,
+  noSelector,
+} from './orchestrationTestHelpers';
+import { makeHeaders } from './testHelpers';
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  jest.useFakeTimers();
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+it('applies the directive payload and closes FDv1 before preferred FDv2 at the TTL', async () => {
+  const dataCallback = jest.fn();
+  const fdv2Payload = makePayload({ state: 'fdv2' });
+  const fdv1Payload = makePayload({ state: 'fdv1' });
+  const recoveredPayload = makePayload({ state: 'recovered' });
+  let fdv2Creations = 0;
+  const fdv2Factory = jest.fn(() => {
+    fdv2Creations += 1;
+    return makeMockSynchronizer([
+      changeSet(fdv2Creations === 1 ? fdv2Payload : recoveredPayload, {
+        fdv1Fallback: fdv2Creations === 1,
+        ...(fdv2Creations === 1 && { fdv1FallbackTtlMs: 1000 }),
+      }),
+    ]);
+  });
+  const fdv1 = makeMockSynchronizer([changeSet(fdv1Payload, { fdv1Fallback: false })]);
+  const fdv1Factory = jest.fn(() => fdv1);
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [
+      createSynchronizerSlot({ create: fdv2Factory }),
+      createSynchronizerSlot({ create: fdv1Factory }, { isFDv1Fallback: true }),
+    ],
+    dataCallback,
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(dataCallback.mock.invocationCallOrder[0]).toBeLessThan(
+    fdv1Factory.mock.invocationCallOrder[0],
+  );
+  const fdv1Close = jest.spyOn(fdv1, 'close');
+  await jest.advanceTimersByTimeAsync(999);
+  expect(fdv2Creations).toBe(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(fdv2Creations).toBe(2);
+  expect(fdv1Close.mock.invocationCallOrder[0]).toBeLessThan(
+    fdv2Factory.mock.invocationCallOrder[1],
+  );
+  expect(dataCallback).toHaveBeenCalledWith(recoveredPayload);
+  ds.close();
+});
+
+it('uses the jittered default when a directive omits the TTL', async () => {
+  let creations = 0;
+  const factory = jest.fn(() => {
+    creations += 1;
+    return makeMockSynchronizer([
+      changeSet(makePayload(), {
+        fdv1Fallback: creations === 1,
+        ...(creations === 2 && { fdv1FallbackTtlMs: undefined }),
+      }),
+    ]);
+  });
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [
+      createSynchronizerSlot({ create: factory }),
+      createSynchronizerSlot({ create: () => makeMockSynchronizer([]) }, { isFDv1Fallback: true }),
+    ],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    random: () => 0.5,
+  });
+
+  await ds.start();
+  const expected = internal.DEFAULT_FDV1_FALLBACK_TTL_MS * 0.75;
+  await jest.advanceTimersByTimeAsync(expected - 1);
+  expect(creations).toBe(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(creations).toBe(2);
+  ds.close();
+});
+
+it('cancels a pending recovery when the data source closes', async () => {
+  const fdv2Factory = jest.fn(() =>
+    makeMockSynchronizer([
+      changeSet(makePayload(), { fdv1Fallback: true, fdv1FallbackTtlMs: 10000 }),
+    ]),
+  );
+  const fdv1Factory = jest.fn(() => makeMockSynchronizer([]));
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [
+      createSynchronizerSlot({ create: fdv2Factory }),
+      createSynchronizerSlot({ create: fdv1Factory }, { isFDv1Fallback: true }),
+    ],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(0);
+  ds.close();
+  await jest.advanceTimersByTimeAsync(10000);
+  expect(fdv2Factory).toHaveBeenCalledTimes(1);
+  expect(fdv1Factory).toHaveBeenCalledTimes(1);
+});
+
+it('restarts FDv2 without FDv1 and never emits CLOSED while recovery is pending', async () => {
+  const emitter = { emit: jest.fn(), on: jest.fn(), off: jest.fn() } as any;
+  const statusManager = createDataSourceStatusManager(emitter);
+  let creations = 0;
+  const factory = jest.fn(() => {
+    creations += 1;
+    return makeMockSynchronizer([
+      changeSet(makePayload({ state: creations === 1 ? 'initial' : 'recovered' }), {
+        fdv1Fallback: creations === 1,
+        ...(creations === 1 && { fdv1FallbackTtlMs: 1000 }),
+      }),
+    ]);
+  });
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [createSynchronizerSlot({ create: factory })],
+    dataCallback: jest.fn(),
+    statusManager,
+    selectorGetter: noSelector,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(statusManager.status.state).toBe('INTERRUPTED');
+  const states = emitter.emit.mock.calls
+    .filter((call: any[]) => call[0] === 'dataSourceStatus')
+    .map((call: any[]) => call[1].state);
+  expect(states).toEqual(['INITIALIZING', 'VALID', 'INTERRUPTED']);
+  await jest.advanceTimersByTimeAsync(999);
+  expect(creations).toBe(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(creations).toBe(2);
+  ds.close();
+});
+
+it('reruns an initializer-only FDv2 configuration at the TTL', async () => {
+  let creations = 0;
+  const initializerFactory = {
+    name: 'polling initializer',
+    create: jest.fn(() => {
+      creations += 1;
+      return makeMockInitializer(
+        changeSet(makePayload({ state: creations === 1 ? 'initial' : 'recovered' }), {
+          fdv1Fallback: creations === 1,
+          ...(creations === 1 && { fdv1FallbackTtlMs: 1000 }),
+        }),
+      );
+    }),
+  };
+  const dataCallback = jest.fn();
+  const ds = createFDv2DataSource({
+    initializerFactories: [initializerFactory],
+    synchronizerSlots: [],
+    dataCallback,
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(999);
+  expect(creations).toBe(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(creations).toBe(2);
+  expect(dataCallback).toHaveBeenCalledWith(makePayload({ state: 'recovered' }));
+  ds.close();
+});
+
+it('replaces the pending recovery TTL when a real FDv1 poll carries a directive', async () => {
+  // DATASYSTEM 1.6.4.6: a repeated directive supersedes the original TTL
+  // without restarting FDv1. The header arrives on a successful poll, so the
+  // synchronizer must surface it on the result for the orchestrator to see.
+  const fdv1Requestor: Requestor = {
+    requestPayload: jest.fn(),
+    requestPayloadWithHeaders: jest.fn().mockResolvedValue({
+      body: JSON.stringify({ flag: { version: 1, value: true } }),
+      headers: makeHeaders({ 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '5' }),
+    }),
+  };
+  let fdv2Creations = 0;
+  const fdv2Factory = jest.fn(() => {
+    fdv2Creations += 1;
+    return makeMockSynchronizer([
+      changeSet(makePayload(), { fdv1Fallback: true, fdv1FallbackTtlMs: 1000 }),
+    ]);
+  });
+  const fdv1Factory = jest.fn(() =>
+    createFDv1PollingSynchronizer(fdv1Requestor, 60000, makeLogger()),
+  );
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [
+      createSynchronizerSlot({ create: fdv2Factory }),
+      createSynchronizerSlot({ create: fdv1Factory }, { isFDv1Fallback: true }),
+    ],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(999);
+  expect(fdv2Creations).toBe(1);
+  expect(fdv1Factory).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(4000);
+  // The poll's 5s directive replaced the original 1s TTL.
+  expect(fdv2Creations).toBe(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(fdv2Creations).toBe(2);
+  ds.close();
+});
+
+it('replaces the TTL without restarting FDv1 when a directive repeats', async () => {
+  let fdv2Creations = 0;
+  const fdv2Factory = jest.fn(() => {
+    fdv2Creations += 1;
+    return makeMockSynchronizer([
+      changeSet(makePayload(), {
+        fdv1Fallback: fdv2Creations === 1,
+        ...(fdv2Creations === 1 && { fdv1FallbackTtlMs: 1000 }),
+      }),
+    ]);
+  });
+  const fdv1Factory = jest.fn(() =>
+    makeMockSynchronizer([
+      changeSet(makePayload({ state: 'fdv1' }), {
+        fdv1Fallback: true,
+        fdv1FallbackTtlMs: 5000,
+      }),
+    ]),
+  );
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [
+      createSynchronizerSlot({ create: fdv2Factory }),
+      createSynchronizerSlot({ create: fdv1Factory }, { isFDv1Fallback: true }),
+    ],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(fdv2Creations).toBe(1);
+  expect(fdv1Factory).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(4000);
+  expect(fdv2Creations).toBe(2);
+  expect(fdv1Factory).toHaveBeenCalledTimes(1);
+  ds.close();
+});
+
+it('re-engages FDv1 with the new TTL when recovery observes a directive', async () => {
+  let fdv2Creations = 0;
+  const fdv2Factory = jest.fn(() => {
+    fdv2Creations += 1;
+    const ttl = fdv2Creations === 1 ? 1000 : 2000;
+    return makeMockSynchronizer([
+      changeSet(makePayload({ state: `fdv2-${fdv2Creations}` }), {
+        fdv1Fallback: fdv2Creations < 3,
+        ...(fdv2Creations < 3 && { fdv1FallbackTtlMs: ttl }),
+      }),
+    ]);
+  });
+  const fdv1Factory = jest.fn(() => makeMockSynchronizer([]));
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [
+      createSynchronizerSlot({ create: fdv2Factory }),
+      createSynchronizerSlot({ create: fdv1Factory }, { isFDv1Fallback: true }),
+    ],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(fdv2Creations).toBe(2);
+  expect(fdv1Factory).toHaveBeenCalledTimes(2);
+  await jest.advanceTimersByTimeAsync(1999);
+  expect(fdv2Creations).toBe(2);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(fdv2Creations).toBe(3);
+  ds.close();
+});
+
+it('does not postpone the original deadline when no FDv1 source is configured', async () => {
+  let creations = 0;
+  const first = makeMockSynchronizer([
+    changeSet(makePayload(), { fdv1Fallback: true, fdv1FallbackTtlMs: 40 }),
+  ]);
+  const factory = jest.fn(() => {
+    creations += 1;
+    return creations === 1
+      ? first
+      : makeMockSynchronizer([
+          changeSet(makePayload({ state: 'recovered' }), { fdv1Fallback: false }),
+        ]);
+  });
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [createSynchronizerSlot({ create: factory })],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+  });
+
+  await ds.start();
+  expect(first.closed).toBe(true);
+  await jest.advanceTimersByTimeAsync(39);
+  expect(creations).toBe(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(creations).toBe(2);
+  ds.close();
+});
+
+it('restarts FDv2 at the TTL when a normal failure carries the directive', async () => {
+  // A normal failure with a directive must reach the orchestrator as an
+  // interruption, not a terminal error: the slot must not be parked past the
+  // TTL the directive supplied.
+  let creations = 0;
+  const factory = jest.fn(() => {
+    creations += 1;
+    return creations === 1
+      ? makeMockSynchronizer([
+          changeSet(makePayload({ state: 'initial' }), { fdv1Fallback: false }),
+          interrupted(makeErrorInfo(), { fdv1Fallback: true, fdv1FallbackTtlMs: 1000 }, 'normal'),
+        ])
+      : makeMockSynchronizer([
+          changeSet(makePayload({ state: 'recovered' }), { fdv1Fallback: false }),
+        ]);
+  });
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [createSynchronizerSlot({ create: factory })],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    failoverDelayOverrideMs: 0,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(999);
+  expect(creations).toBe(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(creations).toBe(2);
+  ds.close();
+});
+
+it('keeps an unexpectedly failed FDv2 source parked after the fallback TTL', async () => {
+  let now = 0;
+  let creations = 0;
+  const factory = jest.fn(() => {
+    creations += 1;
+    return creations === 1
+      ? makeMockSynchronizer([
+          terminalError(makeErrorInfo(), { fdv1Fallback: true, fdv1FallbackTtlMs: 1000 }),
+        ])
+      : makeMockSynchronizer([
+          changeSet(makePayload({ state: 'recovered' }), { fdv1Fallback: false }),
+        ]);
+  });
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [createSynchronizerSlot({ create: factory })],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    now: () => now,
+    random: () => 0,
+    failoverDelayOverrideMs: 0,
+  });
+
+  const start = ds.start();
+  start.catch(() => {});
+  await jest.advanceTimersByTimeAsync(0);
+  now = 1000;
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(creations).toBe(1);
+  now = 300000;
+  await jest.advanceTimersByTimeAsync(299000);
+  expect(creations).toBe(2);
+  ds.close();
+});
+
+it('restarts parked FDv1 at its unpark time without starting FDv2 early', async () => {
+  let now = 0;
+  let fdv2Creations = 0;
+  const fdv2Factory = jest.fn(() => {
+    fdv2Creations += 1;
+    return makeMockSynchronizer([
+      changeSet(makePayload(), { fdv1Fallback: true, fdv1FallbackTtlMs: 3600000 }),
+    ]);
+  });
+  let fdv1Creations = 0;
+  const fdv1Factory = jest.fn(() => {
+    fdv1Creations += 1;
+    return fdv1Creations === 1
+      ? makeMockSynchronizer([terminalError(makeErrorInfo(), { fdv1Fallback: false })])
+      : makeMockSynchronizer([]);
+  });
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [
+      createSynchronizerSlot({ create: fdv2Factory }),
+      createSynchronizerSlot({ create: fdv1Factory }, { isFDv1Fallback: true }),
+    ],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    now: () => now,
+    random: () => 0,
+    failoverDelayOverrideMs: 0,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(fdv1Creations).toBe(1);
+  now = 299999;
+  await jest.advanceTimersByTimeAsync(299999);
+  expect(fdv1Creations).toBe(1);
+  expect(fdv2Creations).toBe(1);
+  now = 300000;
+  await jest.advanceTimersByTimeAsync(1);
+  expect(fdv1Creations).toBe(2);
+  expect(fdv2Creations).toBe(1);
+  ds.close();
+});
+
+it('does not apply heuristic fallback while directed fallback is engaged', async () => {
+  let fdv2Creations = 0;
+  const fdv2Factory = jest.fn(() => {
+    fdv2Creations += 1;
+    return makeMockSynchronizer([
+      changeSet(makePayload(), { fdv1Fallback: true, fdv1FallbackTtlMs: 1000 }),
+    ]);
+  });
+  const fdv1Factory = jest.fn(() =>
+    makeMockSynchronizer([interrupted(makeErrorInfo(), { fdv1Fallback: false })]),
+  );
+  const secondFdv1Factory = jest.fn(() => makeMockSynchronizer([]));
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [
+      createSynchronizerSlot({ create: fdv2Factory }),
+      createSynchronizerSlot({ create: fdv1Factory }, { isFDv1Fallback: true }),
+      createSynchronizerSlot({ create: secondFdv1Factory }, { isFDv1Fallback: true }),
+    ],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    fallbackTimeoutMs: 10,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(999);
+  expect(fdv2Creations).toBe(1);
+  expect(secondFdv1Factory).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(1);
+  expect(fdv2Creations).toBe(2);
+  ds.close();
+});

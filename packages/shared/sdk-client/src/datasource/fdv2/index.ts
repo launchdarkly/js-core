@@ -9,20 +9,25 @@ export { makeFDv2Requestor } from './FDv2Requestor';
 
 export type {
   ChangeSetResult,
+  FailureClass,
   FDv2SourceResult,
   SourceState,
   StatusResult,
 } from './FDv2SourceResult';
 export {
   changeSet,
+  errorInfoFromError,
   errorInfoFromHttpError,
   errorInfoFromInvalidData,
   errorInfoFromNetworkError,
   errorInfoFromUnknown,
   goodbye,
+  hasPayloadData,
   interrupted,
+  NO_FALLBACK,
   shutdown,
   terminalError,
+  valid,
 } from './FDv2SourceResult';
 
 export type { Initializer } from './Initializer';

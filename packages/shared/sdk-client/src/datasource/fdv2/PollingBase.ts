@@ -1,4 +1,9 @@
-import { internal, isHttpRecoverable, LDLogger } from '@launchdarkly/js-sdk-common';
+import {
+  classifyHttpStatus,
+  classifyTransportFailure,
+  internal,
+  LDLogger,
+} from '@launchdarkly/js-sdk-common';
 
 import { processFlagEval } from '../flagEvalMapper';
 import { FDv2Requestor } from './FDv2Requestor';
@@ -13,6 +18,7 @@ import {
   interrupted,
   terminalError,
 } from './FDv2SourceResult';
+import { readServerDirectedDelayMs } from './serverDirectedDelay';
 
 function getEnvironmentId(headers: { get(name: string): string | null }): string | undefined {
   return headers.get('x-ld-envid') ?? undefined;
@@ -22,8 +28,8 @@ function getEnvironmentId(headers: { get(name: string): string | null }): string
  * Process FDv2 events using the protocol handler directly.
  *
  * We use `createProtocolHandler` rather than `PayloadProcessor` because
- * the PayloadProcessor does not surface goodbye/serverError actions:
- * it only forwards payloads and actionable errors. For polling results,
+ * the PayloadProcessor does not surface goodbye/serverError actions; it
+ * only forwards payloads and actionable errors. For polling results,
  * we need full control over all protocol action types.
  */
 function processEvents(
@@ -43,6 +49,16 @@ function processEvents(
 
   events.forEach((event) => {
     if (earlyResult) {
+      if (earlyResult.type === 'changeSet' && event?.event === 'goodbye') {
+        const goodbyeDirective = internal.readGoodbyeFallbackDirective(event.data);
+        if (goodbyeDirective.fdv1Fallback) {
+          earlyResult = {
+            ...earlyResult,
+            fdv1Fallback: true,
+            fdv1FallbackTtlMs: goodbyeDirective.fdv1FallbackTtlMs,
+          };
+        }
+      }
       return;
     }
 
@@ -52,17 +68,14 @@ function processEvents(
       case 'payload':
         earlyResult = changeSet(action.payload, fallback, environmentId);
         break;
-      case 'goodbye':
-        // A plain goodbye is a status the orchestrator doesn't treat as an
-        // error. When it's paired with a fallback directive, report it as a
-        // terminal error instead so the orchestrator actually records the
-        // error and moves off this source rather than quietly continuing.
-        if (fallback.fdv1Fallback) {
-          earlyResult = terminalError(errorInfoFromUnknown(action.reason), fallback);
-        } else {
-          earlyResult = goodbye(action.reason, fallback);
-        }
+      case 'goodbye': {
+        const goodbyeDirective = internal.readGoodbyeFallbackDirective(event.data);
+        const effectiveFallback = goodbyeDirective.fdv1Fallback ? goodbyeDirective : fallback;
+        earlyResult = effectiveFallback.fdv1Fallback
+          ? terminalError(errorInfoFromUnknown(action.reason), effectiveFallback)
+          : goodbye(action.reason, effectiveFallback);
         break;
+      }
       case 'serverError': {
         const errorInfo = errorInfoFromUnknown(action.reason);
         logger?.error(`Server error during polling: ${action.reason}`);
@@ -115,9 +128,9 @@ export async function poll(
     directive = internal.readFallbackDirective(response.headers);
     environmentId = getEnvironmentId(response.headers);
 
-    // 304 Not Modified: no payload has changed since the last poll.
-    // Synthesize a 'none' payload so the orchestrator's changeSet path runs
-    // normally without touching stored flags.
+    // A 304 means nothing changed since the last poll. Synthesize a 'none'
+    // payload so the orchestrator's changeSet path runs normally without
+    // touching stored flags.
     if (response.status === 304) {
       const nonePayload: internal.Payload = {
         version: 0,
@@ -127,16 +140,14 @@ export async function poll(
       return changeSet(nonePayload, directive, environmentId);
     }
 
-    // Non-success HTTP status
     if (response.status < 200 || response.status >= 300) {
       const errorInfo = errorInfoFromHttpError(response.status);
+      const serverDirectedDelay = readServerDirectedDelayMs(response.headers);
+      const failureClass = classifyHttpStatus(response.status);
       logger?.error(`Polling request failed with HTTP error: ${response.status}`);
-
-      // status <= 0 means the request never got an HTTP response (e.g. a
-      // network failure surfaced without a status code); treat that as
-      // recoverable the same as a retryable HTTP status.
-      const recoverable = response.status <= 0 || isHttpRecoverable(response.status);
-      return recoverable ? interrupted(errorInfo, directive) : terminalError(errorInfo, directive);
+      return failureClass === 'normal'
+        ? interrupted(errorInfo, directive, 'normal', false, serverDirectedDelay)
+        : terminalError(errorInfo, directive, serverDirectedDelay);
     }
 
     // Successful response - process FDv2 events
@@ -168,6 +179,6 @@ export async function poll(
     const message = err?.message ?? String(err);
     logger?.error(`Polling request failed with network error: ${message}`);
     const errorInfo = errorInfoFromNetworkError(message);
-    return interrupted(errorInfo, directive);
+    return interrupted(errorInfo, directive, classifyTransportFailure());
   }
 }

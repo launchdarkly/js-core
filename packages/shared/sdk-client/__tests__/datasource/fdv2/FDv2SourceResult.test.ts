@@ -26,8 +26,10 @@ it('creates a changeSet result with a payload', () => {
   expect(result).toEqual({
     type: 'changeSet',
     payload,
+    initMetadata: { environmentId: 'env-123' },
     fdv1Fallback: false,
     environmentId: 'env-123',
+    retryReset: false,
   });
 });
 
@@ -54,6 +56,8 @@ it('creates an interrupted status result', () => {
     state: 'interrupted',
     errorInfo,
     fdv1Fallback: false,
+    failureClass: 'normal',
+    retryReset: false,
   });
 });
 
@@ -64,6 +68,7 @@ it('creates a shutdown status result', () => {
     type: 'status',
     state: 'shutdown',
     fdv1Fallback: false,
+    retryReset: false,
   });
 });
 
@@ -81,6 +86,8 @@ it('creates a terminal error status result', () => {
     state: 'terminal_error',
     errorInfo,
     fdv1Fallback: true,
+    failureClass: 'unexpected',
+    retryReset: false,
   });
 });
 
@@ -92,6 +99,7 @@ it('creates a goodbye status result', () => {
     state: 'goodbye',
     reason: 'server-shutdown',
     fdv1Fallback: false,
+    retryReset: false,
   });
 });
 
@@ -104,18 +112,7 @@ it('creates a goodbye status result with fdv1Fallback and a TTL', () => {
     reason: 'server-shutdown',
     fdv1Fallback: true,
     fdv1FallbackTtlMs: 5000,
-  });
-});
-
-it('creates a goodbye status result with TTL 0 (indefinite fallback)', () => {
-  const result = goodbye('server-shutdown', { fdv1Fallback: true, fdv1FallbackTtlMs: 0 });
-
-  expect(result).toEqual({
-    type: 'status',
-    state: 'goodbye',
-    reason: 'server-shutdown',
-    fdv1Fallback: true,
-    fdv1FallbackTtlMs: 0,
+    retryReset: false,
   });
 });
 
@@ -148,4 +145,24 @@ it('creates error info for unknown errors', () => {
 
   expect(info.kind).toBe(DataSourceErrorKind.Unknown);
   expect(info.message).toBe('something went wrong');
+});
+
+it('carries failure, reset, and server-directed metadata on the shared result shape', () => {
+  const errorInfo = {
+    kind: DataSourceErrorKind.ErrorResponse,
+    message: 'unauthorized',
+    statusCode: 401,
+    time: 1000,
+  };
+
+  const result = interrupted(errorInfo, { fdv1Fallback: false }, 'unexpected', true, 5000);
+
+  expect(result).toMatchObject({
+    type: 'status',
+    state: 'interrupted',
+    errorInfo,
+    failureClass: 'unexpected',
+    retryReset: true,
+    serverDirectedDelay: 5000,
+  });
 });

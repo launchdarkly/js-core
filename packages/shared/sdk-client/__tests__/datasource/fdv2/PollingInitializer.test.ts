@@ -85,6 +85,7 @@ it('returns terminal error on unrecoverable HTTP error without retrying', async 
   expect(result.type).toBe('status');
   if (result.type === 'status') {
     expect(result.state).toBe('terminal_error');
+    expect(result.failureClass).toBe('unexpected');
   }
   expect(requestor.poll).toHaveBeenCalledTimes(1);
 });
@@ -126,29 +127,61 @@ it('retries on network error and succeeds', async () => {
   expect(sleep).toHaveBeenCalledTimes(1);
 });
 
-it('exhausts retries on recoverable error then returns terminal error', async () => {
+it('stops after three normal HTTP failures and returns the normal interruption', async () => {
+  const requestor: FDv2Requestor = {
+    poll: jest.fn().mockResolvedValue({ status: 500, headers: makeHeaders(), body: null }),
+  };
+
+  const result = await createPollingInitializer(requestor, logger, () => undefined).run();
+
+  expect(result).toMatchObject({
+    type: 'status',
+    state: 'interrupted',
+    failureClass: 'normal',
+    errorInfo: { statusCode: 500 },
+  });
+  expect(requestor.poll).toHaveBeenCalledTimes(3);
+  expect(sleep).toHaveBeenCalledTimes(2);
+});
+
+it('stops after three network failures and returns the normal interruption', async () => {
+  const requestor: FDv2Requestor = {
+    poll: jest.fn().mockRejectedValue(new Error('network failure')),
+  };
+
+  const result = await createPollingInitializer(requestor, logger, () => undefined).run();
+
+  expect(result).toMatchObject({
+    type: 'status',
+    state: 'interrupted',
+    failureClass: 'normal',
+    errorInfo: { message: 'network failure' },
+  });
+  expect(requestor.poll).toHaveBeenCalledTimes(3);
+  expect(sleep).toHaveBeenCalledTimes(2);
+});
+
+it('does not retry malformed payload data', async () => {
   const requestor: FDv2Requestor = {
     poll: jest.fn().mockResolvedValue({
-      status: 500,
+      status: 200,
       headers: makeHeaders(),
-      body: null,
+      body: 'not json',
     }),
   };
 
-  const initializer = createPollingInitializer(requestor, logger, () => undefined);
-  const result = await initializer.run();
+  const result = await createPollingInitializer(requestor, logger, () => undefined).run();
 
-  expect(result.type).toBe('status');
-  if (result.type === 'status') {
-    expect(result.state).toBe('terminal_error');
-    expect(result.errorInfo?.statusCode).toBe(500);
-  }
-  // 1 initial + 3 retries = 4 total
-  expect(requestor.poll).toHaveBeenCalledTimes(4);
-  expect(sleep).toHaveBeenCalledTimes(3);
+  expect(result).toMatchObject({
+    type: 'status',
+    state: 'interrupted',
+    failureClass: 'normal',
+  });
+  expect(requestor.poll).toHaveBeenCalledTimes(1);
+  expect(sleep).not.toHaveBeenCalled();
 });
 
-it('returns a terminal error immediately when a recoverable error carries a fallback directive', async () => {
+it('returns an interruption without retrying when a recoverable error carries a fallback directive', async () => {
   const requestor: FDv2Requestor = {
     poll: jest.fn().mockResolvedValue({
       status: 500,
@@ -162,7 +195,8 @@ it('returns a terminal error immediately when a recoverable error carries a fall
 
   expect(result.type).toBe('status');
   if (result.type === 'status') {
-    expect(result.state).toBe('terminal_error');
+    expect(result.state).toBe('interrupted');
+    expect(result.failureClass).toBe('normal');
     expect(result.errorInfo?.statusCode).toBe(500);
     expect(result.fdv1Fallback).toBe(true);
     expect(result.fdv1FallbackTtlMs).toBe(300000);
@@ -172,7 +206,7 @@ it('returns a terminal error immediately when a recoverable error carries a fall
   expect(sleep).not.toHaveBeenCalled();
 });
 
-it('returns a terminal error immediately when a fallback directive accompanies an unparseable body', async () => {
+it('returns an interruption without retrying when a fallback directive accompanies an unparseable body', async () => {
   const requestor: FDv2Requestor = {
     poll: jest.fn().mockResolvedValue({
       status: 200,
@@ -188,7 +222,7 @@ it('returns a terminal error immediately when a fallback directive accompanies a
   // applies even though the body itself never parses.
   expect(result.type).toBe('status');
   if (result.type === 'status') {
-    expect(result.state).toBe('terminal_error');
+    expect(result.state).toBe('interrupted');
     expect(result.fdv1Fallback).toBe(true);
     expect(result.fdv1FallbackTtlMs).toBeGreaterThanOrEqual(
       internal.DEFAULT_FDV1_FALLBACK_TTL_MS / 2,
@@ -199,23 +233,7 @@ it('returns a terminal error immediately when a fallback directive accompanies a
   expect(sleep).not.toHaveBeenCalled();
 });
 
-it('exhausts retries on network error then returns terminal error', async () => {
-  const requestor: FDv2Requestor = {
-    poll: jest.fn().mockRejectedValue(new Error('network failure')),
-  };
-
-  const initializer = createPollingInitializer(requestor, logger, () => undefined);
-  const result = await initializer.run();
-
-  expect(result.type).toBe('status');
-  if (result.type === 'status') {
-    expect(result.state).toBe('terminal_error');
-    expect(result.errorInfo?.message).toBe('network failure');
-  }
-  expect(requestor.poll).toHaveBeenCalledTimes(4);
-});
-
-it('does not retry on goodbye result', async () => {
+it('retries a plain goodbye and returns it after three attempts', async () => {
   const body = makeFDv2Body([
     {
       event: 'server-intent',
@@ -243,7 +261,37 @@ it('does not retry on goodbye result', async () => {
   if (result.type === 'status') {
     expect(result.state).toBe('goodbye');
   }
+  // Only a goodbye carrying a fallback directive stops the retries; a plain
+  // goodbye is retried like any other interruption.
+  expect(requestor.poll).toHaveBeenCalledTimes(3);
+  expect(sleep).toHaveBeenCalledTimes(2);
+});
+
+it('does not retry a fallback-carrying goodbye', async () => {
+  const body = makeFDv2Body([
+    {
+      event: 'goodbye',
+      data: { reason: 'falling back', protocolFallbackTTL: 60 },
+    },
+  ]);
+  const requestor: FDv2Requestor = {
+    poll: jest.fn().mockResolvedValue({
+      status: 200,
+      headers: makeHeaders(),
+      body,
+    }),
+  };
+
+  const initializer = createPollingInitializer(requestor, logger, () => undefined);
+  const result = await initializer.run();
+
+  expect(result.type).toBe('status');
+  if (result.type === 'status') {
+    expect(result.state).toBe('terminal_error');
+    expect(result.fdv1Fallback).toBe(true);
+  }
   expect(requestor.poll).toHaveBeenCalledTimes(1);
+  expect(sleep).not.toHaveBeenCalled();
 });
 
 it('returns shutdown when close is called during retry delay', async () => {
