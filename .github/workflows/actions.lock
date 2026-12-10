@@ -15,6 +15,7 @@ workflows:
     '.github/workflows/browser-nightly.yaml':
         - 'actions/checkout@v7'
         - 'actions/setup-node@v7'
+        - 'launchdarkly/gh-actions@notify-workflow-failure/v0'
         - 'launchdarkly/gh-actions@release-secrets/v1'
     '.github/workflows/browser.yml':
         - 'actions/checkout@v7'
@@ -77,6 +78,7 @@ workflows:
     '.github/workflows/openfeature-node-server-nightly.yaml':
         - 'actions/checkout@v7'
         - 'actions/setup-node@v7'
+        - 'launchdarkly/gh-actions@notify-workflow-failure/v0'
         - 'launchdarkly/gh-actions@release-secrets/v1'
     '.github/workflows/openfeature-node-server.yaml':
         - 'actions/checkout@v7'
@@ -110,6 +112,7 @@ workflows:
     '.github/workflows/react-nightly.yaml':
         - 'actions/checkout@v7'
         - 'actions/setup-node@v7'
+        - 'launchdarkly/gh-actions@notify-workflow-failure/v0'
         - 'launchdarkly/gh-actions@release-secrets/v1'
     '.github/workflows/react.yml':
         - 'actions/checkout@v7'

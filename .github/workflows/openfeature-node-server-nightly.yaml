@@ -3,9 +3,11 @@ name: sdk/openfeature-node-server nightly
 on:
   schedule:
     - cron: '0 1 * * *'
+  workflow_dispatch:
 
 jobs:
   run-getting-started-example:
+    timeout-minutes: 180
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -18,3 +20,16 @@ jobs:
         with:
           workspace_name: '@launchdarkly/hello-openfeature-node-server'
           aws_assume_role: ${{ vars.AWS_ROLE_ARN }}
+
+  notify-failure:
+    needs: [run-getting-started-example]
+    timeout-minutes: 180
+    # always() keeps this job from being skipped when a needed job fails.
+    # A timeout reports as failure or cancelled, so != 'success' covers it too.
+    if: ${{ always() && needs.run-getting-started-example.result != 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: launchdarkly/gh-actions/actions/notify-workflow-failure@notify-workflow-failure/v0
+        with:
+          token: ${{ secrets.SLACK_APP_TOKEN }}
+          channel: "#sdks-javascript"
