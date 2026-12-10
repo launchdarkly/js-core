@@ -18,10 +18,22 @@ import { ValidatedOptions } from './options';
 
 const logTag = '[MobileDataManager]';
 
+/**
+ * The callbacks of the identify operation that waits for a network result.
+ * The manager stores them while the operation is pending.
+ */
+interface PendingIdentify {
+  resolve: () => void;
+  reject: (err: Error) => void;
+  // Connections opened during the cache load must not settle the identify.
+  waitingForConnection: boolean;
+}
+
 export default class MobileDataManager extends BaseDataManager {
   // Not implemented yet.
   protected networkAvailable: boolean = true;
   protected connectionMode: ConnectionMode = 'streaming';
+  private _pendingIdentify?: PendingIdentify;
 
   constructor(
     platform: Platform,
@@ -65,9 +77,31 @@ export default class MobileDataManager extends BaseDataManager {
     }
     this.context = context;
 
+    // The update processor holds the identify callbacks. A connection mode
+    // change closes that processor. Store the callbacks here so a new
+    // connection can settle this identify.
+    // The wrappers clear the stored state when they run. A callback from a
+    // processor of an older identify must not clear the state of a newer one.
+    const pendingIdentify: PendingIdentify = {
+      resolve: () => {
+        if (this._pendingIdentify === pendingIdentify) {
+          this._pendingIdentify = undefined;
+        }
+        identifyResolve();
+      },
+      reject: (err: Error) => {
+        if (this._pendingIdentify === pendingIdentify) {
+          this._pendingIdentify = undefined;
+        }
+        identifyReject(err);
+      },
+      waitingForConnection: false,
+    };
+    this._pendingIdentify = pendingIdentify;
+
     // When bootstrap is provided, resolve identify immediately then fall through to connect.
     if (identifyOptions?.bootstrap) {
-      this._finishIdentifyFromBootstrap(context, identifyOptions, identifyResolve);
+      this._finishIdentifyFromBootstrap(context, identifyOptions, pendingIdentify.resolve);
     }
     // Bootstrap path already called resolve so we use this to prevent duplicate resolve calls.
     const resolvedFromBootstrap = !!identifyOptions?.bootstrap;
@@ -77,9 +111,10 @@ export default class MobileDataManager extends BaseDataManager {
     const waitForNetworkResults = !!identifyOptions?.waitForNetworkResults && !offline;
 
     const loadedFromCache = await this.flagManager.loadCached(context);
+    pendingIdentify.waitingForConnection = true;
     if (loadedFromCache && !waitForNetworkResults && !resolvedFromBootstrap) {
       this._debugLog('Identify completing with cached flags');
-      identifyResolve();
+      pendingIdentify.resolve();
     }
     if (loadedFromCache && waitForNetworkResults) {
       this._debugLog(
@@ -95,12 +130,12 @@ export default class MobileDataManager extends BaseDataManager {
           'Offline identify - no cached flags, using defaults or already loaded flags.',
         );
         if (!resolvedFromBootstrap) {
-          identifyResolve();
+          pendingIdentify.resolve();
         }
       }
     } else {
       // Context has been validated in LDClientImpl.identify
-      this._setupConnection(context, identifyResolve, identifyReject);
+      this._setupConnection(context, pendingIdentify.resolve, pendingIdentify.reject);
     }
   }
 
@@ -190,8 +225,15 @@ export default class MobileDataManager extends BaseDataManager {
       case 'polling':
       case 'streaming':
         if (this.context) {
-          // identify will start the update processor
-          this._setupConnection(this.context);
+          // An identify may wait for a network result from this new
+          // connection. Give its callbacks to the new update processor only
+          // after its cache load completes.
+          const pendingIdentify = this._pendingIdentify;
+          this._setupConnection(
+            this.context,
+            pendingIdentify?.waitingForConnection ? pendingIdentify.resolve : undefined,
+            pendingIdentify?.waitingForConnection ? pendingIdentify.reject : undefined,
+          );
         }
 
         break;
