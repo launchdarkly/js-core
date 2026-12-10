@@ -54,6 +54,7 @@ app.get('/', (req: Request, res: Response) => {
       'client-event-source-http-errors',
       'retry-conformance-fdv1-streaming',
       'retry-conformance-fdv1-polling',
+      'retry-conformance-fdv2',
       'bootstrap',
       'client-independence',
       'optional-event-gzip',

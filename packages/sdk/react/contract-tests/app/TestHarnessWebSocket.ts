@@ -26,6 +26,7 @@ const CAPABILITIES = [
   'experiment-exposure-change',
   'bootstrap',
   'diagnostic-events',
+  'retry-conformance-fdv2',
 ];
 
 export default class TestHarnessWebSocket extends BaseTestHarnessWebSocket {
