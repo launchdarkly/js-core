@@ -4,8 +4,17 @@
  * The server FDv2 sources use the callback DataSource interface. They push
  * events at the moments those events occur. The orchestrator consumes
  * results one at a time through the pull interfaces. This module bridges
- * the two shapes. Each callback event becomes exactly one result. A queue
- * turns the pushed events into pulled results.
+ * the two shapes. A queue turns the pushed events into pulled results.
+ *
+ * The mapping is not one result per callback event:
+ * - A data callback becomes a change set result.
+ * - An Interrupted status becomes an interrupted result.
+ * - A Closed status becomes a terminal error or a shutdown result. That
+ *   result is terminal. Later reads return it again.
+ * - A Valid status becomes a valid result only when it reports a recovery
+ *   from an interruption or a retry reset. Other Valid statuses carry no
+ *   information the orchestrator does not already have.
+ * - An Initializing status produces no result.
  *
  * The adapter keeps each source internals unchanged. The sources keep their
  * existing behavior and test coverage. Rewriting them as pull-native
@@ -15,12 +24,22 @@
  * directly.
  */
 
-import { internal, LDFlagDeliveryFallbackError, subsystem } from '@launchdarkly/js-sdk-common';
+import {
+  DataSourceErrorKind,
+  internal,
+  isHttpRecoverable,
+  LDFlagDeliveryFallbackError,
+  LDLogger,
+  LDPollingError,
+  LDStreamingError,
+  subsystem,
+} from '@launchdarkly/js-sdk-common';
 
 const {
   changeSet,
   createAsyncQueue,
   errorInfoFromError,
+  errorInfoFromInvalidData,
   interrupted,
   NO_FALLBACK,
   shutdown,
@@ -33,6 +52,12 @@ type Initializer = internal.Initializer;
 type Synchronizer = internal.Synchronizer;
 
 export type LegacySynchronizerKind = 'polling' | 'streaming' | 'testData';
+
+/** Milliseconds of healthy streaming before the source reports a retry reset. */
+const STREAMING_RESET_THRESHOLD_MS = 60 * 1000;
+
+/** Consecutive successful polls before a polling source reports a retry reset. */
+const POLLING_RESET_THRESHOLD_SUCCESSES = 2;
 
 type LegacyData = {
   initMetadata?: internal.InitMetadata;
@@ -50,6 +75,8 @@ function normalizedFallback(
   }
   return {
     fdv1Fallback: true,
+    // A server-provided TTL is used as given. Only a directive without one
+    // gets the jittered default.
     fdv1FallbackTtlMs: ttlMs ?? internal.resolveFallbackTtlMs(undefined),
   };
 }
@@ -59,30 +86,122 @@ function dataFallback(data: LegacyData): internal.FallbackDirective {
 }
 
 function errorFallback(error: Error): internal.FallbackDirective {
-  const fallbackError = error as Error & { fdv1FallbackTtlMs?: number };
-  return normalizedFallback(
-    error instanceof LDFlagDeliveryFallbackError,
-    fallbackError.fdv1FallbackTtlMs,
-  );
+  if (error instanceof LDFlagDeliveryFallbackError) {
+    return normalizedFallback(true, error.fdv1FallbackTtlMs);
+  }
+  return NO_FALLBACK;
+}
+
+/**
+ * Classifies a failure for the orchestrator. A non-recoverable HTTP status is
+ * an unexpected failure. The legacy sources omit the error only for failures
+ * they retry themselves, so a missing error is a normal failure.
+ */
+function failureClassOf(error: Error | undefined): internal.FailureClass {
+  if (!error) {
+    return 'normal';
+  }
+  const info = errorInfoFromError(error);
+  // An unrecognized error is not a routine transport failure. Treat it as
+  // unexpected, so a restart failure matches the same failure on first start.
+  if (info.kind === DataSourceErrorKind.Unknown) {
+    return 'unexpected';
+  }
+  if (info.statusCode !== undefined && !isHttpRecoverable(info.statusCode)) {
+    return 'unexpected';
+  }
+  return 'normal';
+}
+
+function asError(value: unknown): Error {
+  try {
+    return value instanceof Error ? value : new Error(String(value));
+  } catch {
+    return new Error('Unknown error');
+  }
+}
+
+/**
+ * Reads the fallback TTL from a response's headers. The legacy sources receive
+ * the headers as a plain record with lowercase names. Returns undefined when
+ * the response carried no fallback directive.
+ */
+export function readFallbackTtlMs(headers: Record<string, string> | undefined): number | undefined {
+  if (!headers) {
+    return undefined;
+  }
+  return internal.readFallbackDirective({
+    get: (name: string) => headers[name] ?? null,
+  }).fdv1FallbackTtlMs;
+}
+
+/**
+ * A transport failure with an HTTP status is an error response. Any other
+ * transport failure is a network error.
+ */
+function transportKind(error: { status?: number } | undefined): DataSourceErrorKind {
+  return typeof error?.status === 'number'
+    ? DataSourceErrorKind.ErrorResponse
+    : DataSourceErrorKind.NetworkError;
+}
+
+/**
+ * Normalizes a legacy polling failure so the pull result keeps its kind and
+ * HTTP status. The legacy callback path reports these failures without an
+ * error, so the raw value can be a plain object or an Error.
+ */
+export function asPollingError(error: unknown): LDPollingError {
+  try {
+    if (error instanceof LDPollingError) {
+      return error;
+    }
+    const raw = error as { message?: string; status?: number } | undefined;
+    return new LDPollingError(transportKind(raw), raw?.message ?? String(error), raw?.status);
+  } catch {
+    // A custom platform can reject with a value whose accessors throw. That
+    // must not throw while a failure is being reported.
+    return new LDPollingError(DataSourceErrorKind.Unknown, 'Unrecognized polling failure.');
+  }
+}
+
+/**
+ * Normalizes a legacy streaming failure so the pull result keeps its kind and
+ * HTTP status. The streaming error filter reports a plain HttpErrorResponse,
+ * which is not an Error subclass.
+ */
+export function asStreamingError(error: unknown): LDStreamingError {
+  try {
+    if (error instanceof LDStreamingError) {
+      return error;
+    }
+    const raw = error as { message?: string; status?: number } | undefined;
+    return new LDStreamingError(transportKind(raw), raw?.message ?? String(error), raw?.status);
+  } catch {
+    // A custom platform can reject with a value whose accessors throw. That
+    // must not throw while a failure is being reported.
+    return new LDStreamingError(DataSourceErrorKind.Unknown, 'Unrecognized streaming failure.');
+  }
 }
 
 /**
  * Wraps a callback data source as a one-shot Initializer.
  *
- * The first callback event settles run(). A close settles any pending run
- * with a shutdown result, so a cancelled run never hangs.
+ * The first result settles run(). A data callback, an Interrupted status, and
+ * a Closed status each produce a result. An Initializing or Valid status does
+ * not. A close settles any pending run with a shutdown result, so a cancelled
+ * run never hangs. An initializer runs once. A second run rejects.
  *
  * @deprecated Temporary bridge over the callback DataSource interface.
  * Use a source that implements the Initializer interface directly when one
  * exists.
  */
-export function createLegacyInitializer(source: subsystem.DataSource): Initializer {
-  let closeResolve: ((result: FDv2SourceResult) => void) | undefined;
+export function createLegacyInitializer(
+  source: subsystem.DataSource,
+  logger?: LDLogger,
+): Initializer {
   let closed = false;
   let started = false;
-  const closedResult = new Promise<FDv2SourceResult>((resolve) => {
-    closeResolve = resolve;
-  });
+  let settle: ((result: FDv2SourceResult) => void) | undefined;
 
   return {
     run(): Promise<FDv2SourceResult> {
@@ -93,28 +212,66 @@ export function createLegacyInitializer(source: subsystem.DataSource): Initializ
         return Promise.reject(new Error('An initializer can only run once.'));
       }
       started = true;
-      const result = new Promise<FDv2SourceResult>((resolve) => {
-        source.start(
-          (_basis, data: LegacyData) => {
-            resolve(changeSet(data.payload, data.initMetadata, dataFallback(data)));
-          },
-          (state, error) => {
-            if (state === subsystem.DataSourceState.Interrupted) {
-              resolve(
-                interrupted(
-                  error ? errorInfoFromError(error) : undefined,
-                  error ? errorFallback(error) : NO_FALLBACK,
-                ),
-              );
-            } else if (state === subsystem.DataSourceState.Closed) {
-              resolve(
-                error ? interrupted(errorInfoFromError(error), errorFallback(error)) : shutdown(),
-              );
-            }
-          },
-        );
+      return new Promise<FDv2SourceResult>((resolve) => {
+        let settled = false;
+        let gotData = false;
+        settle = (result: FDv2SourceResult) => {
+          if (!settled) {
+            settled = true;
+            resolve(result);
+          }
+        };
+        try {
+          source.start(
+            (_basis, data: LegacyData) => {
+              if (closed) {
+                return;
+              }
+              gotData = true;
+              settle?.(changeSet(data.payload, data.initMetadata, dataFallback(data)));
+            },
+            (state, error) => {
+              if (closed) {
+                return;
+              }
+              if (state === subsystem.DataSourceState.Interrupted) {
+                settle?.(
+                  interrupted(
+                    error ? errorInfoFromError(error) : undefined,
+                    error ? errorFallback(error) : NO_FALLBACK,
+                    failureClassOf(error),
+                  ),
+                );
+              } else if (state === subsystem.DataSourceState.Closed) {
+                if (error) {
+                  // An initializer does not retry, so its failure is terminal.
+                  // The failure class still comes from the error itself.
+                  settle?.(
+                    terminalError(
+                      errorInfoFromError(error),
+                      errorFallback(error),
+                      failureClassOf(error),
+                    ),
+                  );
+                } else if (gotData) {
+                  settle?.(shutdown());
+                } else {
+                  // A close with neither data nor an error is a failed fetch.
+                  settle?.(
+                    interrupted(
+                      errorInfoFromInvalidData('The initializer returned no data.'),
+                      NO_FALLBACK,
+                      'normal',
+                    ),
+                  );
+                }
+              }
+            },
+          );
+        } catch (startError) {
+          settle?.(terminalError(errorInfoFromError(asError(startError))));
+        }
       });
-      return Promise.race([result, closedResult]);
     },
 
     close(): void {
@@ -122,9 +279,17 @@ export function createLegacyInitializer(source: subsystem.DataSource): Initializ
         return;
       }
       closed = true;
-      source.stop();
-      closeResolve?.(shutdown());
-      closeResolve = undefined;
+      // Settle before stopping. A source can report Closed from stop(), and a
+      // close must resolve as shutdown rather than as that failure.
+      settle?.(shutdown());
+      settle = undefined;
+      try {
+        source.stop();
+      } catch {
+        // The pending run is already resolved. A static message keeps a
+        // hostile thrown value from throwing while it is logged.
+        logger?.warn('Failed to stop the legacy data source.');
+      }
     },
   };
 }
@@ -133,7 +298,8 @@ export function createLegacyInitializer(source: subsystem.DataSource): Initializ
  * Wraps a callback data source as a continuous Synchronizer.
  *
  * The source starts on the first next() call. A closed source is never
- * restarted by this adapter.
+ * restarted by this adapter. A terminal error or shutdown result is sticky.
+ * Later next() calls return it again instead of waiting for more events.
  *
  * @deprecated Temporary bridge over the callback DataSource interface.
  * Use a source that implements the Synchronizer interface directly when one
@@ -143,55 +309,115 @@ export function createLegacySynchronizer(
   source: subsystem.DataSource,
   kind: LegacySynchronizerKind,
   selectorGetter: () => string | undefined = () => undefined,
+  logger?: LDLogger,
 ): Synchronizer {
   const queue = createAsyncQueue<FDv2SourceResult>();
-  let closeResolve: ((result: FDv2SourceResult) => void) | undefined;
-  const closedResult = new Promise<FDv2SourceResult>((resolve) => {
-    closeResolve = resolve;
-  });
   let started = false;
   let closed = false;
+  let wasInterrupted = false;
+  let consecutiveSuccesses = 0;
+  let resetTimer: ReturnType<typeof setTimeout> | undefined;
+  let resetReported = false;
+
+  function clearResetTimer(): void {
+    if (resetTimer !== undefined) {
+      clearTimeout(resetTimer);
+      resetTimer = undefined;
+    }
+  }
+
+  function onValid(): void {
+    // Test data has no transport failures, so it has no recovery or retry
+    // state to report.
+    if (kind === 'testData') {
+      return;
+    }
+    let retryReset = false;
+    if (kind === 'streaming') {
+      // Healthy operation starts at the first Valid result on a new stream.
+      // The reset is reported when the stream stays healthy for the threshold.
+      // Report it once per healthy streak. A later Valid does not rearm the
+      // timer until an interruption resets the health state.
+      if (resetTimer === undefined && !resetReported) {
+        const timer = setTimeout(() => {
+          resetTimer = undefined;
+          resetReported = true;
+          queue.put(valid(true));
+        }, STREAMING_RESET_THRESHOLD_MS);
+        // A pending reset must not keep a Node process alive on its own.
+        if (typeof timer === 'object' && 'unref' in timer) {
+          timer.unref();
+        }
+        resetTimer = timer;
+      }
+    } else {
+      consecutiveSuccesses += 1;
+      retryReset = consecutiveSuccesses === POLLING_RESET_THRESHOLD_SUCCESSES;
+    }
+    if (wasInterrupted || retryReset) {
+      queue.put(valid(retryReset));
+    }
+    wasInterrupted = false;
+  }
 
   function start(): void {
     if (started || closed) {
       return;
     }
     started = true;
-    source.start(
-      (_basis, data: LegacyData) => {
-        if (!closed) {
-          queue.put(changeSet(data.payload, data.initMetadata, dataFallback(data)));
-        }
-      },
-      (state, error) => {
-        if (closed) {
-          return;
-        }
-        switch (state) {
-          case subsystem.DataSourceState.Valid:
-            if (kind === 'polling') {
-              queue.put(valid());
+    try {
+      source.start(
+        (_basis, data: LegacyData) => {
+          if (!closed) {
+            queue.put(changeSet(data.payload, data.initMetadata, dataFallback(data)));
+          }
+        },
+        (state, error) => {
+          if (closed) {
+            return;
+          }
+          switch (state) {
+            case subsystem.DataSourceState.Valid:
+              onValid();
+              break;
+            case subsystem.DataSourceState.Interrupted:
+              wasInterrupted = true;
+              consecutiveSuccesses = 0;
+              resetReported = false;
+              clearResetTimer();
+              queue.put(
+                interrupted(
+                  error ? errorInfoFromError(error) : undefined,
+                  error ? errorFallback(error) : NO_FALLBACK,
+                  failureClassOf(error),
+                ),
+              );
+              break;
+            case subsystem.DataSourceState.Closed: {
+              clearResetTimer();
+              // Closing the queue makes the terminal result sticky. A later
+              // next() returns it instead of waiting for a stopped source.
+              queue.close(
+                error
+                  ? terminalError(
+                      errorInfoFromError(error),
+                      errorFallback(error),
+                      failureClassOf(error),
+                    )
+                  : shutdown(),
+              );
+              break;
             }
-            break;
-          case subsystem.DataSourceState.Interrupted:
-            queue.put(
-              interrupted(
-                error ? errorInfoFromError(error) : undefined,
-                error ? errorFallback(error) : NO_FALLBACK,
-              ),
-            );
-            break;
-          case subsystem.DataSourceState.Closed:
-            queue.put(
-              error ? terminalError(errorInfoFromError(error), errorFallback(error)) : shutdown(),
-            );
-            break;
-          default:
-            break;
-        }
-      },
-      selectorGetter,
-    );
+            default:
+              break;
+          }
+        },
+        selectorGetter,
+      );
+    } catch (startError) {
+      // A source that cannot start at all is an unexpected failure.
+      queue.close(terminalError(errorInfoFromError(asError(startError))));
+    }
   }
 
   return {
@@ -200,7 +426,7 @@ export function createLegacySynchronizer(
         return Promise.resolve(shutdown());
       }
       start();
-      return Promise.race([queue.take(), closedResult]);
+      return queue.take();
     },
 
     close(): void {
@@ -208,9 +434,16 @@ export function createLegacySynchronizer(
         return;
       }
       closed = true;
-      source.stop();
-      closeResolve?.(shutdown());
-      closeResolve = undefined;
+      clearResetTimer();
+      try {
+        source.stop();
+      } catch {
+        // A static message keeps a hostile thrown value from throwing here.
+        logger?.warn('Failed to stop the legacy data source.');
+      } finally {
+        // Pending reads must resolve even when stopping or logging fails.
+        queue.close(shutdown());
+      }
     },
   };
 }

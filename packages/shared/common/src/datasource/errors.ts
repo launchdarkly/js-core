@@ -42,13 +42,24 @@ export class LDFlagDeliveryFallbackError extends Error {
   public readonly kind: DataSourceErrorKind;
   public readonly code?: number;
   public readonly recoverable: boolean;
+  /**
+   * How long to remain on FDv1, in milliseconds, when the directive carried a
+   * TTL. Undefined when the directive carried none.
+   */
+  public readonly fdv1FallbackTtlMs?: number;
 
-  constructor(kind: DataSourceErrorKind, message: string, code?: number) {
+  constructor(
+    kind: DataSourceErrorKind,
+    message: string,
+    code?: number,
+    fdv1FallbackTtlMs?: number,
+  ) {
     super(message);
     this.kind = kind;
     this.code = code;
     this.name = 'LDFlagDeliveryFallbackError';
     this.recoverable = false;
+    this.fdv1FallbackTtlMs = fdv1FallbackTtlMs;
   }
 }
 

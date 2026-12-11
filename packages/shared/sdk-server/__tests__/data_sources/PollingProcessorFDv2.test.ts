@@ -362,6 +362,130 @@ describe('given a polling processor', () => {
     expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
     processor.close();
   });
+
+  it('preserves the server fallback TTL through the pull synchronizer', async () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(
+        undefined,
+        fdv2JsonData,
+        { ...headers, 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '60' },
+        true,
+      ),
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({
+      type: 'changeSet',
+      fdv1Fallback: true,
+      fdv1FallbackTtlMs: 60000,
+    });
+    processor.close();
+  });
+
+  it('does not treat an empty 200 response as a successful poll', async () => {
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, '', headers, false, 200));
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({
+      state: 'interrupted',
+      errorInfo: expect.objectContaining({ kind: DataSourceErrorKind.InvalidData }),
+    });
+    processor.close();
+  });
+
+  it('classifies a network failure as a network error on the pull path', async () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(new Error('ECONNRESET'), undefined, undefined, false),
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({
+      state: 'interrupted',
+      failureClass: 'normal',
+      errorInfo: expect.objectContaining({
+        kind: DataSourceErrorKind.NetworkError,
+        message: 'ECONNRESET',
+      }),
+    });
+    processor.close();
+  });
+
+  it('treats a no-body response without a status as an unchanged poll', async () => {
+    const shortProcessor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      0.05,
+      new TestLogger(),
+    );
+    let callCount = 0;
+    requestor.requestAllData = jest.fn((cb) => {
+      callCount += 1;
+      if (callCount === 1) {
+        cb({ status: 500 }, undefined, headers);
+      } else {
+        // An older requestor supplies no status argument.
+        cb(undefined, null, headers);
+      }
+    });
+
+    const first = await shortProcessor.next();
+    expect(first).toMatchObject({ state: 'interrupted' });
+
+    const second = await shortProcessor.next();
+    expect(second).toMatchObject({ state: 'valid' });
+    shortProcessor.close();
+  });
+
+  it('returns shutdown when closed before the first pull', async () => {
+    requestor.requestAllData = jest.fn();
+
+    processor.close();
+
+    await expect(processor.next()).resolves.toMatchObject({ state: 'shutdown' });
+    expect(requestor.requestAllData).not.toHaveBeenCalled();
+  });
+
+  it('reports recovery through the pull synchronizer after an unchanged poll', async () => {
+    const shortProcessor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      0.05,
+      new TestLogger(),
+    );
+    let callCount = 0;
+    requestor.requestAllData = jest.fn((cb) => {
+      callCount += 1;
+      if (callCount === 1) {
+        cb({ status: 500 }, undefined, headers);
+      } else {
+        // A 304 has no body. It is still a successful poll.
+        cb(undefined, null, headers, false, 304);
+      }
+    });
+
+    const first = await shortProcessor.next();
+    expect(first).toMatchObject({ state: 'interrupted' });
+
+    const second = await shortProcessor.next();
+    expect(second).toMatchObject({ state: 'valid' });
+    shortProcessor.close();
+  });
+
+  it('does not report a successful poll after a payload processing error', () => {
+    const badEvents = {
+      events: [{ event: 'payload-transferred', data: { state: 'mockState', version: 1 } }],
+    };
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, JSON.stringify(badEvents), headers));
+    const dataCallback = jest.fn();
+    const statusCallback = jest.fn();
+
+    processor.start(dataCallback, statusCallback);
+
+    const states = statusCallback.mock.calls.map((call) => call[0]);
+    expect(states).toContain(subsystem.DataSourceState.Interrupted);
+    expect(states).not.toContain(subsystem.DataSourceState.Valid);
+  });
 });
 
 describe('given a polling processor with a short poll duration', () => {

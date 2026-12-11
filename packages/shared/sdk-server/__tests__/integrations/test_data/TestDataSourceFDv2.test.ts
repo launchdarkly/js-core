@@ -391,3 +391,23 @@ it('provides full and partial payloads through a pull synchronizer', async () =>
   });
   source.close();
 });
+
+it('returns shutdown when closed before the first pull', async () => {
+  const td = new TestData();
+  const source = td.createFDv2Source('synchronizer');
+
+  source.close();
+
+  await expect(source.next()).resolves.toMatchObject({ state: 'shutdown' });
+});
+
+it('stops only once across repeated closes', () => {
+  const td = new TestData();
+  const source = td.createFDv2Source('synchronizer');
+  const stopSpy = jest.spyOn(source, 'stop');
+
+  source.close();
+  source.close();
+
+  expect(stopSpy).toHaveBeenCalledTimes(1);
+});

@@ -1,7 +1,14 @@
-import { DataSourceErrorKind, LDPollingError, subsystem } from '@launchdarkly/js-sdk-common';
+import {
+  DataSourceErrorKind,
+  LDFlagDeliveryFallbackError,
+  LDPollingError,
+  subsystem,
+} from '@launchdarkly/js-sdk-common';
 import type { internal } from '@launchdarkly/js-sdk-common';
 
 import {
+  asPollingError,
+  asStreamingError,
   createLegacyInitializer,
   createLegacySynchronizer,
 } from '../../../src/data_sources/fdv2/LegacySourceAdapter';
@@ -48,7 +55,12 @@ it('buffers legacy synchronizer data and ignores initialization status', async (
 
 it('maps a legacy terminal error without losing its fallback marker', async () => {
   const source = legacySource();
-  const error = new LDPollingError(DataSourceErrorKind.ErrorResponse, 'rejected', 401, false);
+  const error = new LDFlagDeliveryFallbackError(
+    DataSourceErrorKind.ErrorResponse,
+    'rejected',
+    401,
+    60000,
+  );
   source.start.mockImplementation((_dataCallback, statusCallback) => {
     statusCallback(subsystem.DataSourceState.Closed, error);
   });
@@ -59,6 +71,9 @@ it('maps a legacy terminal error without losing its fallback marker', async () =
   expect(result).toMatchObject({
     type: 'status',
     state: 'terminal_error',
+    fdv1Fallback: true,
+    fdv1FallbackTtlMs: 60000,
+    failureClass: 'unexpected',
     errorInfo: expect.objectContaining({
       kind: DataSourceErrorKind.ErrorResponse,
       message: 'rejected',
@@ -76,4 +91,263 @@ it('closes the legacy source and resolves a pending next call', async () => {
 
   await expect(pending).resolves.toMatchObject({ state: 'shutdown' });
   expect(source.stop).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a terminal result available to later reads', async () => {
+  const source = legacySource();
+  const error = new LDPollingError(DataSourceErrorKind.ErrorResponse, 'rejected', 401, false);
+  source.start.mockImplementation((_dataCallback, statusCallback) => {
+    statusCallback(subsystem.DataSourceState.Closed, error);
+  });
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+
+  await expect(synchronizer.next()).resolves.toMatchObject({ state: 'terminal_error' });
+  await expect(synchronizer.next()).resolves.toMatchObject({ state: 'terminal_error' });
+});
+
+it('returns shutdown when closed before the first read', async () => {
+  const source = legacySource();
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+
+  synchronizer.close();
+
+  await expect(synchronizer.next()).resolves.toMatchObject({ state: 'shutdown' });
+  expect(source.start).not.toHaveBeenCalled();
+  expect(source.stop).toHaveBeenCalledTimes(1);
+});
+
+it('stops the source only once across repeated closes', async () => {
+  const source = legacySource();
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+
+  synchronizer.close();
+  synchronizer.close();
+
+  expect(source.stop).toHaveBeenCalledTimes(1);
+});
+
+it('maps an initializer terminal error to terminal_error', async () => {
+  const source = legacySource();
+  const error = new LDPollingError(DataSourceErrorKind.ErrorResponse, 'rejected', 401, false);
+  source.start.mockImplementation((_dataCallback, statusCallback) => {
+    statusCallback(subsystem.DataSourceState.Closed, error);
+  });
+  const initializer = createLegacyInitializer(source);
+
+  const result = await initializer.run();
+
+  expect(result).toMatchObject({ state: 'terminal_error', failureClass: 'unexpected' });
+});
+
+it('reports a failed fetch when an initializer closes without data', async () => {
+  const source = legacySource();
+  source.start.mockImplementation((_dataCallback, statusCallback) => {
+    statusCallback(subsystem.DataSourceState.Valid);
+    statusCallback(subsystem.DataSourceState.Closed);
+  });
+  const initializer = createLegacyInitializer(source);
+
+  const result = await initializer.run();
+
+  expect(result).toMatchObject({
+    state: 'interrupted',
+    errorInfo: expect.objectContaining({ kind: DataSourceErrorKind.InvalidData }),
+  });
+});
+
+it('reports streaming recovery after an interruption', async () => {
+  const source = legacySource();
+  let statusCallback: any;
+  source.start.mockImplementation((_dataCallback, status) => {
+    statusCallback = status;
+  });
+  const synchronizer = createLegacySynchronizer(source, 'streaming');
+
+  const first = synchronizer.next();
+  statusCallback(subsystem.DataSourceState.Interrupted, new Error('dropped'));
+  await expect(first).resolves.toMatchObject({ state: 'interrupted' });
+
+  const second = synchronizer.next();
+  statusCallback(subsystem.DataSourceState.Valid);
+  await expect(second).resolves.toMatchObject({ state: 'valid', retryReset: false });
+  synchronizer.close();
+});
+
+it('reports a retry reset after two consecutive successful polling statuses', async () => {
+  const source = legacySource();
+  let statusCallback: any;
+  source.start.mockImplementation((_dataCallback, status) => {
+    statusCallback = status;
+  });
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+
+  const pending = synchronizer.next();
+  statusCallback(subsystem.DataSourceState.Valid);
+  statusCallback(subsystem.DataSourceState.Valid);
+
+  await expect(pending).resolves.toMatchObject({ state: 'valid', retryReset: true });
+  synchronizer.close();
+});
+
+it('classifies an interruption without an error as a normal failure', async () => {
+  const source = legacySource();
+  source.start.mockImplementation((_dataCallback, statusCallback) => {
+    statusCallback(subsystem.DataSourceState.Interrupted);
+  });
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+
+  const result = await synchronizer.next();
+
+  expect(result).toMatchObject({ state: 'interrupted', failureClass: 'normal' });
+});
+
+it('resolves a pending read when the source fails to stop', async () => {
+  const source = legacySource();
+  source.stop.mockImplementation(() => {
+    throw new Error('stop failed');
+  });
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+  const pending = synchronizer.next();
+
+  synchronizer.close();
+
+  await expect(pending).resolves.toMatchObject({ state: 'shutdown' });
+});
+
+it('reports a terminal error when the source fails to start', async () => {
+  const source = legacySource();
+  source.start.mockImplementation(() => {
+    throw new Error('start failed');
+  });
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+
+  await expect(synchronizer.next()).resolves.toMatchObject({
+    state: 'terminal_error',
+    errorInfo: expect.objectContaining({ message: 'start failed' }),
+  });
+});
+
+it('resolves shutdown when stop reports Closed during close', async () => {
+  const source = legacySource();
+  let statusCallback: any;
+  source.start.mockImplementation((_dataCallback, status) => {
+    statusCallback = status;
+  });
+  source.stop.mockImplementation(() => {
+    statusCallback(subsystem.DataSourceState.Closed);
+  });
+  const initializer = createLegacyInitializer(source);
+
+  const pending = initializer.run();
+  initializer.close();
+
+  await expect(pending).resolves.toMatchObject({ state: 'shutdown' });
+});
+
+it('reports a streaming retry reset only once per healthy streak', async () => {
+  jest.useFakeTimers();
+  try {
+    const source = legacySource();
+    let statusCallback: any;
+    source.start.mockImplementation((_dataCallback, status) => {
+      statusCallback = status;
+    });
+    const synchronizer = createLegacySynchronizer(source, 'streaming');
+
+    const first = synchronizer.next();
+    statusCallback(subsystem.DataSourceState.Valid);
+    jest.advanceTimersByTime(60000);
+    await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: true });
+
+    // A second Valid without an intervening failure must not rearm the timer.
+    statusCallback(subsystem.DataSourceState.Valid);
+    jest.advanceTimersByTime(120000);
+
+    const marker = Symbol('no-result');
+    const outcome = await Promise.race([synchronizer.next(), Promise.resolve(marker)]);
+    expect(outcome).toBe(marker);
+    synchronizer.close();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('keeps a normal failure class on a terminal result with a recoverable status', async () => {
+  const source = legacySource();
+  const error = new LDFlagDeliveryFallbackError(
+    DataSourceErrorKind.ErrorResponse,
+    'falling back',
+    500,
+    60000,
+  );
+  source.start.mockImplementation((_dataCallback, statusCallback) => {
+    statusCallback(subsystem.DataSourceState.Closed, error);
+  });
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+
+  const result = await synchronizer.next();
+
+  expect(result).toMatchObject({
+    state: 'terminal_error',
+    failureClass: 'normal',
+    fdv1Fallback: true,
+    fdv1FallbackTtlMs: 60000,
+  });
+});
+
+it('does not throw when normalizing a hostile error value', () => {
+  const hostile = {
+    get message(): string {
+      throw new Error('hostile');
+    },
+  };
+
+  expect(() => asPollingError(hostile)).not.toThrow();
+  expect(asPollingError(hostile).kind).toBe(DataSourceErrorKind.Unknown);
+  expect(() => asStreamingError(hostile)).not.toThrow();
+  expect(asStreamingError(hostile).kind).toBe(DataSourceErrorKind.Unknown);
+});
+
+it('resolves pending reads when stop throws a hostile value', async () => {
+  const source = legacySource();
+  const hostile = {
+    [Symbol.toPrimitive]() {
+      throw new Error('hostile');
+    },
+  };
+  source.stop.mockImplementation(() => {
+    throw hostile;
+  });
+  const logger = { warn: jest.fn() } as any;
+  const synchronizer = createLegacySynchronizer(source, 'polling', () => undefined, logger);
+  const pending = synchronizer.next();
+
+  expect(() => synchronizer.close()).not.toThrow();
+
+  await expect(pending).resolves.toMatchObject({ state: 'shutdown' });
+  expect(logger.warn).toHaveBeenCalled();
+});
+
+it('returns a terminal result when a start failure is a hostile value', async () => {
+  const source = legacySource();
+  source.start.mockImplementation(() => {
+    throw {
+      [Symbol.toPrimitive]() {
+        throw new Error('hostile');
+      },
+    };
+  });
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+
+  await expect(synchronizer.next()).resolves.toMatchObject({ state: 'terminal_error' });
+});
+
+it('normalizes a revoked proxy without throwing', () => {
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+
+  expect(() => asPollingError(revoked.proxy)).not.toThrow();
+  expect(asPollingError(revoked.proxy).kind).toBe(DataSourceErrorKind.Unknown);
+  expect(() => asStreamingError(revoked.proxy)).not.toThrow();
+  expect(asStreamingError(revoked.proxy).kind).toBe(DataSourceErrorKind.Unknown);
 });

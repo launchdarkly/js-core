@@ -186,15 +186,14 @@ export default class FileDataInitializerFDv2
   }
 
   run(): Promise<internal.FDv2SourceResult> {
-    this._pullInitializer ??= createLegacyInitializer(this);
+    this._pullInitializer ??= createLegacyInitializer(this, this._logger);
     return this._pullInitializer.run();
   }
 
   close(): void {
-    if (this._pullInitializer) {
-      this._pullInitializer.close();
-    } else {
-      this.stop();
-    }
+    // Always close through the adapter so a close before the first run() is
+    // remembered. A later run() then returns shutdown instead of reading.
+    this._pullInitializer ??= createLegacyInitializer(this, this._logger);
+    this._pullInitializer.close();
   }
 }
