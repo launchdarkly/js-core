@@ -179,4 +179,17 @@ describe('given a one shot initializer', () => {
     expect(lastCall[0]).toBe(subsystem.DataSourceState.Closed);
     expect(lastCall[1]).toBeInstanceOf(LDFlagDeliveryFallbackError);
   });
+
+  it('returns the fetched payload from the pull initializer', async () => {
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, jsonData));
+
+    const result = await initializer.run();
+
+    expect(result).toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'full', state: 'mockState' },
+      fdv1Fallback: false,
+    });
+    initializer.close();
+  });
 });

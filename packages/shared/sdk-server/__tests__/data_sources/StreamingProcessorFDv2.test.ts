@@ -569,6 +569,30 @@ describe('given a stream processor with mock event source', () => {
     expect(si.durationMillis).toBeGreaterThanOrEqual(0);
   });
 
+  it('returns a stream payload through the pull synchronizer', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+    simulateOpen();
+    simulateEvents();
+
+    const result = await pending;
+
+    expect(result).toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'full', state: 'mockState' },
+    });
+  });
+
   describe.each([400, 408, 429, 500, 503])('given recoverable http errors', (status) => {
     it(`continues retrying after error: ${status}`, () => {
       const startTime = Date.now();
