@@ -1,4 +1,5 @@
 import {
+  Compression,
   Crypto,
   Encoding,
   Info,
@@ -10,6 +11,7 @@ import {
 } from '@launchdarkly/js-client-sdk-common';
 
 import { BrowserOptions } from '../options';
+import BrowserCompression from './BrowserCompression';
 import BrowserCrypto from './BrowserCrypto';
 import BrowserEncoding from './BrowserEncoding';
 import BrowserInfo from './BrowserInfo';
@@ -18,6 +20,7 @@ import LocalStorage, { isLocalStorageSupported } from './LocalStorage';
 
 export default class BrowserPlatform implements Platform {
   encoding: Encoding = new BrowserEncoding();
+  compression?: Compression;
   info: Info;
   // fileSystem?: Filesystem;
   crypto: Crypto = new BrowserCrypto();
@@ -29,8 +32,12 @@ export default class BrowserPlatform implements Platform {
     options: BrowserOptions,
     storage?: Storage,
     eventSourceFactory?: LDEventSourceFactory,
+    enableEventCompression?: boolean,
   ) {
     this.storage = storage ?? (isLocalStorageSupported() ? new LocalStorage(logger) : undefined);
+    if (enableEventCompression) {
+      this.compression = new BrowserCompression();
+    }
     this.requests = new BrowserRequests(eventSourceFactory);
     this.info = new BrowserInfo(options);
   }
