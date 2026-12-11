@@ -22,4 +22,19 @@ export type LDInternalOptions = {
    * Server - 60s.
    */
   highTimeoutThreshold?: number;
+
+  /**
+   * True when the SDK is configured to compress event payloads. The event sender
+   * compresses the payload, and the transport sends the bytes. The sender compresses
+   * only when the platform provides compression and this option is true.
+   */
+  eventCompressionV2?: boolean;
+
+  /**
+   * True when the SDK runs in a runtime that enforces CORS, such as a browser. A blocked
+   * compressed request then looks like any other transport error, so the event sender
+   * retries without compression. A runtime without CORS leaves this false and retries
+   * with compression.
+   */
+  retryWithoutCompression?: boolean;
 };

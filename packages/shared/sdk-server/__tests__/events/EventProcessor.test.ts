@@ -212,7 +212,7 @@ describe('given an event processor with diagnostics manager', () => {
 
   it('sends initial diagnostic event', () => {
     expect(requestState.requestsMade.length).toEqual(1);
-    expect(JSON.parse(requestState.requestsMade[0].options.body!)).toEqual({
+    expect(JSON.parse(requestState.requestsMade[0].options.body as string)).toEqual({
       configuration: {
         config1: 'test',
       },
@@ -257,7 +257,7 @@ describe('given an event processor with diagnostics manager', () => {
     expect(diag1.url).toContain('/diagnostic');
     expect(diag2.url).toContain('/diagnostic');
 
-    const data = JSON.parse(diag1.options.body!);
+    const data = JSON.parse(diag1.options.body as string);
     expect(data.kind).toEqual('diagnostic');
     expect(data.id).toEqual({
       diagnosticId: '9-ypf7NswGfZ3CN2WpTix',
@@ -270,7 +270,7 @@ describe('given an event processor with diagnostics manager', () => {
     expect(data.deduplicatedUsers).toEqual(0);
     expect(data.eventsInLastBatch).toEqual(0);
 
-    const data2 = JSON.parse(diag2.options.body!);
+    const data2 = JSON.parse(diag2.options.body as string);
     expect(data2.kind).toEqual('diagnostic');
     expect(data2.id).toEqual({
       diagnosticId: '9-ypf7NswGfZ3CN2WpTix',
@@ -296,7 +296,7 @@ describe('given an event processor with diagnostics manager', () => {
 
     const eventMessage = requestState.requestsMade.find((msg) => msg.url.endsWith('/bulk'));
     expect(eventMessage).toBeDefined();
-    const eventMessageData = JSON.parse(eventMessage!.options.body!);
+    const eventMessageData = JSON.parse(eventMessage!.options.body as string);
     expect(eventMessageData).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ kind: 'identify', creationDate: 1000 }),
@@ -309,7 +309,7 @@ describe('given an event processor with diagnostics manager', () => {
       (msg, idx) => idx !== 0 && msg.url.endsWith('/diagnostic'),
     );
     expect(diagnosticMessage).toBeDefined();
-    const diagnosticMessageData = JSON.parse(diagnosticMessage!.options.body!);
+    const diagnosticMessageData = JSON.parse(diagnosticMessage!.options.body as string);
     expect(diagnosticMessageData).toEqual(
       expect.objectContaining({
         kind: 'diagnostic',
@@ -346,7 +346,7 @@ describe('given an event processor with diagnostics manager', () => {
 
     const eventMessage = requestState.requestsMade.find((msg) => msg.url.endsWith('/bulk'));
     expect(eventMessage).toBeDefined();
-    const eventMessageData = JSON.parse(eventMessage!.options.body!);
+    const eventMessageData = JSON.parse(eventMessage!.options.body as string);
     expect(eventMessageData).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ kind: 'custom', creationDate: 1000 }),
@@ -358,7 +358,7 @@ describe('given an event processor with diagnostics manager', () => {
       (msg, idx) => idx !== 0 && msg.url.endsWith('/diagnostic'),
     );
     expect(diagnosticMessage).toBeDefined();
-    const diagnosticMessageData = JSON.parse(diagnosticMessage!.options.body!);
+    const diagnosticMessageData = JSON.parse(diagnosticMessage!.options.body as string);
     expect(diagnosticMessageData).toEqual(
       expect.objectContaining({
         kind: 'diagnostic',

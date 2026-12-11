@@ -150,6 +150,10 @@ export default class ConfigurationImpl implements Configuration {
 
   public readonly userAgentHeaderName: 'user-agent' | 'x-launchdarkly-user-agent';
 
+  public readonly eventCompressionV2: boolean;
+
+  public readonly retryWithoutCompression: boolean;
+
   public readonly hooks: Hook[] = [];
 
   public readonly inspectors: LDInspection[] = [];
@@ -218,6 +222,8 @@ export default class ConfigurationImpl implements Configuration {
 
     this.tags = new ApplicationTags({ application: this.applicationInfo, logger: this.logger });
     this.userAgentHeaderName = internalOptions.userAgentHeaderName ?? 'user-agent';
+    this.eventCompressionV2 = internalOptions.eventCompressionV2 ?? false;
+    this.retryWithoutCompression = internalOptions.retryWithoutCompression ?? false;
     this.trackEventModifier = internalOptions.trackEventModifier ?? ((event) => event);
 
     this.credentialType = internalOptions.credentialType;

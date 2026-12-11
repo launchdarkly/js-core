@@ -1,3 +1,4 @@
+import { Compression } from './Compression';
 import { Crypto } from './Crypto';
 import { Encoding } from './Encoding';
 import { Filesystem } from './Filesystem';
@@ -10,6 +11,13 @@ export interface Platform {
    * The interface for performing encoding operations.
    */
   encoding?: Encoding;
+
+  /**
+   * The interface for compressing request bodies. The platform provides it when the SDK is
+   * configured to compress event payloads. An implementation returns undefined from `gzip`
+   * when compression is not possible at runtime.
+   */
+  compression?: Compression;
 
   /**
    * The interface for getting information about the platform and the execution

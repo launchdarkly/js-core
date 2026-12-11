@@ -238,6 +238,39 @@ describe('given an instance of NodeRequests with enableEventCompression turned o
     expect(serverResult.headers['content-encoding']).toBeUndefined();
     expect(serverResult.body).toEqual('BODY TEXT');
   });
+
+  it('does not compress a Uint8Array body', async () => {
+    await requests.fetch(`http://localhost:${PORT}`, {
+      method: 'POST',
+      body: new TextEncoder().encode('plain-bytes'),
+      compressBodyIfPossible: true,
+    });
+    const serverResult = await promise;
+    expect(serverResult.headers['content-encoding']).toBeUndefined();
+    expect(serverResult.body).toEqual('plain-bytes');
+  });
+
+  it('does not compress a Buffer body', async () => {
+    await requests.fetch(`http://localhost:${PORT}`, {
+      method: 'POST',
+      body: Buffer.from('buffer-bytes'),
+      compressBodyIfPossible: true,
+    });
+    const serverResult = await promise;
+    expect(serverResult.headers['content-encoding']).toBeUndefined();
+    expect(serverResult.body).toEqual('buffer-bytes');
+  });
+
+  it('does not compress an empty string body', async () => {
+    await requests.fetch(`http://localhost:${PORT}`, {
+      method: 'POST',
+      body: '',
+      compressBodyIfPossible: true,
+    });
+    const serverResult = await promise;
+    expect(serverResult.headers['content-encoding']).toBeUndefined();
+    expect(serverResult.body).toEqual('');
+  });
 });
 
 describe('given an instance of NodeRequests with a proxyAgent and proxyOptions both supplied', () => {
