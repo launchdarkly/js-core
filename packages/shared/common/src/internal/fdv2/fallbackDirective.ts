@@ -19,16 +19,18 @@ const DECIMAL_SECONDS_PATTERN = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
 /**
  * Normalizes a fallback TTL expressed in seconds into milliseconds.
  *
- * A TTL is only honored when it falls in the range `(0, 1 hour]`. The value
- * is truncated to whole milliseconds, so a TTL under one millisecond counts
- * as zero. The upper bound applies to the value as given, so a TTL a
- * fraction over one hour is out of range. An absent,
- * unparseable, zero, negative, or too-large TTL is replaced with the default
- * of 1 hour, minus a jitter value drawn uniformly from `[0, half the default]`
- * so that a fleet of SDKs that fell back together does not retry FDv2 in
- * lockstep. A TTL supplied by the server is already jittered by the server, so
- * it is used exactly as given, with its fraction of a second kept to
- * millisecond precision. Fallback is therefore never indefinite.
+ * A server-provided TTL is used as given. An absent, unparseable, zero,
+ * negative, or too-large TTL is replaced with the default of 1 hour, minus a
+ * jitter value drawn uniformly from `[0, half the default]` so that a fleet of
+ * SDKs that fell back together does not retry FDv2 in lockstep. Fallback is
+ * therefore never indefinite.
+ *
+ * Upstream is expected to send a whole number of seconds in `(0, 1 hour]`.
+ * Values outside that range are tolerated and replaced with the default; the
+ * directive itself is unaffected. This function only resolves the TTL. The
+ * layer that applies it owns the actual recovery delay and applies a minimum
+ * of the recovery time, so an accepted small TTL does not recover FDv2
+ * immediately.
  *
  * @param ttlSeconds The TTL carried by the directive, in seconds, or
  *   `undefined` when the directive carried none.
@@ -90,11 +92,9 @@ export function readFallbackDirective(headers: {
   }
 
   const raw = headers.get('x-ld-fd-fallback-ttl');
-  // The whole value must be one decimal number. parseFloat rather than
-  // parseInt, so a value such as "3600.5" reaches the range check intact
-  // instead of being truncated under the one-hour limit. parseFloat alone
-  // would also read the leading "60" of a malformed "60, 120", so the value
-  // is checked against the pattern first.
+  // The whole value must be one decimal number. parseFloat alone would read
+  // the leading "60" of a malformed "60, 120", so the value is checked
+  // against the pattern first.
   const seconds = raw !== null && DECIMAL_SECONDS_PATTERN.test(raw) ? parseFloat(raw) : undefined;
 
   // A missing, unparseable, or out-of-range TTL becomes the jittered default,
