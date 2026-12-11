@@ -2,6 +2,13 @@
 
 All notable changes to `@launchdarkly/js-sdk-common` will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org).
 
+## [2.34.0](https://github.com/launchdarkly/js-core/compare/js-sdk-common-v2.33.0...js-sdk-common-v2.34.0) (2026-12-11)
+
+
+### Features
+
+* Parse the FDv1 fallback TTL in the shared directive parser ([#2273](https://github.com/launchdarkly/js-core/issues/2273)) ([84b50ab](https://github.com/launchdarkly/js-core/commit/84b50abae535d81e9a45b814de2a413bcba257fb))
+
 ## [2.33.0](https://github.com/launchdarkly/js-core/compare/js-sdk-common-v2.32.4...js-sdk-common-v2.33.0) (2026-12-08)
 
 

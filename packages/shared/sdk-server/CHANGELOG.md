@@ -8,6 +8,15 @@ All notable changes to `@launchdarkly/js-server-sdk-common` will be documented i
   * dependencies
     * @launchdarkly/js-sdk-common bumped from 2.3.0 to 2.3.1
 
+## [2.27.2](https://github.com/launchdarkly/js-core/compare/js-server-sdk-common-v2.27.1...js-server-sdk-common-v2.27.2) (2026-12-11)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-sdk-common bumped from 2.33.0 to 2.34.0
+
 ## [2.27.1](https://github.com/launchdarkly/js-core/compare/js-server-sdk-common-v2.27.0...js-server-sdk-common-v2.27.1) (2026-12-08)
 
 

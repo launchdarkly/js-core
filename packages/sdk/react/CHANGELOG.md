@@ -1,5 +1,15 @@
 # Changelog
 
+## [4.2.10](https://github.com/launchdarkly/js-core/compare/react-sdk-v4.2.9...react-sdk-v4.2.10) (2026-12-11)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-client-sdk bumped from 4.14.7 to 4.14.8
+    * @launchdarkly/js-server-sdk-common bumped from 2.27.1 to 2.27.2
+
 ## [4.2.9](https://github.com/launchdarkly/js-core/compare/react-sdk-v4.2.8...react-sdk-v4.2.9) (2026-12-11)
 
 

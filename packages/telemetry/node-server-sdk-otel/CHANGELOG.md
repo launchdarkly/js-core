@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.3.51](https://github.com/launchdarkly/js-core/compare/node-server-sdk-otel-v1.3.50...node-server-sdk-otel-v1.3.51) (2026-12-11)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @launchdarkly/node-server-sdk bumped from 9.17.3 to 9.17.4
+  * peerDependencies
+    * @launchdarkly/node-server-sdk bumped from >=9.11.3 to >=9.17.4
+
 ## [1.3.50](https://github.com/launchdarkly/js-core/compare/node-server-sdk-otel-v1.3.49...node-server-sdk-otel-v1.3.50) (2026-12-08)
 
 

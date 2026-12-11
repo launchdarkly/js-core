@@ -11,8 +11,8 @@
     "test": "playwright test"
   },
   "dependencies": {
-    "@launchdarkly/node-server-sdk": "9.17.3",
-    "@launchdarkly/react-sdk": "4.2.9",
+    "@launchdarkly/node-server-sdk": "9.17.4",
+    "@launchdarkly/react-sdk": "4.2.10",
     "next": "^16",
     "react": "^19",
     "react-dom": "^19"
