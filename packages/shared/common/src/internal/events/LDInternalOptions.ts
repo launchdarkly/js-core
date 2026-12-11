@@ -22,4 +22,11 @@ export type LDInternalOptions = {
    * Server - 60s.
    */
   highTimeoutThreshold?: number;
+
+  /**
+   * True when the SDK is configured to compress event payloads. The event sender
+   * compresses the payload, and the transport sends the bytes. The sender compresses
+   * only when the platform provides compression and this option is true.
+   */
+  eventCompressionV2?: boolean;
 };

@@ -30,6 +30,11 @@ interface BasicConfiguration {
    * Sets the initial reconnect delay for the streaming connection, in seconds.
    */
   streamInitialReconnectDelay?: number;
+
+  /**
+   * True when the SDK is configured to compress event payloads.
+   */
+  eventCompressionV2?: boolean;
 }
 
 /**
@@ -46,6 +51,7 @@ export default class ClientContext implements LDClientContext {
       offline?: boolean;
       serviceEndpoints: ServiceEndpoints;
       tags?: ApplicationTags;
+      eventCompressionV2?: boolean;
     },
     public readonly platform: Platform,
   ) {
@@ -54,6 +60,7 @@ export default class ClientContext implements LDClientContext {
       logger: configuration.logger,
       offline: configuration.offline,
       serviceEndpoints: configuration.serviceEndpoints,
+      eventCompressionV2: configuration.eventCompressionV2,
       sdkKey,
     };
   }

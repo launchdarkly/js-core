@@ -24,7 +24,7 @@ export default class ElectronRequests implements platform.Requests {
     const impl = isSecure ? https : http;
 
     const headers = { ...options.headers };
-    let bodyData: string | Buffer | undefined = options.body;
+    let bodyData: string | Uint8Array | Buffer | undefined = options.body;
 
     // For get requests we are going to automatically support compressed responses.
     // Note this does not affect SSE as the event source is not using this fetch implementation.
@@ -38,7 +38,8 @@ export default class ElectronRequests implements platform.Requests {
       this._enableBodyCompression &&
       !!options.compressBodyIfPossible &&
       options.method?.toLowerCase() === 'post' &&
-      options.body
+      typeof options.body === 'string' &&
+      options.body.length > 0
     ) {
       headers['content-encoding'] = 'gzip';
       bodyData = await gzip(Buffer.from(options.body, 'utf8'));
