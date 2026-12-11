@@ -107,18 +107,14 @@ export default class TestDataSourceFDv2
   }
 
   close(): void {
+    // Always close through the adapter. It remembers the close, so a later
+    // run() or next() returns shutdown, and it stops the source only once.
     if (this._role === 'initializer') {
-      if (this._pullInitializer) {
-        this._pullInitializer.close();
-      } else {
-        this.stop();
-      }
+      this._pullInitializer ??= createLegacyInitializer(this);
+      this._pullInitializer.close();
       return;
     }
-    if (this._pullSynchronizer) {
-      this._pullSynchronizer.close();
-    } else {
-      this.stop();
-    }
+    this._pullSynchronizer ??= createLegacySynchronizer(this, 'testData');
+    this._pullSynchronizer.close();
   }
 }

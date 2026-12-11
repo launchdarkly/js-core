@@ -93,6 +93,7 @@ export function interrupted(
 export function terminalError(
   errorInfo: DataSourceStatusErrorInfo,
   fallback: FallbackDirective = NO_FALLBACK,
+  failureClass: FailureClass = 'unexpected',
 ): StatusResult {
   return {
     type: 'status',
@@ -100,6 +101,10 @@ export function terminalError(
     errorInfo,
     fdv1Fallback: fallback.fdv1Fallback,
     fdv1FallbackTtlMs: fallback.fdv1FallbackTtlMs,
+    // The caller classifies the failure. A terminal error is unexpected unless
+    // the underlying failure was a normal one, such as a malformed body or a
+    // recoverable status that carried a fallback directive.
+    failureClass,
     retryReset: false,
   };
 }

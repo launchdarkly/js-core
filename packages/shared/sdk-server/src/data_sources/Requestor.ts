@@ -1,6 +1,7 @@
 import {
   DataSourceErrorKind,
   getPollingUri,
+  internal,
   LDFlagDeliveryFallbackError,
   LDHeaders,
   LDLogger,
@@ -83,7 +84,7 @@ export default class Requestor implements LDFeatureRequestor {
   }
 
   async requestAllData(
-    cb: (err: any, body: any, headers: any, fallbackToFDv1?: boolean) => void,
+    cb: (err: any, body: any, headers: any, fallbackToFDv1?: boolean, status?: number) => void,
     queryParams: { key: string; value: string }[] = [],
   ) {
     const options: Options = {
@@ -112,15 +113,22 @@ export default class Requestor implements LDFeatureRequestor {
               DataSourceErrorKind.ErrorResponse,
               `Response header indicates to fallback to FDv1.`,
               res.status,
+              internal.readFallbackDirective(res.headers).fdv1FallbackTtlMs,
             )
           : new LDPollingError(
               DataSourceErrorKind.ErrorResponse,
               `Unexpected status code: ${res.status}`,
               res.status,
             );
-        return cb(err, undefined, responseHeaders, fallbackToFDv1);
+        return cb(err, undefined, responseHeaders, fallbackToFDv1, res.status);
       }
-      return cb(undefined, res.status === 304 ? null : body, responseHeaders, fallbackToFDv1);
+      return cb(
+        undefined,
+        res.status === 304 ? null : body,
+        responseHeaders,
+        fallbackToFDv1,
+        res.status,
+      );
     } catch (err) {
       return cb(err, undefined, undefined, false);
     }

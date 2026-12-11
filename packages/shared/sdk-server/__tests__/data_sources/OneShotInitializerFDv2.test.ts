@@ -1,6 +1,6 @@
 import { LDFlagDeliveryFallbackError } from '@launchdarkly/js-sdk-common';
 
-import { LDPollingError, subsystem } from '../../src';
+import { DataSourceErrorKind, LDPollingError, subsystem } from '../../src';
 import OneShotInitializerFDv2 from '../../src/data_sources/OneShotInitializerFDv2';
 import Requestor from '../../src/data_sources/Requestor';
 import TestLogger from '../Logger';
@@ -191,5 +191,47 @@ describe('given a one shot initializer', () => {
       fdv1Fallback: false,
     });
     initializer.close();
+  });
+
+  it('keeps the HTTP status on a fallback error from the requestor', async () => {
+    const error = new LDFlagDeliveryFallbackError(
+      DataSourceErrorKind.ErrorResponse,
+      'fallback',
+      401,
+      60000,
+    );
+    requestor.requestAllData = jest.fn((cb) => cb(error, undefined, {}, true, 401));
+
+    const result = await initializer.run();
+
+    expect(result).toMatchObject({
+      state: 'terminal_error',
+      failureClass: 'unexpected',
+      fdv1Fallback: true,
+      fdv1FallbackTtlMs: 60000,
+      errorInfo: expect.objectContaining({ statusCode: 401, message: 'fallback' }),
+    });
+  });
+
+  it('classifies a statusless failure as a network error', async () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(new Error('ECONNRESET'), undefined, undefined, false),
+    );
+
+    const result = await initializer.run();
+
+    expect(result).toMatchObject({
+      state: 'terminal_error',
+      errorInfo: expect.objectContaining({ kind: DataSourceErrorKind.NetworkError }),
+    });
+  });
+
+  it('returns shutdown when closed before the first run', async () => {
+    requestor.requestAllData = jest.fn();
+
+    initializer.close();
+
+    await expect(initializer.run()).resolves.toMatchObject({ state: 'shutdown' });
+    expect(requestor.requestAllData).not.toHaveBeenCalled();
   });
 });

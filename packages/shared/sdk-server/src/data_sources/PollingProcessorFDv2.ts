@@ -12,7 +12,11 @@ import {
 import { Flag } from '../evaluation/data/Flag';
 import { Segment } from '../evaluation/data/Segment';
 import { FlagsAndSegments, processFlag, processSegment } from '../store/serialization';
-import { createLegacySynchronizer } from './fdv2/LegacySourceAdapter';
+import {
+  asPollingError,
+  createLegacySynchronizer,
+  readFallbackTtlMs,
+} from './fdv2/LegacySourceAdapter';
 import Requestor from './Requestor';
 
 export type PollingErrorHandler = (err: LDPollingError) => void;
@@ -49,6 +53,10 @@ export default class PollingProcessorFDv2
   private _stopped = false;
   private _timeoutHandle: any;
 
+  // True once the pull interface drives this source. Some reports differ
+  // between the two contracts; the callback path must stay unchanged.
+  private _pullMode = false;
+
   private _pullSynchronizer?: internal.Synchronizer;
 
   private _statusCallback?: (status: subsystemCommon.DataSourceState, err?: any) => void;
@@ -79,10 +87,13 @@ export default class PollingProcessorFDv2
 
     const startTime = Date.now();
     this._logger?.debug('Polling LaunchDarkly for feature flag updates');
-    this._requestor.requestAllData((err, body, headers, fallbackToFDv1) => {
+    this._requestor.requestAllData((err, body, headers, fallbackToFDv1, status) => {
       if (this._stopped) {
         return;
       }
+
+      // Preserve the server-directed fallback TTL alongside the fallback flag.
+      const fallbackTtlMs = fallbackToFDv1 ? readFallbackTtlMs(headers) : undefined;
 
       const elapsed = Date.now() - startTime;
       const sleepFor = Math.max(this._pollInterval * 1000 - elapsed, 0);
@@ -99,6 +110,7 @@ export default class PollingProcessorFDv2
                   ? httpErrorMessage(err, 'polling request', 'falling back to FDv1')
                   : `Response header indicates to fallback to FDv1`,
                 err?.status,
+                fallbackTtlMs,
               );
         this._logger?.warn(fallbackErr.message);
         statusCallback(subsystemCommon.DataSourceState.Closed, fallbackErr);
@@ -130,7 +142,14 @@ export default class PollingProcessorFDv2
         // poll interval. If the status has an error, the composite data source stops this
         // processor and starts a new one after its backoff delay. That delay can be shorter than
         // the poll interval.
-        statusCallback(subsystemCommon.DataSourceState.Interrupted);
+        // The pull path needs the error detail to classify the failure. The
+        // callback path must not receive it. The composite data source stops
+        // this processor when an interruption carries an error.
+        if (this._pullMode) {
+          statusCallback(subsystemCommon.DataSourceState.Interrupted, asPollingError(err));
+        } else {
+          statusCallback(subsystemCommon.DataSourceState.Interrupted);
+        }
         this._logger?.warn(message);
         // schedule poll
         this._timeoutHandle = setTimeout(() => {
@@ -143,6 +162,8 @@ export default class PollingProcessorFDv2
 
       if (body) {
         try {
+          // Set when the payload processor reports an error for this response.
+          let payloadFailed = false;
           const payloadProcessor = new internal.PayloadProcessor(
             {
               flag: (flag: Flag) => {
@@ -155,6 +176,7 @@ export default class PollingProcessorFDv2
               },
             },
             (errorKind: DataSourceErrorKind, message: string) => {
+              payloadFailed = true;
               // If a per-event error fires while the fallback directive is in flight, route
               // it through the LDFlagDeliveryFallbackError path so CompositeDataSource still
               // engages FDv1. Otherwise the directive would be lost: the composite's status
@@ -180,12 +202,18 @@ export default class PollingProcessorFDv2
           // object: CompositeDataSource will swap its synchronizer list to FDv1 before
           // resolving the switchToSync transition.
           payloadProcessor.addPayloadListener((payload) => {
-            const data: { initMetadata: any; payload: any; fallbackToFDv1?: boolean } = {
+            const data: {
+              initMetadata: any;
+              payload: any;
+              fallbackToFDv1?: boolean;
+              fdv1FallbackTtlMs?: number;
+            } = {
               initMetadata,
               payload,
             };
             if (fallbackToFDv1) {
               data.fallbackToFDv1 = true;
+              data.fdv1FallbackTtlMs = fallbackTtlMs;
               this._logger?.warn(`Response header indicates to fallback to FDv1`);
             }
             dataCallback(payload.type === 'full' && !!payload.state, data);
@@ -210,7 +238,11 @@ export default class PollingProcessorFDv2
             return;
           }
 
-          statusCallback(subsystemCommon.DataSourceState.Valid);
+          // A payload that failed to process is not a successful poll. Do not
+          // report Valid after the interruption.
+          if (!payloadFailed) {
+            statusCallback(subsystemCommon.DataSourceState.Valid);
+          }
         } catch {
           // We could not parse this JSON. Report the problem and fallthrough to
           // start another poll.
@@ -239,6 +271,21 @@ export default class PollingProcessorFDv2
         // 200/304 with no body but a fallback directive: emit the directive directly.
         emitFallback();
         return;
+      } else if (this._pullMode) {
+        if (status !== undefined && status !== 304) {
+          // A successful response with no body is malformed. It is not a
+          // successful poll and must not count toward a retry reset.
+          statusCallback(
+            subsystemCommon.DataSourceState.Interrupted,
+            new LDPollingError(DataSourceErrorKind.InvalidData, 'Polling response missing body.'),
+          );
+        } else {
+          // An unchanged poll is still a successful poll. The pull path
+          // reports it so an interrupted source can recover and count toward
+          // its reset. A requestor that does not supply a status takes the
+          // same path, which preserves its previous behavior.
+          statusCallback(subsystemCommon.DataSourceState.Valid);
+        }
       }
 
       // schedule poll
@@ -269,15 +316,25 @@ export default class PollingProcessorFDv2
   }
 
   next(): Promise<internal.FDv2SourceResult> {
-    this._pullSynchronizer ??= createLegacySynchronizer(this, 'polling', this._pullSelectorGetter);
+    this._pullMode = true;
+    this._pullSynchronizer ??= createLegacySynchronizer(
+      this,
+      'polling',
+      this._pullSelectorGetter,
+      this._logger,
+    );
     return this._pullSynchronizer.next();
   }
 
   close(): void {
-    if (this._pullSynchronizer) {
-      this._pullSynchronizer.close();
-    } else {
-      this.stop();
-    }
+    // Always close through the adapter so a close before the first next() is
+    // remembered. A later next() then returns shutdown instead of starting.
+    this._pullSynchronizer ??= createLegacySynchronizer(
+      this,
+      'polling',
+      this._pullSelectorGetter,
+      this._logger,
+    );
+    this._pullSynchronizer.close();
   }
 }

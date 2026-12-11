@@ -19,18 +19,44 @@ import {
 import { Flag } from '../evaluation/data/Flag';
 import { Segment } from '../evaluation/data/Segment';
 import { processFlag, processSegment } from '../store/serialization';
-import { createLegacySynchronizer } from './fdv2/LegacySourceAdapter';
+import {
+  asStreamingError,
+  createLegacySynchronizer,
+  readFallbackTtlMs,
+} from './fdv2/LegacySourceAdapter';
+
+/** Normal-tier reconnect ceiling for parse-failure retries. */
+const MAX_NORMAL_RECONNECT_DELAY_MS = 30 * 1000;
+
+/** Jitter subtracted from a parse-failure reconnect delay, up to half of it. */
+const RECONNECT_JITTER_RATIO = 0.5;
+
+/** Healthy streaming time after which the parse-failure backoff starts over. */
+const PARSE_FAILURE_HEALTHY_RESET_MS = 60 * 1000;
 
 export default class StreamingProcessorFDv2
   implements subsystemCommon.DataSource, internal.Synchronizer
 {
   private _pullSynchronizer?: internal.Synchronizer;
 
+  // True once the pull interface drives this source. Some reports differ
+  // between the two contracts; the callback path must stay unchanged.
+  private _pullMode = false;
+
   private readonly _serviceEndpoints: ServiceEndpoints;
   private readonly _headers: { [key: string]: string | string[] };
   private readonly _logger?: LDLogger;
 
   private _eventSource?: EventSource;
+
+  // Pending self-reconnect after a parse failure on the pull path.
+  private _reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // Consecutive parse failures on the pull path. Drives reconnect backoff.
+  private _parseFailureCount = 0;
+
+  // When the current stream last opened. Used to age out the backoff.
+  private _healthySince?: number;
   private _requests: Requests;
   private _connectionAttemptStartTime?: number;
 
@@ -95,6 +121,7 @@ export default class StreamingProcessorFDv2
         DataSourceErrorKind.ErrorResponse,
         `Response header indicates to fallback to FDv1`,
         err.status,
+        readFallbackTtlMs(err.headers),
       );
       statusCallback(subsystemCommon.DataSourceState.Closed, fallbackErr);
       return false;
@@ -113,7 +140,13 @@ export default class StreamingProcessorFDv2
     this._logger?.warn(httpErrorMessage(err, 'streaming request', 'will retry'));
     this._logConnectionResult(false);
     this._logConnectionAttempt();
-    statusCallback(subsystemCommon.DataSourceState.Interrupted);
+    // The pull path needs the error detail to classify the failure. The
+    // callback path must not receive it.
+    if (this._pullMode) {
+      statusCallback(subsystemCommon.DataSourceState.Interrupted, asStreamingError(err));
+    } else {
+      statusCallback(subsystemCommon.DataSourceState.Interrupted);
+    }
     return true;
   }
 
@@ -142,6 +175,7 @@ export default class StreamingProcessorFDv2
     // finish applying the next payload before emitting the fallback signal so evaluations
     // can serve the server-provided data while the FDv1 synchronizer takes over.
     let fallbackRequested = false;
+    let fallbackTtlMs: number | undefined;
 
     const eventSource = this._requests.createEventSource(uri, {
       headers: this._headers,
@@ -171,10 +205,14 @@ export default class StreamingProcessorFDv2
     eventSource.onopen = (e) => {
       this._logger?.info('Opened LaunchDarkly stream connection');
       this._initMetadata = internal.initMetadataFromHeaders(e.headers);
+      // Track healthy operation for the parse-failure backoff reset.
+      this._healthySince = Date.now();
       // The fallback signal is captured here from the connection-open response headers and
       // is honored by the payload listener above once the next payload has been applied.
       if (e.headers?.[`x-ld-fd-fallback`] === `true`) {
         fallbackRequested = true;
+        // Preserve the server-directed fallback TTL alongside the flag.
+        fallbackTtlMs = readFallbackTtlMs(e.headers);
       }
       statusCallback(subsystemCommon.DataSourceState.Valid);
     };
@@ -205,6 +243,8 @@ export default class StreamingProcessorFDv2
           const fallbackErr = new LDFlagDeliveryFallbackError(
             DataSourceErrorKind.ErrorResponse,
             `Response header indicates to fallback to FDv1`,
+            undefined,
+            fallbackTtlMs,
           );
           this._logger?.warn(fallbackErr.message);
           statusCallback(subsystemCommon.DataSourceState.Closed, fallbackErr);
@@ -217,6 +257,66 @@ export default class StreamingProcessorFDv2
 
         // parsing error was encountered, defensively close the data source
         this.stop();
+
+        if (!fallbackRequested && this._pullMode) {
+          // A parse failure is a normal failure. The source retries itself
+          // with a fresh stream instead of stopping permanently. The callback
+          // path leaves that restart to the composite data source.
+          //
+          // Each new event source starts with fresh transport retry state, so
+          // the parse failures carry their own backoff. The delay grows
+          // exponentially from the configured initial delay up to the normal
+          // ceiling, with jitter so a fleet does not reconnect in lockstep.
+          // A stream that stayed healthy for the streaming reset threshold
+          // starts its backoff over. A single applied payload does not reset
+          // it, so an endpoint cannot hold the delay at the initial value by
+          // sending one payload before each malformed event.
+          if (
+            this._healthySince !== undefined &&
+            Date.now() - this._healthySince >= PARSE_FAILURE_HEALTHY_RESET_MS
+          ) {
+            this._parseFailureCount = 0;
+          }
+
+          // Match the transport backoff. The delay is finite and at least
+          // 1ms, even for a misconfigured reconnect option.
+          const configuredMillis = this._streamInitialReconnectDelay * 1000;
+          const baseDelayMillis = Number.isFinite(configuredMillis)
+            ? Math.max(1, configuredMillis)
+            : 1000;
+          const delayMillis = Math.min(
+            baseDelayMillis * 2 ** this._parseFailureCount,
+            MAX_NORMAL_RECONNECT_DELAY_MS,
+          );
+          this._parseFailureCount += 1;
+          const waitMillis =
+            delayMillis - Math.trunc(Math.random() * RECONNECT_JITTER_RATIO * delayMillis);
+          this._reconnectTimer = setTimeout(() => {
+            this._reconnectTimer = undefined;
+            try {
+              this.start(dataCallback, statusCallback, selectorGetter);
+            } catch (reconnectError) {
+              // A failed restart must not escape the timer. Report a terminal
+              // result so the pull consumer learns the source stopped.
+              const message =
+                reconnectError instanceof Error ? reconnectError.message : 'unknown error';
+              this._logger?.error(`Failed to restart the stream: ${message}`);
+              try {
+                // Close a stream that was only partially started.
+                this.stop();
+              } finally {
+                // The terminal result must be reported even if stopping fails.
+                statusCallback(
+                  subsystemCommon.DataSourceState.Closed,
+                  new LDStreamingError(
+                    DataSourceErrorKind.Unknown,
+                    `Failed to restart the stream: ${message}`,
+                  ),
+                );
+              }
+            }
+          }, waitMillis);
+        }
       },
       this._logger,
     );
@@ -230,12 +330,18 @@ export default class StreamingProcessorFDv2
       // switchToSync transition. A separate status callback after the data callback would
       // be silently dropped because the basis-during-init auto-transition disables the
       // composite's callback handler.
-      const data: { initMetadata: any; payload: any; fallbackToFDv1?: boolean } = {
+      const data: {
+        initMetadata: any;
+        payload: any;
+        fallbackToFDv1?: boolean;
+        fdv1FallbackTtlMs?: number;
+      } = {
         initMetadata: this._initMetadata,
         payload,
       };
       if (fallbackRequested) {
         data.fallbackToFDv1 = true;
+        data.fdv1FallbackTtlMs = fallbackTtlMs;
         this._logger?.warn(`Response header indicates to fallback to FDv1`);
       }
       dataCallback(payload.type === 'full' && !!payload.state, data);
@@ -248,24 +354,34 @@ export default class StreamingProcessorFDv2
   }
 
   stop() {
+    if (this._reconnectTimer !== undefined) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = undefined;
+    }
     this._eventSource?.close();
     this._eventSource = undefined;
   }
 
   next(): Promise<internal.FDv2SourceResult> {
+    this._pullMode = true;
     this._pullSynchronizer ??= createLegacySynchronizer(
       this,
       'streaming',
       this._pullSelectorGetter,
+      this._logger,
     );
     return this._pullSynchronizer.next();
   }
 
   close() {
-    if (this._pullSynchronizer) {
-      this._pullSynchronizer.close();
-    } else {
-      this.stop();
-    }
+    // Always close through the adapter so a close before the first next() is
+    // remembered. A later next() then returns shutdown instead of starting.
+    this._pullSynchronizer ??= createLegacySynchronizer(
+      this,
+      'streaming',
+      this._pullSelectorGetter,
+      this._logger,
+    );
+    this._pullSynchronizer.close();
   }
 }
