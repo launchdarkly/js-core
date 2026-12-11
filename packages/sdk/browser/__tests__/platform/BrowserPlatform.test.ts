@@ -103,3 +103,23 @@ it('uses the provided event source factory override', () => {
     headers: true,
   });
 });
+
+describe('given event compression is enabled', () => {
+  it('provides a compression capability when the option is enabled', () => {
+    const platform = new BrowserPlatform(logger, {}, undefined, undefined, true);
+
+    expect(platform.compression).toBeDefined();
+  });
+
+  it('has no compression capability by default', () => {
+    const platform = new BrowserPlatform(logger, {});
+
+    expect(platform.compression).toBeUndefined();
+  });
+
+  it('has no compression capability when the option is disabled', () => {
+    const platform = new BrowserPlatform(logger, {}, undefined, undefined, false);
+
+    expect(platform.compression).toBeUndefined();
+  });
+});
