@@ -4,7 +4,7 @@
   "private": true,
   "dependencies": {
     "@launchdarkly/node-server-sdk": "9.17.3",
-    "@launchdarkly/react-sdk": "4.2.8",
+    "@launchdarkly/react-sdk": "4.2.9",
     "ejs": "^5.0.2",
     "express": "^5.2.1",
     "react": "^19",

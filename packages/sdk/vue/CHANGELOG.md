@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.0.16](https://github.com/launchdarkly/js-core/compare/vue-client-sdk-v3.0.15...vue-client-sdk-v3.0.16) (2026-12-11)
+
+
+### Bug Fixes
+
+* **docs:** Remove experimental notices from FDv2 data system APIs ([#2280](https://github.com/launchdarkly/js-core/issues/2280)) ([5626159](https://github.com/launchdarkly/js-core/commit/56261592b419d346f885d39d5e746fadc0f6382f))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-client-sdk bumped from 4.14.6 to 4.14.7
+
 ## [3.0.15](https://github.com/launchdarkly/js-core/compare/vue-client-sdk-v3.0.14...vue-client-sdk-v3.0.15) (2026-12-08)
 
 
