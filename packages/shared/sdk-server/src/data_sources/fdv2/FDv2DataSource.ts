@@ -6,6 +6,7 @@ import {
   CONDITION_CHECK_INTERVAL_MS,
   createCancelableDelay,
   createConditionTracker,
+  RECOVERY_TIMEOUT_MS,
 } from './Conditions';
 import type { CancelableDelay, ConditionConfig } from './Conditions';
 import { createSourceManager } from './SourceManager';
@@ -131,7 +132,19 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   }
 
   function scheduleFdv2Recovery(result: FDv2SourceResult): void {
-    const ttlMs = result.fdv1FallbackTtlMs ?? internal.resolveFallbackTtlMs(undefined);
+    const supplied = result.fdv1FallbackTtlMs;
+    const resolvedTtlMs =
+      supplied !== undefined && supplied > 0 && supplied <= internal.DEFAULT_FDV1_FALLBACK_TTL_MS
+        ? supplied
+        : internal.resolveFallbackTtlMs(undefined, config.random);
+    // The shared parser preserves shorter valid server TTLs. A directed
+    // fallback must last at least as long as the recovery condition, but
+    // never longer than the one-hour maximum.
+    const recoveryTimeoutMs = config.conditions?.recoveryTimeoutMs ?? RECOVERY_TIMEOUT_MS;
+    const ttlMs = Math.min(
+      Math.max(resolvedTtlMs, recoveryTimeoutMs),
+      internal.DEFAULT_FDV1_FALLBACK_TTL_MS,
+    );
     recoveryTimer.schedule(ttlMs);
     recoveryDeadline = now() + ttlMs;
     logger?.info(`FDv2 retry scheduled in ${Math.round(ttlMs / 1000)}s.`);
