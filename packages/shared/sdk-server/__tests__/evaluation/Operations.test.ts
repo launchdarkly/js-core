@@ -89,6 +89,13 @@ describe.each([
   ['semVerGreaterThan', '2.0.0-rc.1', '2.0.0-rc.0', true],
   ['semVerLessThan', '2.0.1', 'xbad%ver', false],
   ['semVerGreaterThan', '2.0.1', 'xbad%ver', false],
+  ['semVerEqual', '1.2.3\n', '1.2.3', false], // disallow trailing newline
+  ['semVerEqual', '1.2.3', '1.2.3\n', false],
+  ['semVerEqual', ' 1.2.3', '1.2.3', false], // disallow leading whitespace
+  ['semVerEqual', '1.2\n', '1.2.0', false],
+  ['semVerEqual', '1.2.3-rc1\t', '1.2.3-rc1', false],
+  ['semVerEqual', '\u0661.\u0662.\u0663', '1.2.3', false], // disallow non-ASCII digits
+  ['semVerLessThan', '99999999999999999999999.0.0', '1.0.0', false],
 ])('given operations and parameters', (operator, a, b, expected) => {
   it(`Operator ${operator} with ${a} and ${b} should be ${expected}`, () => {
     expect(Operators.is(operator)).toBeTruthy();

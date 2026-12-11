@@ -14,7 +14,8 @@ const VERSION_COMPONENTS_REGEX = /^\d+(\.\d+)?(\.\d+)?/;
 
 function parseSemver(input: any): SemVer | null {
   // A leading 'v' is not supported by the standard, but may be by the semver library.
-  if (TypeValidators.String.is(input) && !input.startsWith('v')) {
+  // The semver library also trims whitespace, but the standard does not allow whitespace.
+  if (TypeValidators.String.is(input) && !input.startsWith('v') && input.trim() === input) {
     // If the input is able to be parsed, then return that.
     const parsed = parse(input);
     if (parsed) {
