@@ -1,10 +1,10 @@
-import { Info, PlatformData, SdkData } from '../../../src/api';
+import { Compression, Info, PlatformData, SdkData } from '../../../src/api';
 import { LDDeliveryStatus, LDEventSenderResult, LDEventType } from '../../../src/api/subsystem';
 import EventSender from '../../../src/internal/events/EventSender';
 import { ApplicationTags, ClientContext } from '../../../src/options';
 import { createBasicPlatform } from '../../createBasicPlatform';
 
-let mockPlatform: ReturnType<typeof createBasicPlatform>;
+let mockPlatform: ReturnType<typeof createBasicPlatform> & { compression?: Compression };
 
 function runWithTimers<T>(fn: () => Promise<T>) {
   const promise = fn();
@@ -192,48 +192,17 @@ describe('given an event sender', () => {
     );
   });
 
-  it('does not request keepalive when the body is over the browser limit', async () => {
-    const largeEvent = { eventId: 'x'.repeat(64 * 1024) };
-    await runWithTimers(() => eventSender.sendEventData(LDEventType.AnalyticsEvents, largeEvent));
+  it.each([
+    [true, 64 * 1024 - 1],
+    [true, 64 * 1024],
+    [false, 64 * 1024 + 1],
+  ])('sets keepalive to %s for a plaintext body of %i code units', async (expected, size) => {
+    const event = { eventId: 'x'.repeat(size - JSON.stringify({ eventId: '' }).length) };
+    expect(JSON.stringify(event).length).toBe(size);
 
-    expect(mockFetch).toHaveBeenLastCalledWith(
-      `${basicConfig.serviceEndpoints.events}/bulk`,
-      expect.objectContaining({ keepalive: false }),
-    );
-  });
-
-  it('requests keepalive for a body just under the limit', async () => {
-    // The JSON wrapper adds a few bytes, so stay inside the limit.
-    const event = { eventId: 'x'.repeat(63 * 1024) };
     await runWithTimers(() => eventSender.sendEventData(LDEventType.AnalyticsEvents, event));
 
-    expect(mockFetch).toHaveBeenLastCalledWith(
-      `${basicConfig.serviceEndpoints.events}/bulk`,
-      expect.objectContaining({ keepalive: true }),
-    );
-  });
-
-  it('requests keepalive for a body exactly at the limit', async () => {
-    // The JSON wrapper around the value adds 14 code units.
-    const event = { eventId: 'x'.repeat(64 * 1024 - 14) };
-    expect(JSON.stringify(event).length).toBe(64 * 1024);
-    await runWithTimers(() => eventSender.sendEventData(LDEventType.AnalyticsEvents, event));
-
-    expect(mockFetch).toHaveBeenLastCalledWith(
-      `${basicConfig.serviceEndpoints.events}/bulk`,
-      expect.objectContaining({ keepalive: true }),
-    );
-  });
-
-  it('does not request keepalive for a body one code unit over the limit', async () => {
-    const event = { eventId: 'x'.repeat(64 * 1024 - 13) };
-    expect(JSON.stringify(event).length).toBe(64 * 1024 + 1);
-    await runWithTimers(() => eventSender.sendEventData(LDEventType.AnalyticsEvents, event));
-
-    expect(mockFetch).toHaveBeenLastCalledWith(
-      `${basicConfig.serviceEndpoints.events}/bulk`,
-      expect.objectContaining({ keepalive: false }),
-    );
+    expect(mockFetch.mock.calls[mockFetch.mock.calls.length - 1][1].keepalive).toBe(expected);
   });
 
   it('retries without keepalive', async () => {
@@ -293,6 +262,30 @@ describe('given an event sender', () => {
     );
   });
 
+  it('retries a failed diagnostic post on the diagnostic URI', async () => {
+    mockFetch = jest
+      .fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue({ headers: { get: mockHeadersGet }, status: 200 });
+    mockPlatform.requests.fetch = mockFetch;
+    const { status } = await runWithTimers(() =>
+      eventSender.sendEventData(LDEventType.DiagnosticEvent, testEventData2),
+    );
+
+    expect(status).toEqual(LDDeliveryStatus.Succeeded);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
+      `${basicConfig.serviceEndpoints.events}/diagnostic`,
+      expect.anything(),
+    );
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      2,
+      `${basicConfig.serviceEndpoints.events}/diagnostic`,
+      expect.anything(),
+    );
+  });
+
   describe.each([400, 408, 429, 503])('given recoverable errors', (responseStatusCode) => {
     beforeEach(async () => {
       setupMockFetch(responseStatusCode);
@@ -349,5 +342,155 @@ describe('given an event sender', () => {
       expect(error.name).toEqual('LaunchDarklyUnexpectedResponseError');
       expect(error.message).toEqual(errorMessage);
     });
+  });
+});
+
+describe('given a platform with compression', () => {
+  let mockFetch: jest.Mock;
+  let mockHeadersGet: jest.Mock;
+
+  beforeAll(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2023-08-10'));
+  });
+
+  afterAll(() => {
+    jest.useRealTimers();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockHeadersGet = jest.fn((key) => (key === 'date' ? new Date() : undefined));
+    mockFetch = jest.fn().mockResolvedValue({ headers: { get: mockHeadersGet }, status: 200 });
+    mockPlatform = createBasicPlatform();
+    mockPlatform.requests.fetch = mockFetch;
+    mockPlatform.crypto.randomUUID = jest.fn(() => '1');
+  });
+
+  function makeSender(enableCompression = true) {
+    return new EventSender(
+      new ClientContext(
+        'sdk-key',
+        { ...basicConfig, eventCompressionV2: enableCompression },
+        { ...mockPlatform, info },
+      ),
+      {
+        authorization: 'sdk-key',
+        'user-agent': 'TestUserAgent/2.0.2',
+        'x-launchdarkly-tags': 'application-id/testApplication1 application-version/1.0.0',
+        'x-launchdarkly-wrapper': 'Rapper/1.2.3',
+      },
+    );
+  }
+
+  it('sends the compressed body with the content-encoding header', async () => {
+    const compressed = new Uint8Array([1, 2, 3]);
+    const gzip = jest.fn().mockResolvedValue(compressed);
+    mockPlatform.compression = { gzip };
+    const sender = makeSender();
+
+    await runWithTimers(() => sender.sendEventData(LDEventType.AnalyticsEvents, testEventData1));
+
+    expect(gzip).toHaveBeenCalledWith(JSON.stringify(testEventData1));
+    expect(mockFetch).toHaveBeenCalledWith(
+      `${basicConfig.serviceEndpoints.events}/bulk`,
+      expect.objectContaining({
+        body: compressed,
+        compressBodyIfPossible: false,
+        headers: expect.objectContaining({ 'content-encoding': 'gzip' }),
+      }),
+    );
+  });
+
+  it('does not compress when the option is not enabled', async () => {
+    const gzip = jest.fn().mockResolvedValue(new Uint8Array([1, 2, 3]));
+    mockPlatform.compression = { gzip };
+    const sender = makeSender(false);
+
+    await runWithTimers(() => sender.sendEventData(LDEventType.AnalyticsEvents, testEventData1));
+
+    expect(gzip).not.toHaveBeenCalled();
+    expect(mockFetch.mock.calls[0][1].body).toBe(JSON.stringify(testEventData1));
+    expect(mockFetch.mock.calls[0][1].headers).not.toHaveProperty('content-encoding');
+  });
+
+  it('sends the body uncompressed when compression returns undefined', async () => {
+    mockPlatform.compression = { gzip: jest.fn().mockResolvedValue(undefined) };
+    const sender = makeSender();
+
+    await runWithTimers(() => sender.sendEventData(LDEventType.AnalyticsEvents, testEventData1));
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      `${basicConfig.serviceEndpoints.events}/bulk`,
+      expect.objectContaining({
+        body: JSON.stringify(testEventData1),
+        compressBodyIfPossible: true,
+      }),
+    );
+    expect(mockFetch.mock.calls[0][1].headers).not.toHaveProperty('content-encoding');
+  });
+
+  it('sends the body uncompressed when compression rejects', async () => {
+    mockPlatform.compression = { gzip: jest.fn().mockRejectedValue(new Error('no gzip')) };
+    const sender = makeSender();
+
+    await runWithTimers(() => sender.sendEventData(LDEventType.AnalyticsEvents, testEventData1));
+
+    expect(mockFetch.mock.calls[0][1].body).toBe(JSON.stringify(testEventData1));
+    expect(mockFetch.mock.calls[0][1].headers).not.toHaveProperty('content-encoding');
+  });
+
+  it('sends the body uncompressed when compression throws synchronously', async () => {
+    mockPlatform.compression = {
+      gzip: jest.fn(() => {
+        throw new Error('no gzip');
+      }),
+    };
+    const sender = makeSender();
+
+    await runWithTimers(() => sender.sendEventData(LDEventType.AnalyticsEvents, testEventData1));
+
+    expect(mockFetch.mock.calls[0][1].body).toBe(JSON.stringify(testEventData1));
+    expect(mockFetch.mock.calls[0][1].headers).not.toHaveProperty('content-encoding');
+  });
+
+  it('sends a plaintext retry after a failed compressed first attempt', async () => {
+    mockFetch = jest
+      .fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue({ headers: { get: mockHeadersGet }, status: 200 });
+    mockPlatform.requests.fetch = mockFetch;
+    const compressed = new Uint8Array([1, 2, 3]);
+    const gzip = jest.fn().mockResolvedValue(compressed);
+    mockPlatform.compression = { gzip };
+    const sender = makeSender();
+
+    const { status } = await runWithTimers(() =>
+      sender.sendEventData(LDEventType.AnalyticsEvents, testEventData1),
+    );
+
+    expect(status).toEqual(LDDeliveryStatus.Succeeded);
+    expect(gzip).toHaveBeenCalledTimes(1);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch.mock.calls[0][1].body).toBe(compressed);
+    expect(mockFetch.mock.calls[0][1].headers['content-encoding']).toBe('gzip');
+    expect(mockFetch.mock.calls[1][1].body).toBe(JSON.stringify(testEventData1));
+    expect(mockFetch.mock.calls[1][1].headers).not.toHaveProperty('content-encoding');
+    expect(mockFetch.mock.calls[1][1].headers['x-launchdarkly-payload-id']).toBe(
+      mockFetch.mock.calls[0][1].headers['x-launchdarkly-payload-id'],
+    );
+  });
+
+  it.each([
+    [true, 64 * 1024 - 1],
+    [true, 64 * 1024],
+    [false, 64 * 1024 + 1],
+  ])('sets keepalive to %s for a compressed body of %i bytes', async (expected, size) => {
+    mockPlatform.compression = { gzip: jest.fn().mockResolvedValue(new Uint8Array(size)) };
+    const sender = makeSender();
+
+    await runWithTimers(() => sender.sendEventData(LDEventType.AnalyticsEvents, testEventData1));
+
+    expect(mockFetch.mock.calls[0][1].keepalive).toBe(expected);
   });
 });

@@ -1,4 +1,4 @@
-import { Crypto, Requests } from '../../api';
+import { Compression, Crypto, Requests } from '../../api';
 import {
   LDDeliveryStatus,
   LDEventSender,
@@ -14,9 +14,11 @@ import { ClientContext, getEventsUri } from '../../options';
 import { httpErrorMessage, LDHeaders, sleep } from '../../utils';
 
 /**
- * The Fetch Standard caps the total body size of in-flight keepalive requests at 64 KiB. The
- * body length is in UTF-16 code units, and each code unit is at least one byte, so a body over
- * this length is always over the cap. A shorter body with non-ASCII text can still be over it.
+ * The Fetch standard caps the total body size of in-flight keepalive requests at 64 KiB. The
+ * limit is shared by all code on the page, so the SDK cannot know how much of it remains. A
+ * body over the limit alone can never fit, so it is sent without keepalive on the first
+ * attempt. A string body is measured in UTF-16 code units, which is a lower bound on its
+ * UTF-8 byte length. A compressed body is measured in bytes.
  */
 const KEEPALIVE_BODY_LIMIT = 64 * 1024;
 
@@ -28,13 +30,15 @@ export default class EventSender implements LDEventSender {
   private _diagnosticEventsUri: string;
   private _eventsUri: string;
   private _requests: Requests;
+  private _compression?: Compression;
+  private _eventCompressionV2: boolean;
 
   constructor(clientContext: ClientContext, baseHeaders: LDHeaders) {
     const { basicConfiguration, platform } = clientContext;
     const {
       serviceEndpoints: { analyticsEventPath, diagnosticEventPath },
     } = basicConfiguration;
-    const { crypto, requests } = platform;
+    const { compression, crypto, requests } = platform;
 
     this._defaultHeaders = { ...baseHeaders };
     this._eventsUri = getEventsUri(basicConfiguration.serviceEndpoints, analyticsEventPath, []);
@@ -45,6 +49,8 @@ export default class EventSender implements LDEventSender {
     );
     this._requests = requests;
     this._crypto = crypto;
+    this._compression = compression;
+    this._eventCompressionV2 = basicConfiguration.eventCompressionV2 ?? false;
   }
 
   private async _tryPostingEvents(
@@ -68,17 +74,33 @@ export default class EventSender implements LDEventSender {
     }
     let error;
     try {
-      const body = JSON.stringify(events);
+      const json = JSON.stringify(events);
+      let body: string | Uint8Array = json;
+      let compressBodyIfPossible = true;
+      // Compress only the first attempt. A browser blocks a compressed request when the
+      // endpoint does not allow the content-encoding header in CORS. The retry sends the
+      // plain body, so that case still delivers.
+      if (canRetry && this._compression && this._eventCompressionV2) {
+        try {
+          const compressed = await this._compression.gzip(json);
+          if (compressed) {
+            body = compressed;
+            compressBodyIfPossible = false;
+            headers['content-encoding'] = 'gzip';
+          }
+        } catch {
+          // A failed compression sends the body uncompressed.
+        }
+      }
+      const bodySize = typeof body === 'string' ? body.length : body.byteLength;
       const { status, headers: resHeaders } = await this._requests.fetch(uri, {
         headers,
         body,
-        compressBodyIfPossible: true,
+        compressBodyIfPossible,
         method: 'POST',
         // When sending events from browser environments the request should be completed even
-        // if the user is navigating away from the page. A browser rejects a keepalive request
-        // with a large body, so a large body is sent without it. The retry is the last attempt,
-        // so it never asks for keepalive. This lets a body the length check missed get through.
-        keepalive: canRetry && body.length <= KEEPALIVE_BODY_LIMIT,
+        // if the user is navigating away from the page.
+        keepalive: canRetry && bodySize <= KEEPALIVE_BODY_LIMIT,
       });
 
       const serverDate = Date.parse(resHeaders.get('date') || '');

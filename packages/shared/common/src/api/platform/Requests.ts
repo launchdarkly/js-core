@@ -143,10 +143,11 @@ export type AbortSignalLike = typeof globalThis extends { AbortSignal: { prototy
 export interface Options {
   headers?: Record<string, string>;
   method?: string;
-  body?: string;
+  body?: string | Uint8Array;
   /**
    * Gzip compress the post body only if the underlying SDK framework supports it
-   * and the config option enableEventCompression is set to true.
+   * and the config option enableEventCompression is set to true. An SDK that
+   * compresses through {@link Platform.compression} does this before the request.
    */
   compressBodyIfPossible?: boolean;
   timeout?: number;
