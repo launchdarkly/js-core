@@ -1,6 +1,7 @@
 import type { LDLogger } from '../../api';
 import type { Initializer, InitializerFactory } from './Initializer';
 import { failoverDelayMs, parkDelayMs } from './Retry';
+import { MAX_SERVER_DIRECTED_DELAY_MS } from './serverDirectedDelay';
 import type { Synchronizer } from './Synchronizer';
 import type { SynchronizerSlot } from './SynchronizerSlot';
 
@@ -18,8 +19,12 @@ export interface SourceManager {
   getNextInitializer(): Initializer | undefined;
   getNextSynchronizer(): Synchronizer | undefined;
   selectPreferredSynchronizer(): Synchronizer | undefined;
-  /** Parks the current synchronizer and returns the applied delay in ms. */
-  parkCurrentSynchronizer(): number;
+  /**
+   * Parks the current synchronizer and returns the applied delay in ms. A
+   * server-directed delay extends the park when the park delay is shorter. It
+   * never shortens the park.
+   */
+  parkCurrentSynchronizer(serverDirectedDelayMs?: number): number;
   resetCurrentParkCount(): void;
   earliestUnpark(): number | undefined;
   failoverDelay(): number;
@@ -166,13 +171,18 @@ export function createSourceManager(
       return getNextSynchronizer();
     },
 
-    parkCurrentSynchronizer(): number {
+    parkCurrentSynchronizer(serverDirectedDelayMs?: number): number {
       const slot = slots[currentIndex];
       if (!slot) {
         throw new Error('No current synchronizer to park.');
       }
       slot.parkCount = (slot.parkCount ?? 0) + 1;
-      const delayMs = parkDelayMs(slot.parkCount, random);
+      const parkDelay = parkDelayMs(slot.parkCount, random);
+      const directedDelay = Math.min(
+        Math.max(serverDirectedDelayMs ?? 0, 0),
+        MAX_SERVER_DIRECTED_DELAY_MS,
+      );
+      const delayMs = Math.max(parkDelay, directedDelay);
       slot.parkedUntil = now() + delayMs;
       return delayMs;
     },

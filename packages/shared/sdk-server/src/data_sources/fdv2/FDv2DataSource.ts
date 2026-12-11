@@ -214,10 +214,14 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   }
 
   function scheduleFdv2Recovery(result: FDv2SourceResult): void {
-    const ttlMs = result.fdv1FallbackTtlMs ?? internal.resolveFallbackTtlMs(undefined);
-    recoveryTimer.schedule(ttlMs);
-    recoveryDeadline = now() + ttlMs;
-    logger?.info(`FDv2 retry scheduled in ${Math.round(ttlMs / 1000)}s.`);
+    const supplied = result.fdv1FallbackTtlMs;
+    const resolvedTtlMs =
+      supplied !== undefined && supplied > 0 && supplied <= internal.DEFAULT_FDV1_FALLBACK_TTL_MS
+        ? supplied
+        : internal.resolveFallbackTtlMs(undefined, config.random);
+    recoveryTimer.schedule(resolvedTtlMs);
+    recoveryDeadline = now() + resolvedTtlMs;
+    logger?.info(`FDv2 retry scheduled in ${Math.round(resolvedTtlMs / 1000)}s.`);
   }
 
   function applyFdv2Recovery(manager: SourceManager): void {
@@ -256,8 +260,13 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     }
   }
 
-  function parkCurrentSynchronizer(manager: SourceManager, name: string, cause: Error): void {
-    const parkDelay = manager.parkCurrentSynchronizer();
+  function parkCurrentSynchronizer(
+    manager: SourceManager,
+    name: string,
+    cause: Error,
+    serverDirectedDelayMs?: number,
+  ): void {
+    const parkDelay = manager.parkCurrentSynchronizer(serverDirectedDelayMs);
     logger?.warn(
       `Synchronizer '${name}' is backing off for ${Math.round(parkDelay / 1000)}s ` +
         `after an unexpected error (${cause.message}); it will be retried.`,
@@ -648,21 +657,21 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
                 }),
             );
           }
-          // eslint-disable-next-line no-await-in-loop
-          const event = await events.take();
-          if (isStopped(manager)) {
-            break;
-          }
-
           // Subscribe to a scheduled recovery deadline once, by identity. A
           // new schedule call replaces the promise, so an identity change
-          // means a new deadline to watch.
+          // means a new deadline to watch. Subscribe before waiting so a
+          // pending deadline wakes the loop even when no condition timer fires.
           const recoverySource = recoveryTimer.promise;
           if (recoverySource !== recoveryEventSource) {
             recoveryEventSource = recoverySource;
             recoverySource?.then((): void => {
               events.put({ type: 'recovery', source: recoverySource });
             });
+          }
+          // eslint-disable-next-line no-await-in-loop
+          const event = await events.take();
+          if (isStopped(manager)) {
+            break;
           }
 
           if (event.type === 'tick') {
@@ -727,11 +736,15 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             lastReported = reported;
           }
 
+          // Only an unexpected failure parks the source. A shutdown with no
+          // error info is unexpected because the source stopped on its own.
           const unexpected =
             result.type === 'status' &&
             (result.state === 'terminal_error' ||
-              result.state === 'shutdown' ||
-              result.failureClass === 'unexpected');
+              result.failureClass === 'unexpected' ||
+              (result.state === 'shutdown' && result.errorInfo === undefined));
+          const serverDirectedDelay =
+            result.type === 'status' ? result.serverDirectedDelay : undefined;
 
           if (
             unexpected &&
@@ -751,7 +764,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           // source only refreshes the recovery deadline.
           if (result.fdv1Fallback) {
             if (unexpected) {
-              parkCurrentSynchronizer(manager, name, unexpectedCause(result));
+              parkCurrentSynchronizer(manager, name, unexpectedCause(result), serverDirectedDelay);
             }
 
             if (wasFDv1) {
@@ -772,7 +785,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           } else if (unexpected) {
             // An unexpected failure parks the source for a bounded, escalating
             // backoff instead of retiring it permanently.
-            parkCurrentSynchronizer(manager, name, unexpectedCause(result));
+            parkCurrentSynchronizer(manager, name, unexpectedCause(result), serverDirectedDelay);
             failoverAfterPark = !wasFDv1;
             active = false;
           }

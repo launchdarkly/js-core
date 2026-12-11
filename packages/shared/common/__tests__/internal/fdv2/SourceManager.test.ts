@@ -437,6 +437,47 @@ it('parks only the current slot and selects the next eligible slot', () => {
   manager.close();
 });
 
+it('extends a park to a longer server-directed delay', () => {
+  const nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer(600000)).toBe(600000);
+  expect(manager.earliestUnpark()).toBe(600000);
+  manager.close();
+});
+
+it('caps a server-directed park delay at one hour', () => {
+  const manager = createSourceManager(
+    [],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => 0, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer(2 * 60 * 60 * 1000)).toBe(3600000);
+  manager.close();
+});
+
+it('keeps the park delay when the server-directed delay is shorter', () => {
+  const manager = createSourceManager(
+    [],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => 0, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer(1000)).toBe(300000);
+  manager.close();
+});
+
 it('waits for the earliest unpark and reports the unparked source', () => {
   let nowMs = 0;
   const info = jest.fn();

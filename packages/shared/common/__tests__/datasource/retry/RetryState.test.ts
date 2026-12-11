@@ -107,6 +107,7 @@ it('treats a restart as a no-op for a policy without the optional method', () =>
 
 it('accepts a custom implementation without restartHealthyInterval', () => {
   const custom: RetryState = {
+    reset(): void {},
     get nextDelay(): number {
       return 0;
     },

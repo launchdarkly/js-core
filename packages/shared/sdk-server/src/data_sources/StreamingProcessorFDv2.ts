@@ -277,7 +277,7 @@ export default class StreamingProcessorFDv2
     freshRetryState: boolean,
   ) {
     if (freshRetryState) {
-      this._retryState = forStreaming(this._streamInitialReconnectDelayMillis, this._logger);
+      this._retryState.reset();
       this._sseRetryDelayMs = undefined;
     }
     this._started = true;

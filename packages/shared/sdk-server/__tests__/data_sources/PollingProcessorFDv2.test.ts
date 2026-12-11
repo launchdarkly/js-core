@@ -1620,7 +1620,7 @@ describe('given a polling processor with a short poll duration', () => {
     requestor.requestAllData = jest.fn((cb) =>
       cb({ status: 500 }, undefined, { 'x-ld-fd-fallback': 'true', 'retry-after': '7' }, true, {
         fdv1Fallback: true,
-        fdv1FallbackTtlMs: 3600000,
+        fdv1FallbackTtlMs: 60000,
       }),
     );
     processor.start(mockDataCallback, mockStatusCallback);
@@ -1629,7 +1629,7 @@ describe('given a polling processor with a short poll duration', () => {
       2,
       subsystem.DataSourceState.Closed,
       expect.objectContaining({
-        fdv1FallbackTtlMs: expect.any(Number),
+        fdv1FallbackTtlMs: 60000,
         serverDirectedDelay: 7000,
       }),
     );

@@ -587,11 +587,10 @@ export function createLegacySynchronizer(
               if (kind === 'streaming') {
                 // A reset that fell due before the reopen is still reported.
                 // The new connection then starts a new health window.
-                if (retry.resetSatisfied && !resetReported) {
+                if (streamHealthy && retry.resetSatisfied && !resetReported) {
                   queue.put(valid(true));
                 }
-                clearResetTimer();
-                resetReported = false;
+                clearHealthyStreak(ownsRetryState);
               }
               break;
             default:

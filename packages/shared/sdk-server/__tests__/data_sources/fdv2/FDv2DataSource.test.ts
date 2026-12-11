@@ -2,9 +2,21 @@ import { internal, subsystem } from '@launchdarkly/js-sdk-common';
 import type { LDLogger } from '@launchdarkly/js-sdk-common';
 
 import { createFDv2DataSource } from '../../../src/data_sources/fdv2/FDv2DataSource';
+import OneShotInitializerFDv2 from '../../../src/data_sources/OneShotInitializerFDv2';
+import PollingProcessorFDv2 from '../../../src/data_sources/PollingProcessorFDv2';
+import Requestor from '../../../src/data_sources/Requestor';
 import waitFor from '../../waitFor';
 
-const { changeSet, errorInfoFromUnknown, goodbye, interrupted, shutdown, terminalError } = internal;
+const {
+  changeSet,
+  errorInfoFromHttpError,
+  errorInfoFromUnknown,
+  goodbye,
+  interrupted,
+  shutdown,
+  terminalError,
+  valid,
+} = internal;
 type FDv2SourceResult = internal.FDv2SourceResult;
 type InitializerFactory = internal.InitializerFactory;
 type SynchronizerFactory = internal.SynchronizerFactory;
@@ -3265,4 +3277,797 @@ it('closes an initializer constructed after a re-entrant restart', async () => {
   expect(firstClose).toHaveBeenCalledTimes(1);
   source.stop();
   await secondRun;
+});
+
+it('settles the start promise when stop lands during the recovery window', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 600000 };
+  const create = jest
+    .fn()
+    .mockImplementationOnce(() => ({
+      next: jest
+        .fn()
+        .mockResolvedValue(interrupted(errorInfoFromUnknown('use FDv1'), directive, 'normal')),
+      close: jest.fn(),
+    }))
+    .mockImplementation(() => {
+      let resolveRead: ((r: FDv2SourceResult) => void) | undefined;
+      return {
+        next: jest.fn(
+          () =>
+            new Promise<FDv2SourceResult>((resolve) => {
+              resolveRead = resolve;
+            }),
+        ),
+        close: jest.fn(() => {
+          resolveRead?.(shutdown());
+        }),
+      };
+    });
+  const source = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerFactories: [{ name: 'primary', create }],
+    fdv1FallbackSynchronizer: undefined,
+    logger,
+    random: () => 0,
+    now: () => Date.now(),
+  });
+
+  const running = source.start(jest.fn(), jest.fn(), () => undefined);
+  await jest.advanceTimersByTimeAsync(0);
+  source.stop();
+
+  await expect(running).resolves.toBeUndefined();
+  jest.useRealTimers();
+});
+
+it('reports INTERRUPTED and restarts FDv2 after a directive TTL without FDv1', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  const statusCallback = jest.fn();
+  const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 };
+  const create = jest
+    .fn()
+    .mockImplementationOnce(() => ({
+      next: jest
+        .fn()
+        .mockResolvedValue(interrupted(errorInfoFromUnknown('use FDv1'), directive, 'normal')),
+      close: jest.fn(),
+    }))
+    .mockImplementationOnce(() => {
+      let resolveRead: ((r: FDv2SourceResult) => void) | undefined;
+      return {
+        next: jest.fn(
+          () =>
+            new Promise<FDv2SourceResult>((resolve) => {
+              resolveRead = resolve;
+            }),
+        ),
+        close: jest.fn(() => {
+          resolveRead?.(shutdown());
+        }),
+      };
+    });
+  const source = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerFactories: [{ name: 'primary', create }],
+    fdv1FallbackSynchronizer: undefined,
+    conditions: { recoveryTimeoutMs: 30000 },
+    logger,
+    random: () => 0,
+    now: () => Date.now(),
+  });
+
+  const running = source.start(jest.fn(), statusCallback, () => undefined);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(statusCallback).toHaveBeenCalledWith(
+    subsystem.DataSourceState.Interrupted,
+    expect.objectContaining({ message: 'use FDv1' }),
+  );
+  expect(logger.info).toHaveBeenCalledWith('FDv2 retry scheduled in 60s.');
+  await jest.advanceTimersByTimeAsync(60000);
+
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(logger.info).toHaveBeenCalledWith('Fallback TTL elapsed, restarting FDv2 data sources.');
+  expect(statusCallback).not.toHaveBeenCalledWith(
+    subsystem.DataSourceState.Closed,
+    expect.anything(),
+  );
+  source.stop();
+  await running;
+  jest.useRealTimers();
+});
+
+it('honors a directive TTL that is shorter than the recovery time', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 1000 };
+  const create = jest
+    .fn()
+    .mockImplementationOnce(() => ({
+      next: jest
+        .fn()
+        .mockResolvedValue(interrupted(errorInfoFromUnknown('use FDv1'), directive, 'normal')),
+      close: jest.fn(),
+    }))
+    .mockImplementationOnce(() => ({
+      next: jest.fn(() => new Promise<FDv2SourceResult>(() => {})),
+      close: jest.fn(),
+    }));
+  const source = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerFactories: [{ name: 'primary', create }],
+    fdv1FallbackSynchronizer: undefined,
+    logger,
+    random: () => 0,
+    now: () => Date.now(),
+  });
+
+  const running = source.start(jest.fn(), jest.fn(), () => undefined);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(logger.info).toHaveBeenCalledWith('FDv2 retry scheduled in 1s.');
+
+  await jest.advanceTimersByTimeAsync(999);
+  expect(create).toHaveBeenCalledTimes(1);
+
+  await jest.advanceTimersByTimeAsync(1);
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(logger.info).toHaveBeenCalledWith('Fallback TTL elapsed, restarting FDv2 data sources.');
+  source.stop();
+  await running;
+  jest.useRealTimers();
+});
+
+it('uses the default TTL when the directive TTL exceeds one hour', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 2 * 60 * 60 * 1000 };
+  const create = jest
+    .fn()
+    .mockImplementationOnce(() => ({
+      next: jest
+        .fn()
+        .mockResolvedValue(interrupted(errorInfoFromUnknown('use FDv1'), directive, 'normal')),
+      close: jest.fn(),
+    }))
+    .mockImplementationOnce(() => ({
+      next: jest.fn(() => new Promise<FDv2SourceResult>(() => {})),
+      close: jest.fn(),
+    }));
+  const source = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerFactories: [{ name: 'primary', create }],
+    fdv1FallbackSynchronizer: undefined,
+    logger,
+    random: () => 0,
+    now: () => Date.now(),
+  });
+
+  const running = source.start(jest.fn(), jest.fn(), () => undefined);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(logger.info).toHaveBeenCalledWith('FDv2 retry scheduled in 3600s.');
+
+  await jest.advanceTimersByTimeAsync(60 * 60 * 1000 - 1);
+  expect(create).toHaveBeenCalledTimes(1);
+
+  await jest.advanceTimersByTimeAsync(1);
+  expect(create).toHaveBeenCalledTimes(2);
+  source.stop();
+  await running;
+  jest.useRealTimers();
+});
+
+it('stops FDv1 before restarting FDv2 when the TTL elapses', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 };
+  const primaryCreate = jest
+    .fn()
+    .mockImplementationOnce(() => ({
+      next: jest.fn().mockResolvedValue(changeSet(payload, undefined, directive)),
+      close: jest.fn(),
+    }))
+    .mockImplementationOnce(() => {
+      let resolveRead: ((r: FDv2SourceResult) => void) | undefined;
+      return {
+        next: jest.fn(
+          () =>
+            new Promise<FDv2SourceResult>((resolve) => {
+              resolveRead = resolve;
+            }),
+        ),
+        close: jest.fn(() => {
+          resolveRead?.(shutdown());
+        }),
+      };
+    });
+  const fdv1Close = jest.fn();
+  const source = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerFactories: [{ name: 'primary', create: primaryCreate }],
+    fdv1FallbackSynchronizer: {
+      name: 'fdv1',
+      create: () => ({
+        next: jest.fn(() => new Promise<FDv2SourceResult>(() => {})),
+        close: fdv1Close,
+      }),
+    },
+    conditions: { recoveryTimeoutMs: 30000 },
+    logger,
+    now: () => Date.now(),
+  });
+
+  const running = source.start(jest.fn(), jest.fn(), () => undefined);
+  await jest.advanceTimersByTimeAsync(60000);
+
+  expect(primaryCreate).toHaveBeenCalledTimes(2);
+  expect(fdv1Close).toHaveBeenCalled();
+  expect(fdv1Close.mock.invocationCallOrder[0]).toBeLessThan(
+    primaryCreate.mock.invocationCallOrder[1],
+  );
+  source.stop();
+  await running;
+  jest.useRealTimers();
+});
+
+it('replaces the pending TTL when FDv1 reports another directive', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  const firstDirective = { fdv1Fallback: true, fdv1FallbackTtlMs: 30000 };
+  const secondDirective = { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 };
+  const primaryCreate = jest
+    .fn()
+    .mockImplementationOnce(() => ({
+      next: jest.fn().mockResolvedValue(interrupted(undefined, firstDirective, 'normal')),
+      close: jest.fn(),
+    }))
+    .mockImplementation(() => {
+      let resolveRead: ((r: FDv2SourceResult) => void) | undefined;
+      return {
+        next: jest.fn(
+          () =>
+            new Promise<FDv2SourceResult>((resolve) => {
+              resolveRead = resolve;
+            }),
+        ),
+        close: jest.fn(() => {
+          resolveRead?.(shutdown());
+        }),
+      };
+    });
+  const fdv1Create = jest.fn(() => ({
+    next: jest
+      .fn()
+      .mockResolvedValueOnce(valid(false, secondDirective))
+      .mockReturnValueOnce(new Promise<FDv2SourceResult>(() => {})),
+    close: jest.fn(),
+  }));
+  const source = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerFactories: [{ name: 'primary', create: primaryCreate }],
+    fdv1FallbackSynchronizer: { name: 'fdv1', create: fdv1Create },
+    conditions: { recoveryTimeoutMs: 10000 },
+    logger,
+    now: () => Date.now(),
+  });
+
+  const running = source.start(jest.fn(), jest.fn(), () => undefined);
+  await jest.advanceTimersByTimeAsync(30000);
+  expect(primaryCreate).toHaveBeenCalledTimes(1);
+  expect(fdv1Create).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(30000);
+
+  expect(primaryCreate).toHaveBeenCalledTimes(2);
+  expect(fdv1Create).toHaveBeenCalledTimes(1);
+  source.stop();
+  await running;
+  jest.useRealTimers();
+});
+
+it('parks an unexpected directive result without starting another FDv2 source', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 1000 };
+  const create = jest
+    .fn()
+    .mockImplementationOnce(() => ({
+      next: jest
+        .fn()
+        .mockResolvedValue(interrupted(errorInfoFromUnknown('HTTP 401'), directive, 'unexpected')),
+      close: jest.fn(),
+    }))
+    .mockImplementation(() => {
+      let resolveRead: ((r: FDv2SourceResult) => void) | undefined;
+      return {
+        next: jest.fn(
+          () =>
+            new Promise<FDv2SourceResult>((resolve) => {
+              resolveRead = resolve;
+            }),
+        ),
+        close: jest.fn(() => {
+          resolveRead?.(shutdown());
+        }),
+      };
+    });
+  const source = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerFactories: [{ name: 'primary', create }],
+    conditions: { recoveryTimeoutMs: 1000 },
+    logger,
+    random: () => 0,
+    now: () => Date.now(),
+  });
+
+  const running = source.start(jest.fn(), jest.fn(), () => undefined);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(create).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(299000);
+
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(logger.warn).toHaveBeenCalledWith(
+    "Synchronizer 'primary' is backing off for 300s after an unexpected error (HTTP 401); it will be retried.",
+  );
+  source.stop();
+  await running;
+  jest.useRealTimers();
+});
+
+it('parks an unexpected failure for the server-directed delay', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const create = jest
+      .fn()
+      .mockImplementationOnce(() => ({
+        next: jest
+          .fn()
+          .mockResolvedValue(
+            shutdown(errorInfoFromUnknown('HTTP 401'), noFallback, 'unexpected', 600000),
+          ),
+        close: jest.fn(),
+      }))
+      .mockImplementation(() => ({
+        next: jest.fn(() => new Promise<FDv2SourceResult>(() => {})),
+        close: jest.fn(),
+      }));
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [{ name: 'primary', create }],
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Synchronizer 'primary' is backing off for 600s after an unexpected error (HTTP 401); it will be retried.",
+    );
+    await jest.advanceTimersByTimeAsync(599000);
+    expect(create).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(create).toHaveBeenCalledTimes(2);
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('does not park a normal directive result and recovers at the TTL', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 1000 };
+    const create = jest
+      .fn()
+      .mockImplementationOnce(() => ({
+        next: jest
+          .fn()
+          .mockResolvedValue(shutdown(errorInfoFromUnknown('HTTP 500'), directive, 'normal')),
+        close: jest.fn(),
+      }))
+      .mockImplementation(() => ({
+        next: jest.fn(() => new Promise<FDv2SourceResult>(() => {})),
+        close: jest.fn(),
+      }));
+    const onSourceError = jest.fn();
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [{ name: 'primary', create }],
+      conditions: { recoveryTimeoutMs: 1000 },
+      onSourceError,
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('backing off'));
+    expect(onSourceError).not.toHaveBeenCalled();
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('parks an unexpected directive result with a server-directed delay', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 1000 };
+    const create = jest
+      .fn()
+      .mockImplementationOnce(() => ({
+        next: jest
+          .fn()
+          .mockResolvedValue(
+            shutdown(errorInfoFromHttpError(401, 'HTTP 401'), directive, 'unexpected', 600000),
+          ),
+        close: jest.fn(),
+      }))
+      .mockImplementation(() => ({
+        next: jest.fn(() => new Promise<FDv2SourceResult>(() => {})),
+        close: jest.fn(),
+      }));
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [{ name: 'primary', create }],
+      conditions: { recoveryTimeoutMs: 1000 },
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Synchronizer 'primary' is backing off for 600s after an unexpected error (HTTP 401); it will be retried.",
+    );
+    await jest.advanceTimersByTimeAsync(599000);
+
+    expect(create).toHaveBeenCalledTimes(2);
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('unparks FDv1 during directed fallback without starting FDv2 early', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 600000 };
+  const primaryCreate = jest.fn(() => ({
+    next: jest.fn().mockResolvedValue(interrupted(undefined, directive, 'normal')),
+    close: jest.fn(),
+  }));
+  const fdv1Create = jest
+    .fn()
+    .mockImplementationOnce(() => ({
+      next: jest
+        .fn()
+        .mockResolvedValue(
+          interrupted(errorInfoFromUnknown('HTTP 401'), { fdv1Fallback: false }, 'unexpected'),
+        ),
+      close: jest.fn(),
+    }))
+    .mockImplementation(() => {
+      let resolveRead: ((r: FDv2SourceResult) => void) | undefined;
+      return {
+        next: jest.fn(
+          () =>
+            new Promise<FDv2SourceResult>((resolve) => {
+              resolveRead = resolve;
+            }),
+        ),
+        close: jest.fn(() => {
+          resolveRead?.(shutdown());
+        }),
+      };
+    });
+  const source = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerFactories: [{ name: 'primary', create: primaryCreate }],
+    fdv1FallbackSynchronizer: { name: 'fdv1', create: fdv1Create },
+    logger,
+    random: () => 0,
+    now: () => Date.now(),
+  });
+
+  const running = source.start(jest.fn(), jest.fn(), () => undefined);
+  await jest.advanceTimersByTimeAsync(300000);
+
+  expect(fdv1Create).toHaveBeenCalledTimes(2);
+  expect(primaryCreate).toHaveBeenCalledTimes(1);
+  source.stop();
+  await running;
+  jest.useRealTimers();
+});
+
+it('engages FDv1 when the one-shot initializer gets a zero-payload body with a directive', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 };
+  const headers = { 'x-ld-envid': 'envKey' };
+  const requestor = {
+    requestAllData: jest.fn((cb) =>
+      cb(undefined, '{"events":[]}', headers, true, { ...directive }),
+    ),
+  };
+  const dataCallback = jest.fn();
+  const source = createFDv2DataSource({
+    initializerFactories: [
+      {
+        name: 'oneshot',
+        create: () => new OneShotInitializerFDv2(requestor as unknown as Requestor, logger),
+      },
+    ],
+    synchronizerFactories: [pendingSynchronizer('primary')],
+    fdv1FallbackSynchronizer: pendingSynchronizer('fdv1'),
+    logger,
+  });
+
+  const running = source.start(dataCallback, jest.fn(), () => undefined);
+  await jest.advanceTimersByTimeAsync(0);
+
+  // The zero-payload response must not resolve as a plain shutdown that moves on to the
+  // ordinary synchronizers; the directive must engage FDv1 instead.
+  expect(logger.info).toHaveBeenCalledWith("Synchronizer 'fdv1' is starting.");
+  expect(logger.info).not.toHaveBeenCalledWith("Synchronizer 'primary' is starting.");
+  expect(dataCallback).not.toHaveBeenCalled();
+  source.stop();
+  await running;
+  jest.useRealTimers();
+});
+
+it('engages FDv1 when the primary FDv2 poll returns a zero-payload body with a directive', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 };
+  const headers = { 'x-ld-envid': 'envKey' };
+  const requestor = {
+    requestAllData: jest.fn((cb) =>
+      cb(undefined, '{"events":[]}', headers, true, { ...directive }),
+    ),
+  };
+  const primary = new PollingProcessorFDv2(requestor as unknown as Requestor, 30, logger);
+  const source = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerFactories: [{ name: 'primary', create: () => primary }],
+    fdv1FallbackSynchronizer: pendingSynchronizer('fdv1'),
+    logger,
+  });
+
+  const running = source.start(jest.fn(), jest.fn(), () => undefined);
+  await jest.advanceTimersByTimeAsync(0);
+
+  expect(logger.info).toHaveBeenCalledWith("Synchronizer 'fdv1' is starting.");
+  source.stop();
+  await running;
+  jest.useRealTimers();
+});
+
+it('restarts FDv2 at the deadline when recovery settles in the same checkpoint as a tick', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 };
+  const primaryCreate = jest
+    .fn()
+    .mockImplementationOnce(() => ({
+      next: jest.fn().mockResolvedValue(changeSet(payload, undefined, directive)),
+      close: jest.fn(),
+    }))
+    .mockImplementation(() => {
+      let resolveRead: ((r: FDv2SourceResult) => void) | undefined;
+      return {
+        next: jest.fn(
+          () =>
+            new Promise<FDv2SourceResult>((resolve) => {
+              resolveRead = resolve;
+            }),
+        ),
+        close: jest.fn(() => {
+          resolveRead?.(shutdown());
+        }),
+      };
+    });
+  const fdv1Next = jest
+    .fn()
+    .mockResolvedValueOnce(valid(false, directive))
+    .mockReturnValue(new Promise<FDv2SourceResult>(() => {}));
+  const source = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerFactories: [{ name: 'primary', create: primaryCreate }],
+    fdv1FallbackSynchronizer: {
+      name: 'fdv1',
+      create: () => ({ next: fdv1Next, close: jest.fn() }),
+    },
+    conditions: { recoveryTimeoutMs: 30000 },
+    logger,
+    now: () => Date.now(),
+  });
+
+  const running = source.start(jest.fn(), jest.fn(), () => undefined);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(fdv1Next).toHaveBeenCalledTimes(2);
+  expect(logger.info).toHaveBeenCalledWith('FDv2 retry scheduled in 60s.');
+
+  // The condition tick settles first and the recovery timer settles before the
+  // loop's continuation resumes; the recovery deadline must still be honored.
+  jest.advanceTimersByTime(10_000);
+  jest.advanceTimersByTime(50_000);
+  await jest.advanceTimersByTimeAsync(10_000);
+
+  expect(primaryCreate).toHaveBeenCalledTimes(2);
+  expect(logger.info).toHaveBeenCalledWith('Fallback TTL elapsed, restarting FDv2 data sources.');
+  source.stop();
+  await running;
+  jest.useRealTimers();
+});
+
+describe('given the real polling processor as the FDv1 fallback synchronizer', () => {
+  const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 };
+  const headers = { 'x-ld-envid': 'envKey' };
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('keeps polling after a repeated directive on a successful response', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(0);
+    const fdv1Body = JSON.stringify({ flags: { flagA: { version: 456 } }, segments: {} });
+    const requestor = {
+      requestAllData: jest.fn((cb) => cb(undefined, fdv1Body, headers, true, { ...directive })),
+      invalidateETagCache: jest.fn(),
+    };
+    const fdv1Processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      1,
+      logger,
+      true,
+    );
+    const primary: SynchronizerFactory = {
+      name: 'primary',
+      create: () => ({
+        next: jest
+          .fn()
+          .mockResolvedValue(interrupted(errorInfoFromUnknown('use FDv1'), directive, 'normal')),
+        close: jest.fn(),
+      }),
+    };
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [primary],
+      fdv1FallbackSynchronizer: { name: 'fdv1', create: () => fdv1Processor },
+      logger,
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(3000);
+
+    expect(requestor.requestAllData.mock.calls.length).toBeGreaterThanOrEqual(3);
+    source.stop();
+    await running;
+  });
+
+  it('keeps polling after a repeated directive on a recoverable error response', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(0);
+    const requestor = {
+      requestAllData: jest.fn((cb) => cb({ status: 503 }, undefined, headers, true, directive)),
+      invalidateETagCache: jest.fn(),
+    };
+    const fdv1Processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      1,
+      logger,
+      true,
+    );
+    const primary: SynchronizerFactory = {
+      name: 'primary',
+      create: () => ({
+        next: jest
+          .fn()
+          .mockResolvedValue(interrupted(errorInfoFromUnknown('use FDv1'), directive, 'normal')),
+        close: jest.fn(),
+      }),
+    };
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [primary],
+      fdv1FallbackSynchronizer: { name: 'fdv1', create: () => fdv1Processor },
+      logger,
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(3000);
+
+    expect(requestor.requestAllData.mock.calls.length).toBeGreaterThanOrEqual(3);
+    source.stop();
+    await running;
+  });
+
+  it('keeps polling after a repeated directive on an up-to-date (304) response', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(0);
+    const requestor = {
+      requestAllData: jest.fn((cb) => cb(undefined, null, headers, true, { ...directive })),
+      invalidateETagCache: jest.fn(),
+    };
+    const fdv1Processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      1,
+      logger,
+      true,
+    );
+    const primary: SynchronizerFactory = {
+      name: 'primary',
+      create: () => ({
+        next: jest
+          .fn()
+          .mockResolvedValue(interrupted(errorInfoFromUnknown('use FDv1'), directive, 'normal')),
+        close: jest.fn(),
+      }),
+    };
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [primary],
+      fdv1FallbackSynchronizer: { name: 'fdv1', create: () => fdv1Processor },
+      logger,
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(3000);
+
+    expect(requestor.requestAllData.mock.calls.length).toBeGreaterThanOrEqual(3);
+    source.stop();
+    await running;
+  });
+
+  it('keeps polling after a repeated directive on a malformed response body', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(0);
+    const requestor = {
+      requestAllData: jest.fn((cb) => cb(undefined, '{not json', headers, true, { ...directive })),
+      invalidateETagCache: jest.fn(),
+    };
+    const fdv1Processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      1,
+      logger,
+      true,
+    );
+    const primary: SynchronizerFactory = {
+      name: 'primary',
+      create: () => ({
+        next: jest
+          .fn()
+          .mockResolvedValue(interrupted(errorInfoFromUnknown('use FDv1'), directive, 'normal')),
+        close: jest.fn(),
+      }),
+    };
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [primary],
+      fdv1FallbackSynchronizer: { name: 'fdv1', create: () => fdv1Processor },
+      logger,
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(3000);
+
+    expect(requestor.requestAllData.mock.calls.length).toBeGreaterThanOrEqual(3);
+    source.stop();
+    await running;
+  });
 });

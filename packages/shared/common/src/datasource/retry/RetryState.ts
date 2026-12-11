@@ -96,6 +96,12 @@ export interface RetryStateConfig {
  */
 export interface RetryState {
   /**
+   * Restores the initial state: no failures, normal bounds, no healthy
+   * progress, and no server-directed base.
+   */
+  reset(): void;
+
+  /**
    * The wait, in milliseconds, before the next operation, as the last
    * recorded outcome decided it. Reading it has no side effects.
    */
@@ -190,6 +196,16 @@ export function createRetryState(config: RetryStateConfig): RetryState {
   }
 
   return {
+    reset(): void {
+      attempts = 0;
+      extended = false;
+      minDelayMs = normalInitialDelayMs;
+      maxDelayMs = normalCeilingMs;
+      pendingServerDirectedDelayMs = undefined;
+      resetPolicy.noteFailure();
+      nextDelayMs = operatingCadenceMs;
+    },
+
     get nextDelay(): number {
       return nextDelayMs;
     },
