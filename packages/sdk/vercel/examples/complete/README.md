@@ -5,10 +5,6 @@ This example shows how to evaluate feature flags in Vercel's edge runtime using 
 1. Bootstrapping feature flags from the edge runtime and consuming them in the [LaunchDarkly Client-side SDK for React](https://github.com/launchdarkly/react-client-sdk). This is leveraging feature flags in edge-rendered pages while still maintaining the events and ergonomics provided by the React SDK. You can see details in [`app/layout.tsx`](./app/layout.tsx) and [`components/launchdarklyProvider.tsx`](./components/launchdarklyProvider.tsx).
 2. Evaluating feature flags in the [Edge Middleware](https://vercel.com/docs/concepts/functions/edge-middleware). This can be seen in [`middleware.ts`](./middleware.ts).
 
-## Demo
-
-https://hello-vercel-edge.vercel.app/
-
 ## Local development
 
 #### Create a new LaunchDarkly project and flags
