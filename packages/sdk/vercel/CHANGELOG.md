@@ -20,6 +20,13 @@ All notable changes to the LaunchDarkly SDK for Vercel Edge Config will be docum
   * dependencies
     * @launchdarkly/js-server-sdk-common-edge bumped from 2.2.1 to 2.2.2
 
+## [1.3.82](https://github.com/launchdarkly/js-core/compare/vercel-server-sdk-v1.3.81...vercel-server-sdk-v1.3.82) (2026-12-11)
+
+
+### Bug Fixes
+
+* Replace deprecated @vercel/edge-config dependency with @vercel/global-config ([#2267](https://github.com/launchdarkly/js-core/issues/2267)) ([6d3464f](https://github.com/launchdarkly/js-core/commit/6d3464f98e1b2e9e1b6e9d8d781725dc5456863a))
+
 ## [1.3.81](https://github.com/launchdarkly/js-core/compare/vercel-server-sdk-v1.3.80...vercel-server-sdk-v1.3.81) (2026-12-08)
 
 

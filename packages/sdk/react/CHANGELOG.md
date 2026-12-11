@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.2.9](https://github.com/launchdarkly/js-core/compare/react-sdk-v4.2.8...react-sdk-v4.2.9) (2026-12-11)
+
+
+### Bug Fixes
+
+* **docs:** Remove experimental notices from FDv2 data system APIs ([#2280](https://github.com/launchdarkly/js-core/issues/2280)) ([5626159](https://github.com/launchdarkly/js-core/commit/56261592b419d346f885d39d5e746fadc0f6382f))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-client-sdk bumped from 4.14.6 to 4.14.7
+
 ## [4.2.8](https://github.com/launchdarkly/js-core/compare/react-sdk-v4.2.7...react-sdk-v4.2.8) (2026-12-08)
 
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## [10.23.9](https://github.com/launchdarkly/js-core/compare/react-native-client-sdk-v10.23.8...react-native-client-sdk-v10.23.9) (2026-12-11)
+
+
+### Bug Fixes
+
+* **docs:** Remove experimental notices from FDv2 data system APIs ([#2280](https://github.com/launchdarkly/js-core/issues/2280)) ([5626159](https://github.com/launchdarkly/js-core/commit/56261592b419d346f885d39d5e746fadc0f6382f))
+* Prevent identify from hanging when the connection mode changes before the first flags arrive ([#2286](https://github.com/launchdarkly/js-core/issues/2286)) ([1e40c36](https://github.com/launchdarkly/js-core/commit/1e40c36bc09731faa8c6cc0319d3f7c18db212f5))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-client-sdk-common bumped from 1.35.6 to 1.35.7
+
 ## [10.23.8](https://github.com/launchdarkly/js-core/compare/react-native-client-sdk-v10.23.7...react-native-client-sdk-v10.23.8) (2026-12-08)
 
 
