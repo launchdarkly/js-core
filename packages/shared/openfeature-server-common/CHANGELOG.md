@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.2.7](https://github.com/launchdarkly/js-core/compare/openfeature-js-server-common-v2.2.6...openfeature-js-server-common-v2.2.7) (2026-12-11)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-sdk-common bumped from 2.33.0 to 2.34.0
+
 ## [2.2.6](https://github.com/launchdarkly/js-core/compare/openfeature-js-server-common-v2.2.5...openfeature-js-server-common-v2.2.6) (2026-12-08)
 
 

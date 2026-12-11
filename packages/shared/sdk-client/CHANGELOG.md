@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.36.0](https://github.com/launchdarkly/js-core/compare/js-client-sdk-common-v1.35.7...js-client-sdk-common-v1.36.0) (2026-12-11)
+
+
+### Features
+
+* Parse the FDv1 fallback TTL in the shared directive parser ([#2273](https://github.com/launchdarkly/js-core/issues/2273)) ([84b50ab](https://github.com/launchdarkly/js-core/commit/84b50abae535d81e9a45b814de2a413bcba257fb))
+
+
+### Bug Fixes
+
+* Apply FDv2 connection mode overrides after a network-driven offline ([#2219](https://github.com/launchdarkly/js-core/issues/2219)) ([3bf209c](https://github.com/launchdarkly/js-core/commit/3bf209c24d0d78abc7a8d2808d070e1b9a302303))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-sdk-common bumped from 2.33.0 to 2.34.0
+
 ## [1.35.7](https://github.com/launchdarkly/js-core/compare/js-client-sdk-common-v1.35.6...js-client-sdk-common-v1.35.7) (2026-12-11)
 
 

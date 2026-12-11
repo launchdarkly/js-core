@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.3.4](https://github.com/launchdarkly/js-core/compare/openfeature-cloudflare-server-v1.3.3...openfeature-cloudflare-server-v1.3.4) (2026-12-11)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/openfeature-js-server-common bumped from 2.2.6 to 2.2.7
+  * devDependencies
+    * @launchdarkly/cloudflare-server-sdk bumped from 2.7.58 to 2.7.59
+  * peerDependencies
+    * @launchdarkly/cloudflare-server-sdk bumped from ^2.7.0 to ^2.7.59
+
 ## [1.3.3](https://github.com/launchdarkly/js-core/compare/openfeature-cloudflare-server-v1.3.2...openfeature-cloudflare-server-v1.3.3) (2026-12-08)
 
 

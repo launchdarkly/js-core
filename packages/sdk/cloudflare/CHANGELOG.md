@@ -21,6 +21,15 @@ All notable changes to the LaunchDarkly SDK for Cloudflare Workers will be docum
   * devDependencies
     * @launchdarkly/js-server-sdk-common-edge bumped from 2.2.1 to 2.2.2
 
+## [2.7.59](https://github.com/launchdarkly/js-core/compare/cloudflare-server-sdk-v2.7.58...cloudflare-server-sdk-v2.7.59) (2026-12-11)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-server-sdk-common-edge bumped from 2.7.3 to 2.7.4
+
 ## [2.7.58](https://github.com/launchdarkly/js-core/compare/cloudflare-server-sdk-v2.7.57...cloudflare-server-sdk-v2.7.58) (2026-12-08)
 
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.7.4](https://github.com/launchdarkly/js-core/compare/js-server-sdk-common-edge-v2.7.3...js-server-sdk-common-edge-v2.7.4) (2026-12-11)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-server-sdk-common bumped from 2.27.1 to 2.27.2
+
 ## [2.7.3](https://github.com/launchdarkly/js-core/compare/js-server-sdk-common-edge-v2.7.2...js-server-sdk-common-edge-v2.7.3) (2026-12-08)
 
 
