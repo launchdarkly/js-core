@@ -72,11 +72,32 @@ function makeOperator<T>(
   };
 }
 
+function isLeapYear(year: number): boolean {
+  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+}
+
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) {
+    return isLeapYear(year) ? 29 : 28;
+  }
+  return [4, 6, 9, 11].includes(month) ? 30 : 31;
+}
+
 function parseDate(input: string | number): number {
   // Before calling this function we know the value is a date in a number
   // or as a string.
   if (typeof input === 'number') {
     return input;
+  }
+  // The validator makes sure that the string starts with "YYYY-MM-DD".
+  // Date.parse moves a day past the end of the month into the next month.
+  // For example, it reads 2021-02-31 as 2021-03-03. Such a date is not valid,
+  // so return NaN. A comparison with NaN is always false.
+  const year = Number(input.substring(0, 4));
+  const month = Number(input.substring(5, 7));
+  const day = Number(input.substring(8, 10));
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) {
+    return NaN;
   }
   return Date.parse(input);
 }

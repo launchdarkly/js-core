@@ -62,6 +62,22 @@ describe.each([
   ['before', -1000, 1000, true],
   ['after', '1970-01-01T00:00:01.001Z', 1000, true],
   ['after', '1970-01-01T00:00:00-01:00', 1000, true],
+  // impossible calendar dates do not match
+  ['after', '2021-02-29T00:00:00Z', 0, false], // 2021 is not a leap year
+  ['before', 0, '2021-02-29T00:00:00Z', false],
+  ['after', '2020-02-30T00:00:00Z', 0, false],
+  ['after', '2020-04-31T00:00:00Z', 0, false],
+  ['after', '2020-04-31T00:00:00+01:00', 0, false],
+  ['before', '1900-02-29T00:00:00Z', 0, false], // 1900 is not a leap year
+  ['after', '2100-02-29T00:00:00Z', 0, false], // 2100 is not a leap year
+  ['after', '2020-13-01T00:00:00Z', 0, false],
+  ['after', '2020-01-00T00:00:00Z', 0, false],
+  // valid month-end dates still match
+  ['after', '2020-02-29T00:00:00Z', '2020-02-28T00:00:00Z', true], // 2020 is a leap year
+  ['before', '2000-02-29T00:00:00Z', '2000-03-01T00:00:00Z', true], // 2000 is a leap year
+  ['after', '2020-01-31T00:00:00Z', '2020-01-30T00:00:00Z', true],
+  ['after', '2020-04-30T00:00:00Z', '2020-04-29T00:00:00Z', true],
+  ['before', '2020-12-31T00:00:00Z', '2021-01-01T00:00:00Z', true],
 
   // semver
   ['semVerEqual', '2.0.1', '2.0.1', true],
