@@ -1,9 +1,9 @@
 /**
- * Translates legacy callback data sources to the pull interfaces.
+ * Translates legacy callback data sources to the orchestrator interfaces.
  *
  * The server FDv2 sources use the callback DataSource interface. They push
  * events at the moments those events occur. The orchestrator consumes
- * results one at a time through the pull interfaces. This module bridges
+ * results one at a time through the orchestrator interfaces. This module bridges
  * the two shapes. A queue turns the pushed events into pulled results.
  *
  * The mapping is not one result per callback event:
@@ -17,10 +17,10 @@
  * - An Initializing status produces no result.
  *
  * The adapter keeps each source internals unchanged. The sources keep their
- * existing behavior and test coverage. Rewriting them as pull-native
+ * existing behavior and test coverage. Rewriting them as orchestrator-native
  * sources is a larger change than this stack needs.
  *
- * Remove this module when the server sources implement the pull interfaces
+ * Remove this module when the server sources implement the orchestrator interfaces
  * directly.
  */
 
@@ -146,7 +146,7 @@ function transportKind(error: { status?: number } | undefined): DataSourceErrorK
 }
 
 /**
- * Normalizes a legacy polling failure so the pull result keeps its kind and
+ * Normalizes a legacy polling failure so the orchestrator result keeps its kind and
  * HTTP status. The legacy callback path reports these failures without an
  * error, so the raw value can be a plain object or an Error.
  */
@@ -165,7 +165,7 @@ export function asPollingError(error: unknown): LDPollingError {
 }
 
 /**
- * Normalizes a legacy streaming failure so the pull result keeps its kind and
+ * Normalizes a legacy streaming failure so the orchestrator result keeps its kind and
  * HTTP status. The streaming error filter reports a plain HttpErrorResponse,
  * which is not an Error subclass.
  */

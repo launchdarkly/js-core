@@ -21,7 +21,7 @@ export default class OneShotInitializerFDv2
   implements subsystemCommon.DataSource, internal.Initializer
 {
   private _stopped = false;
-  private _pullInitializer?: internal.Initializer;
+  private _orchestratorInitializer?: internal.Initializer;
 
   constructor(
     private readonly _requestor: Requestor,
@@ -197,14 +197,14 @@ export default class OneShotInitializerFDv2
   }
 
   run(): Promise<internal.FDv2SourceResult> {
-    this._pullInitializer ??= createLegacyInitializer(this, this._logger);
-    return this._pullInitializer.run();
+    this._orchestratorInitializer ??= createLegacyInitializer(this, this._logger);
+    return this._orchestratorInitializer.run();
   }
 
   close(): void {
     // Always close through the adapter so a close before the first run() is
     // remembered. A later run() then returns shutdown instead of starting.
-    this._pullInitializer ??= createLegacyInitializer(this, this._logger);
-    this._pullInitializer.close();
+    this._orchestratorInitializer ??= createLegacyInitializer(this, this._logger);
+    this._orchestratorInitializer.close();
   }
 }

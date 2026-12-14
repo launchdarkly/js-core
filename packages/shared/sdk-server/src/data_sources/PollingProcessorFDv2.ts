@@ -53,11 +53,11 @@ export default class PollingProcessorFDv2
   private _stopped = false;
   private _timeoutHandle: any;
 
-  // True once the pull interface drives this source. Some reports differ
+  // True once the orchestrator interface drives this source. Some reports differ
   // between the two contracts; the callback path must stay unchanged.
-  private _pullMode = false;
+  private _orchestratorMode = false;
 
-  private _pullSynchronizer?: internal.Synchronizer;
+  private _orchestratorSynchronizer?: internal.Synchronizer;
 
   private _statusCallback?: (status: subsystemCommon.DataSourceState, err?: any) => void;
 
@@ -73,7 +73,7 @@ export default class PollingProcessorFDv2
     private readonly _pollInterval: number = 30,
     private readonly _logger?: LDLogger,
     private readonly _processResponseAsFDv1: boolean = false,
-    private readonly _pullSelectorGetter: () => string | undefined = () => undefined,
+    private readonly _orchestratorSelectorGetter: () => string | undefined = () => undefined,
   ) {}
 
   private _poll(
@@ -142,10 +142,10 @@ export default class PollingProcessorFDv2
         // poll interval. If the status has an error, the composite data source stops this
         // processor and starts a new one after its backoff delay. That delay can be shorter than
         // the poll interval.
-        // The pull path needs the error detail to classify the failure. The
+        // The orchestrator path needs the error detail to classify the failure. The
         // callback path must not receive it. The composite data source stops
         // this processor when an interruption carries an error.
-        if (this._pullMode) {
+        if (this._orchestratorMode) {
           statusCallback(subsystemCommon.DataSourceState.Interrupted, asPollingError(err));
         } else {
           statusCallback(subsystemCommon.DataSourceState.Interrupted);
@@ -271,7 +271,7 @@ export default class PollingProcessorFDv2
         // 200/304 with no body but a fallback directive: emit the directive directly.
         emitFallback();
         return;
-      } else if (this._pullMode) {
+      } else if (this._orchestratorMode) {
         if (status !== undefined && status !== 304) {
           // A successful response with no body is malformed. It is not a
           // successful poll and must not count toward a retry reset.
@@ -280,7 +280,7 @@ export default class PollingProcessorFDv2
             new LDPollingError(DataSourceErrorKind.InvalidData, 'Polling response missing body.'),
           );
         } else {
-          // An unchanged poll is still a successful poll. The pull path
+          // An unchanged poll is still a successful poll. The orchestrator path
           // reports it so an interrupted source can recover and count toward
           // its reset. A requestor that does not supply a status takes the
           // same path, which preserves its previous behavior.
@@ -316,25 +316,25 @@ export default class PollingProcessorFDv2
   }
 
   next(): Promise<internal.FDv2SourceResult> {
-    this._pullMode = true;
-    this._pullSynchronizer ??= createLegacySynchronizer(
+    this._orchestratorMode = true;
+    this._orchestratorSynchronizer ??= createLegacySynchronizer(
       this,
       'polling',
-      this._pullSelectorGetter,
+      this._orchestratorSelectorGetter,
       this._logger,
     );
-    return this._pullSynchronizer.next();
+    return this._orchestratorSynchronizer.next();
   }
 
   close(): void {
     // Always close through the adapter so a close before the first next() is
     // remembered. A later next() then returns shutdown instead of starting.
-    this._pullSynchronizer ??= createLegacySynchronizer(
+    this._orchestratorSynchronizer ??= createLegacySynchronizer(
       this,
       'polling',
-      this._pullSelectorGetter,
+      this._orchestratorSelectorGetter,
       this._logger,
     );
-    this._pullSynchronizer.close();
+    this._orchestratorSynchronizer.close();
   }
 }

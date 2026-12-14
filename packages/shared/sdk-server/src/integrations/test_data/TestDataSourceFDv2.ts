@@ -30,9 +30,9 @@ export default class TestDataSourceFDv2
 {
   private _started = false;
 
-  private _pullInitializer?: internal.Initializer;
+  private _orchestratorInitializer?: internal.Initializer;
 
-  private _pullSynchronizer?: internal.Synchronizer;
+  private _orchestratorSynchronizer?: internal.Synchronizer;
 
   private _dataCallback?: (basis: boolean, data: any) => void;
 
@@ -94,27 +94,27 @@ export default class TestDataSourceFDv2
     if (this._role !== 'initializer') {
       return Promise.reject(new Error('A synchronizer cannot run as an initializer.'));
     }
-    this._pullInitializer ??= createLegacyInitializer(this);
-    return this._pullInitializer.run();
+    this._orchestratorInitializer ??= createLegacyInitializer(this);
+    return this._orchestratorInitializer.run();
   }
 
   next(): Promise<internal.FDv2SourceResult> {
     if (this._role !== 'synchronizer') {
       return Promise.reject(new Error('An initializer cannot produce a synchronizer stream.'));
     }
-    this._pullSynchronizer ??= createLegacySynchronizer(this, 'testData');
-    return this._pullSynchronizer.next();
+    this._orchestratorSynchronizer ??= createLegacySynchronizer(this, 'testData');
+    return this._orchestratorSynchronizer.next();
   }
 
   close(): void {
     // Always close through the adapter. It remembers the close, so a later
     // run() or next() returns shutdown, and it stops the source only once.
     if (this._role === 'initializer') {
-      this._pullInitializer ??= createLegacyInitializer(this);
-      this._pullInitializer.close();
+      this._orchestratorInitializer ??= createLegacyInitializer(this);
+      this._orchestratorInitializer.close();
       return;
     }
-    this._pullSynchronizer ??= createLegacySynchronizer(this, 'testData');
-    this._pullSynchronizer.close();
+    this._orchestratorSynchronizer ??= createLegacySynchronizer(this, 'testData');
+    this._orchestratorSynchronizer.close();
   }
 }

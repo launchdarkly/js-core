@@ -350,7 +350,7 @@ describe('given a polling processor', () => {
     ]);
   });
 
-  it('returns a polling response through the pull synchronizer', async () => {
+  it('returns a polling response through the orchestrator synchronizer', async () => {
     requestor.requestAllData = jest.fn((cb) => cb(undefined, fdv2JsonData, headers));
 
     const result = await processor.next();
@@ -363,7 +363,7 @@ describe('given a polling processor', () => {
     processor.close();
   });
 
-  it('preserves the server fallback TTL through the pull synchronizer', async () => {
+  it('preserves the server fallback TTL through the orchestrator synchronizer', async () => {
     requestor.requestAllData = jest.fn((cb) =>
       cb(
         undefined,
@@ -395,7 +395,7 @@ describe('given a polling processor', () => {
     processor.close();
   });
 
-  it('classifies a network failure as a network error on the pull path', async () => {
+  it('classifies a network failure as a network error on the orchestrator path', async () => {
     requestor.requestAllData = jest.fn((cb) =>
       cb(new Error('ECONNRESET'), undefined, undefined, false),
     );
@@ -438,7 +438,7 @@ describe('given a polling processor', () => {
     shortProcessor.close();
   });
 
-  it('returns shutdown when closed before the first pull', async () => {
+  it('returns shutdown when closed before the first orchestrator', async () => {
     requestor.requestAllData = jest.fn();
 
     processor.close();
@@ -447,7 +447,7 @@ describe('given a polling processor', () => {
     expect(requestor.requestAllData).not.toHaveBeenCalled();
   });
 
-  it('reports recovery through the pull synchronizer after an unchanged poll', async () => {
+  it('reports recovery through the orchestrator synchronizer after an unchanged poll', async () => {
     const shortProcessor = new PollingProcessorFDv2(
       requestor as unknown as Requestor,
       0.05,

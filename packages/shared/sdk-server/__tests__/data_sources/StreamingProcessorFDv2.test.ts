@@ -569,7 +569,7 @@ describe('given a stream processor with mock event source', () => {
     expect(si.durationMillis).toBeGreaterThanOrEqual(0);
   });
 
-  it('returns a stream payload through the pull synchronizer', async () => {
+  it('returns a stream payload through the orchestrator synchronizer', async () => {
     streamingProcessor.close();
     streamingProcessor = new StreamingProcessorFDv2(
       {
