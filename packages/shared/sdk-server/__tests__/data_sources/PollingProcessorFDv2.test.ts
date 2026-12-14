@@ -8,6 +8,7 @@ import TestLogger, { LogLevel } from '../Logger';
 describe('given a polling processor', () => {
   const requestor = {
     requestAllData: jest.fn(),
+    invalidateETagCache: jest.fn(),
   };
   const longInterval = 100000;
   const headers = {
@@ -47,6 +48,7 @@ describe('given a polling processor', () => {
   const mockStatusCallback = jest.fn();
 
   beforeEach(() => {
+    requestor.invalidateETagCache.mockClear();
     processor = new PollingProcessorFDv2(
       requestor as unknown as Requestor,
       longInterval,
@@ -486,11 +488,56 @@ describe('given a polling processor', () => {
     expect(states).toContain(subsystem.DataSourceState.Interrupted);
     expect(states).not.toContain(subsystem.DataSourceState.Valid);
   });
+
+  it('drops the cached response after a payload processing error', () => {
+    const badEvents = {
+      events: [{ event: 'payload-transferred', data: { state: 'mockState', version: 1 } }],
+    };
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, JSON.stringify(badEvents), headers));
+
+    processor.start(mockDataCallback, mockStatusCallback);
+
+    // A cached body that was never applied must not be revalidated forever.
+    expect(requestor.invalidateETagCache).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops the cached response after a malformed body', () => {
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, '{not json', headers));
+
+    processor.start(mockDataCallback, mockStatusCallback);
+
+    expect(requestor.invalidateETagCache).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops the cached response after an empty 200 body', () => {
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, '', headers, false, 200));
+
+    processor.start(mockDataCallback, mockStatusCallback);
+
+    // An empty body was rejected, so it must not be revalidated by the next poll.
+    expect(requestor.invalidateETagCache).toHaveBeenCalledTimes(1);
+  });
+
+  it('treats a response with no payload as an invalid poll', async () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(undefined, JSON.stringify({ events: [] }), headers),
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({
+      state: 'interrupted',
+      errorInfo: expect.objectContaining({ kind: DataSourceErrorKind.InvalidData }),
+    });
+    expect(requestor.invalidateETagCache).toHaveBeenCalledTimes(1);
+    processor.close();
+  });
 });
 
 describe('given a polling processor with a short poll duration', () => {
   const requestor = {
     requestAllData: jest.fn(),
+    invalidateETagCache: jest.fn(),
   };
   const shortInterval = 0.1;
   const headers = {

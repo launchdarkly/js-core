@@ -184,6 +184,28 @@ describe('given a requestor', () => {
     expect(requestsMade[2].options.headers?.['if-none-match']).toBe(undefined);
   });
 
+  it('refetches the full body after the cache is invalidated', async () => {
+    const request = () =>
+      promisify<{ err: any; body: any }>((cb) => {
+        requestor.requestAllData((err, body) => cb({ err, body }));
+      });
+
+    testHeaders = { etag: 'abc123' };
+    testResponse = 'first response';
+    await request();
+
+    requestor.invalidateETagCache();
+
+    testResponse = 'second response';
+    const res2 = await request();
+
+    expect(res2.err).toBeUndefined();
+    expect(res2.body).toEqual('second response');
+    // The invalidated request must be unconditional, so the server cannot
+    // answer 304 and reuse the dropped body.
+    expect(requestsMade[1].options.headers?.['if-none-match']).toBe(undefined);
+  });
+
   it('keeps the stored etag when a request fails', async () => {
     const request = () =>
       promisify<{ err: any; body: any }>((cb) => {

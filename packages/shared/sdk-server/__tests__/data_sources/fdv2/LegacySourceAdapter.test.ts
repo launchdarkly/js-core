@@ -272,6 +272,54 @@ it('reports a streaming retry reset only once per healthy streak', async () => {
   }
 });
 
+it('closes the queue after a change set that carries the fallback directive', async () => {
+  const source = legacySource();
+  source.start.mockImplementation((dataCallback) => {
+    dataCallback(true, { payload, fallbackToFDv1: true, fdv1FallbackTtlMs: 60000 });
+  });
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+
+  await expect(synchronizer.next()).resolves.toMatchObject({
+    type: 'changeSet',
+    fdv1Fallback: true,
+    fdv1FallbackTtlMs: 60000,
+  });
+  // The source stops itself after the fallback payload, so the next read must
+  // not wait for it.
+  await expect(synchronizer.next()).resolves.toMatchObject({ state: 'shutdown' });
+});
+
+it('clears the streaming reset timer when the fallback directive ends the source', async () => {
+  jest.useFakeTimers();
+  try {
+    const source = legacySource();
+    let dataCallback: any;
+    let statusCallback: any;
+    source.start.mockImplementation((data, status) => {
+      dataCallback = data;
+      statusCallback = status;
+    });
+    const synchronizer = createLegacySynchronizer(source, 'streaming');
+
+    const pending = synchronizer.next();
+    statusCallback(subsystem.DataSourceState.Valid);
+    // A healthy stream arms the reset timer.
+    expect(jest.getTimerCount()).toBe(1);
+
+    dataCallback(true, { payload, fallbackToFDv1: true });
+
+    // The fallback ends the source, so the reset timer must be cleared.
+    expect(jest.getTimerCount()).toBe(0);
+
+    await expect(pending).resolves.toMatchObject({ type: 'changeSet', fdv1Fallback: true });
+    jest.advanceTimersByTime(120000);
+
+    await expect(synchronizer.next()).resolves.toMatchObject({ state: 'shutdown' });
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it('keeps a normal failure class on a terminal result with a recoverable status', async () => {
   const source = legacySource();
   const error = new LDFlagDeliveryFallbackError(
