@@ -102,7 +102,8 @@ export default class MobileDataManager extends BaseDataManager {
     // When bootstrap is provided, resolve identify immediately then fall through to connect.
     // The bootstrap path already called resolve, so this prevents duplicate resolve calls.
     let resolvedFromBootstrap = false;
-    if (identifyOptions?.bootstrap) {
+    // Any supplied value must reach the parser, so malformed values are logged.
+    if (identifyOptions?.bootstrap !== undefined) {
       resolvedFromBootstrap = this._finishIdentifyFromBootstrap(
         context,
         identifyOptions,

@@ -94,7 +94,8 @@ export default class BrowserDataManager extends BaseDataManager {
     this._secureModeHash = browserIdentifyOptions?.hash;
 
     let bootstrapped = false;
-    if (browserIdentifyOptions?.bootstrap) {
+    // Any supplied value must reach the parser, so malformed values are logged.
+    if (browserIdentifyOptions?.bootstrap !== undefined) {
       bootstrapped = this._finishIdentifyFromBootstrap(
         context,
         browserIdentifyOptions,

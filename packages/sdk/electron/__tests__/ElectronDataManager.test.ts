@@ -220,6 +220,32 @@ describe('given an ElectronDataManager with mocked dependencies', () => {
     expect(platform.requests.createEventSource).toHaveBeenCalled();
   });
 
+  it.each([
+    ['null', null],
+    ['false', false],
+    ['zero', 0],
+    ['an empty string', ''],
+  ])('logs an error and identifies normally when bootstrap is %s', async (_label, bootstrap) => {
+    const identifyResolve = jest.fn();
+    const identifyReject = jest.fn();
+    const context = Context.fromLDContext({ kind: 'user', key: 'test-user' });
+    flagManager.loadCached.mockResolvedValue(true);
+
+    await dataManager.identify(identifyResolve, identifyReject, context, {
+      bootstrap,
+    } as LDIdentifyOptions);
+
+    expect(logger.error).toHaveBeenCalledWith(
+      'Failed to read bootstrap data.',
+      expect.any(TypeError),
+    );
+    expect(flagManager.setBootstrap).not.toHaveBeenCalled();
+    // Cached flags resolve the identify, and a connection opens for live updates.
+    expect(identifyResolve).toHaveBeenCalledTimes(1);
+    expect(identifyReject).not.toHaveBeenCalled();
+    expect(platform.requests.createEventSource).toHaveBeenCalled();
+  });
+
   it('uses data from bootstrap and then starts streaming for live updates', async () => {
     const identifyResolve = jest.fn();
     const identifyReject = jest.fn();

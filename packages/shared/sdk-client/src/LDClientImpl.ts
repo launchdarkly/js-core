@@ -326,11 +326,14 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
 
     // If the bootstrap data is provided in the start options, and the identify options do not
     // have bootstrap data, then use the bootstrap data from the start options.
-    if (options?.bootstrap && !identifyOptions.bootstrap) {
+    // A supplied value of any type counts as present. A malformed value from the identify
+    // options must not be replaced by the start-options value.
+    if (options?.bootstrap !== undefined && identifyOptions.bootstrap === undefined) {
       identifyOptions.bootstrap = options.bootstrap;
     }
 
-    if (identifyOptions.bootstrap) {
+    // Any supplied value must reach the parser, so malformed values are logged.
+    if (identifyOptions.bootstrap !== undefined) {
       try {
         if (!identifyOptions.bootstrapParsed) {
           identifyOptions.bootstrapParsed = readFlagsFromBootstrap(
@@ -342,7 +345,7 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
           this.presetFlags(identifyOptions.bootstrapParsed);
         }
       } catch (error) {
-        this.logger.error('Failed to bootstrap data', error);
+        this.logger.error('Failed to read bootstrap data.', error);
         // Drop the payload so the data manager does not parse it a second time.
         delete identifyOptions.bootstrap;
         delete identifyOptions.bootstrapParsed;

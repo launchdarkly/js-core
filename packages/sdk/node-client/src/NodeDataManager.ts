@@ -108,8 +108,9 @@ export default class NodeDataManager extends BaseDataManager {
     // Bootstrap and cache are mutually exclusive: when bootstrap data is provided it
     // resolves identify immediately, so we must not also load (and potentially overwrite
     // with) stale cached flags.
+    // Any supplied value must reach the parser, so malformed values are logged.
     if (
-      identifyOptions?.bootstrap &&
+      identifyOptions?.bootstrap !== undefined &&
       this._finishIdentifyFromBootstrap(context, identifyOptions, identifyResolve)
     ) {
       if (identifyOptions.waitForNetworkResults) {

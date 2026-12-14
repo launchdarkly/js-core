@@ -583,7 +583,8 @@ export function createFDv2DataManagerBase(
       logger.debug(`${logTag} Identify: initial mode resolved to '${mode}'.`);
 
       let bootstrapParsed = identifyOptions?.bootstrapParsed;
-      if (!bootstrapParsed && identifyOptions?.bootstrap) {
+      // Any supplied value must reach the parser, so malformed values are logged.
+      if (!bootstrapParsed && identifyOptions?.bootstrap !== undefined) {
         try {
           bootstrapParsed = readFlagsFromBootstrap(logger, identifyOptions.bootstrap);
         } catch (error) {

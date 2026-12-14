@@ -390,6 +390,32 @@ describe('given a BrowserDataManager with mocked dependencies', () => {
     expect(identifyReject).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['null', null],
+    ['false', false],
+    ['zero', 0],
+    ['an empty string', ''],
+  ])('logs an error and polls normally when bootstrap data is %s', async (_label, bootstrap) => {
+    const context = Context.fromLDContext({ kind: 'user', key: 'test-user' });
+    const identifyOptions: BrowserIdentifyOptions = { bootstrap };
+    const identifyResolve = jest.fn();
+    const identifyReject = jest.fn();
+
+    flagManager.loadCached.mockResolvedValue(false);
+
+    await dataManager.identify(identifyResolve, identifyReject, context, identifyOptions);
+
+    expect(logger.error).toHaveBeenCalledWith(
+      'Failed to read bootstrap data.',
+      expect.any(TypeError),
+    );
+    expect(flagManager.setBootstrap).not.toHaveBeenCalled();
+    expect(platform.requests.fetch).toHaveBeenCalled();
+    expect(flagManager.init).toHaveBeenCalled();
+    expect(identifyResolve).toHaveBeenCalled();
+    expect(identifyReject).not.toHaveBeenCalled();
+  });
+
   it('uses data from bootstrap and does not make an initial poll', async () => {
     const context = Context.fromLDContext({ kind: 'user', key: 'test-user' });
     const identifyOptions: BrowserIdentifyOptions = {
