@@ -164,6 +164,8 @@ export default class PollingProcessorFDv2
         try {
           // Set when the payload processor reports an error for this response.
           let payloadFailed = false;
+          // Set when the response delivers at least one payload.
+          let producedPayload = false;
           const payloadProcessor = new internal.PayloadProcessor(
             {
               flag: (flag: Flag) => {
@@ -202,6 +204,7 @@ export default class PollingProcessorFDv2
           // object: CompositeDataSource will swap its synchronizer list to FDv1 before
           // resolving the switchToSync transition.
           payloadProcessor.addPayloadListener((payload) => {
+            producedPayload = true;
             const data: {
               initMetadata: any;
               payload: any;
@@ -238,12 +241,29 @@ export default class PollingProcessorFDv2
             return;
           }
 
-          // A payload that failed to process is not a successful poll. Do not
-          // report Valid after the interruption.
-          if (!payloadFailed) {
+          // A payload that failed to process, or a response that produced no
+          // payload at all, is not a successful poll. Do not report Valid, and
+          // drop the cached response so the next poll refetches a body that
+          // was never applied.
+          if (payloadFailed || !producedPayload) {
+            this._requestor.invalidateETagCache();
+            if (!payloadFailed && this._orchestratorMode) {
+              statusCallback(
+                subsystemCommon.DataSourceState.Interrupted,
+                new LDPollingError(
+                  DataSourceErrorKind.InvalidData,
+                  'Polling response contained no payload.',
+                ),
+              );
+            }
+          } else {
             statusCallback(subsystemCommon.DataSourceState.Valid);
           }
         } catch {
+          // The body could not be parsed, so it was never applied. Drop the
+          // cached response so the next poll refetches it instead of
+          // revalidating it.
+          this._requestor.invalidateETagCache();
           // We could not parse this JSON. Report the problem and fallthrough to
           // start another poll.
           this._logger?.error('Response contained invalid data');
@@ -271,21 +291,24 @@ export default class PollingProcessorFDv2
         // 200/304 with no body but a fallback directive: emit the directive directly.
         emitFallback();
         return;
-      } else if (this._orchestratorMode) {
-        if (status !== undefined && status !== 304) {
-          // A successful response with no body is malformed. It is not a
-          // successful poll and must not count toward a retry reset.
+      } else if (status !== undefined && status !== 304) {
+        // A successful response with no body is malformed. It is not a
+        // successful poll and must not count toward a retry reset. Drop the
+        // cached response so the next poll refetches it instead of
+        // revalidating an empty body.
+        this._requestor.invalidateETagCache();
+        if (this._orchestratorMode) {
           statusCallback(
             subsystemCommon.DataSourceState.Interrupted,
             new LDPollingError(DataSourceErrorKind.InvalidData, 'Polling response missing body.'),
           );
-        } else {
-          // An unchanged poll is still a successful poll. The orchestrator path
-          // reports it so an interrupted source can recover and count toward
-          // its reset. A requestor that does not supply a status takes the
-          // same path, which preserves its previous behavior.
-          statusCallback(subsystemCommon.DataSourceState.Valid);
         }
+      } else if (this._orchestratorMode) {
+        // An unchanged poll is still a successful poll. The orchestrator path
+        // reports it so an interrupted source can recover and count toward
+        // its reset. A requestor that does not supply a status takes the
+        // same path, which preserves its previous behavior.
+        statusCallback(subsystemCommon.DataSourceState.Valid);
       }
 
       // schedule poll

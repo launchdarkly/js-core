@@ -84,6 +84,21 @@ export default class Requestor implements LDFeatureRequestor {
     return { res, body };
   }
 
+  /**
+   * Drops every cached response, so the next request fetches the full body
+   * instead of revalidating.
+   *
+   * The cache stores a body before the caller validates it. Call this after a
+   * body fails validation. Otherwise the next conditional request gets a 304
+   * and reuses the rejected body, so the data is never applied and is never
+   * refetched.
+   */
+  invalidateETagCache(): void {
+    Object.keys(this._eTagCache).forEach((url) => {
+      delete this._eTagCache[url];
+    });
+  }
+
   async requestAllData(
     cb: LDFeatureRequestorCallback,
     queryParams: { key: string; value: string }[] = [],

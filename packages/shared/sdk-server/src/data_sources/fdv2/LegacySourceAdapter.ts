@@ -8,6 +8,10 @@
  *
  * The mapping is not one result per callback event:
  * - A data callback becomes a change set result.
+ * - A change set that carries the FDv1 fallback directive is the last result.
+ *   The source stops itself after it, so the queue closes with a shutdown
+ *   result. A later read returns at once instead of waiting for a source that
+ *   will produce nothing more.
  * - An Interrupted status becomes an interrupted result.
  * - A Closed status becomes a terminal error or a shutdown result. That
  *   result is terminal. Later reads return it again.
@@ -368,8 +372,19 @@ export function createLegacySynchronizer(
     try {
       source.start(
         (_basis, data: LegacyData) => {
-          if (!closed) {
-            queue.put(changeSet(data.payload, data.initMetadata, dataFallback(data)));
+          if (closed) {
+            return;
+          }
+          const fallback = dataFallback(data);
+          queue.put(changeSet(data.payload, data.initMetadata, fallback));
+          if (fallback.fdv1Fallback) {
+            // The source stops itself after this payload, and the orchestrator
+            // switches to FDv1. Close the queue so a later read returns a
+            // shutdown result instead of waiting for a source that will
+            // produce nothing more. The reset-timer clear is defensive. A
+            // closed queue ignores the result a timer would have queued.
+            clearResetTimer();
+            queue.close(shutdown());
           }
         },
         (state, error) => {
