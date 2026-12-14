@@ -34,6 +34,15 @@ const RECONNECT_JITTER_RATIO = 0.5;
 /** Healthy streaming time after which the parse-failure backoff starts over. */
 const PARSE_FAILURE_HEALTHY_RESET_MS = 60 * 1000;
 
+/** Reads an error message without letting a hostile value throw. */
+function safeErrorMessage(error: unknown): string {
+  try {
+    return error instanceof Error ? error.message : 'unknown error';
+  } catch {
+    return 'unknown error';
+  }
+}
+
 export default class StreamingProcessorFDv2
   implements subsystemCommon.DataSource, internal.Synchronizer
 {
@@ -277,6 +286,9 @@ export default class StreamingProcessorFDv2
           ) {
             this._parseFailureCount = 0;
           }
+          // The next attempt starts a new health interval. A nonconforming
+          // transport must not reuse the previous stream's timestamp.
+          this._healthySince = undefined;
 
           // Match the transport backoff. The delay is finite and at least
           // 1ms, even for a misconfigured reconnect option.
@@ -296,24 +308,28 @@ export default class StreamingProcessorFDv2
             try {
               this.start(dataCallback, statusCallback, selectorGetter);
             } catch (reconnectError) {
-              // A failed restart must not escape the timer. Report a terminal
-              // result so the orchestrator consumer learns the source stopped.
-              const message =
-                reconnectError instanceof Error ? reconnectError.message : 'unknown error';
-              this._logger?.error(`Failed to restart the stream: ${message}`);
+              // A failed restart must not escape the timer. Stop any stream
+              // that was only partially created, then report a terminal result
+              // so the orchestrator learns the source stopped. Neither cleanup,
+              // logging, nor a hostile thrown value may suppress that result.
               try {
-                // Close a stream that was only partially started.
                 this.stop();
-              } finally {
-                // The terminal result must be reported even if stopping fails.
-                statusCallback(
-                  subsystemCommon.DataSourceState.Closed,
-                  new LDStreamingError(
-                    DataSourceErrorKind.Unknown,
-                    `Failed to restart the stream: ${message}`,
-                  ),
-                );
+              } catch {
+                // Ignore a cleanup failure. The terminal result follows.
               }
+              const message = safeErrorMessage(reconnectError);
+              try {
+                this._logger?.error(`Failed to restart the stream: ${message}`);
+              } catch {
+                // A throwing logger must not suppress the terminal result.
+              }
+              statusCallback(
+                subsystemCommon.DataSourceState.Closed,
+                new LDStreamingError(
+                  DataSourceErrorKind.Unknown,
+                  `Failed to restart the stream: ${message}`,
+                ),
+              );
             }
           }, waitMillis);
         }

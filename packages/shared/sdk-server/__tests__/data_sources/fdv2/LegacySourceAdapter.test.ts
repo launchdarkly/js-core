@@ -351,3 +351,43 @@ it('normalizes a revoked proxy without throwing', () => {
   expect(() => asStreamingError(revoked.proxy)).not.toThrow();
   expect(asStreamingError(revoked.proxy).kind).toBe(DataSourceErrorKind.Unknown);
 });
+
+it('classifies an interrupted unrecognized error as a normal failure', async () => {
+  const source = legacySource();
+  source.start.mockImplementation((_dataCallback, statusCallback) => {
+    statusCallback(subsystem.DataSourceState.Interrupted, new Error('unrecognized'));
+  });
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+
+  const result = await synchronizer.next();
+
+  expect(result).toMatchObject({ state: 'interrupted', failureClass: 'normal' });
+});
+
+it('classifies a terminal unrecognized error as unexpected', async () => {
+  const source = legacySource();
+  source.start.mockImplementation((_dataCallback, statusCallback) => {
+    statusCallback(subsystem.DataSourceState.Closed, new Error('unrecognized'));
+  });
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+
+  const result = await synchronizer.next();
+
+  expect(result).toMatchObject({ state: 'terminal_error', failureClass: 'unexpected' });
+});
+
+it('returns a terminal result when an Error message getter throws', async () => {
+  const source = legacySource();
+  const hostile = new Error('placeholder');
+  Object.defineProperty(hostile, 'message', {
+    get() {
+      throw new Error('hostile message getter');
+    },
+  });
+  source.start.mockImplementation(() => {
+    throw hostile;
+  });
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+
+  await expect(synchronizer.next()).resolves.toMatchObject({ state: 'terminal_error' });
+});

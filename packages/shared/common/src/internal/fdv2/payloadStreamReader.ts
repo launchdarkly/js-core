@@ -67,7 +67,10 @@ export class PayloadStreamReader {
         // Missing data is a protocol violation for every type except 'error': a connection
         // failure also dispatches under 'error', without data, and the transport owner handles
         // it. Only a server-sent error frame carries data.
-        this._errorHandler?.(DataSourceErrorKind.Unknown, 'Event from EventStream missing data.');
+        this._errorHandler?.(
+          DataSourceErrorKind.InvalidData,
+          'Event from EventStream missing data.',
+        );
       }
     });
   }
