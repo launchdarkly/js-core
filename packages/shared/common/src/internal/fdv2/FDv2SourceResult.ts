@@ -8,8 +8,12 @@ import type { InitMetadata } from '../metadata/InitMetadata';
 import type { FallbackDirective } from './fallbackDirective';
 import type { Payload } from './protocolHandler';
 
+/** The RETRY classification of a failure. `normal` means the source retries
+ * itself. `unexpected` means the orchestrator parks the source.
+ */
 export type FailureClass = 'normal' | 'unexpected';
 
+/** Structured error information carried by a status result. */
 export interface DataSourceStatusErrorInfo {
   readonly kind: DataSourceErrorKind;
   readonly message: string;
@@ -17,8 +21,20 @@ export interface DataSourceStatusErrorInfo {
   readonly statusCode?: number;
 }
 
+/** Possible states for a status result from an FDv2 data source.
+ *
+ * - `valid`: Successful operation. Reported on recovery from an interruption
+ *   and when the retry reset threshold is met.
+ * - `interrupted`: Transient error; the synchronizer retries automatically.
+ * - `shutdown`: Graceful shutdown; no further results will be produced.
+ * - `terminal_error`: Unrecoverable error; no further results will be produced.
+ * - `goodbye`: Server-initiated disconnect. Synchronizers reconnect internally
+ *   and may still produce results. Initializers are single-shot, so the
+ *   orchestrator moves on to the next one.
+ */
 export type SourceState = 'valid' | 'interrupted' | 'shutdown' | 'terminal_error' | 'goodbye';
 
+/** A successfully processed FDv2 payload ready for delivery to the flag store. */
 export interface ChangeSetResult {
   type: 'changeSet';
   payload: Payload;
@@ -28,25 +44,45 @@ export interface ChangeSetResult {
   retryReset: boolean;
 }
 
+/** A state-transition result (valid, interrupted, shutdown, terminal error, or
+ * goodbye) with no payload.
+ */
 export interface StatusResult {
   type: 'status';
   state: SourceState;
   errorInfo?: DataSourceStatusErrorInfo;
   reason?: string;
   fdv1Fallback: boolean;
+  /**
+   * When `fdv1Fallback` is true, how long (ms) to remain on FDv1 before
+   * attempting FDv2 recovery. `undefined` means no TTL was provided, so the
+   * caller uses a default.
+   */
   fdv1FallbackTtlMs?: number;
+  /** The RETRY classification. Set only on a result that reports a failure. */
   failureClass?: FailureClass;
+  /** True when this result met the source's retry reset threshold. */
   retryReset: boolean;
 }
 
+/**
+ * The result type for FDv2 initializers and synchronizers.
+ *
+ * Initializers produce a single result; synchronizers produce a stream.
+ */
 export type FDv2SourceResult = ChangeSetResult | StatusResult;
 
+/** The absence of an FDv1 fallback directive. */
 export const NO_FALLBACK: FallbackDirective = { fdv1Fallback: false };
 
+/** Reports whether a result carries initialization data. An unchanged payload
+ * is not initialization data.
+ */
 export function hasPayloadData(result: FDv2SourceResult): boolean {
   return result.type === 'changeSet' && result.payload.type !== 'none';
 }
 
+/** Wraps a processed FDv2 payload in a {@link ChangeSetResult}. */
 export function changeSet(
   payload: Payload,
   initMetadata: InitMetadata | undefined,
@@ -63,6 +99,9 @@ export function changeSet(
   };
 }
 
+/** Signals a successful operation. Emitted on recovery from an interruption
+ * and when the retry reset threshold is met.
+ */
 export function valid(retryReset = false, fallback: FallbackDirective = NO_FALLBACK): StatusResult {
   return {
     type: 'status',
@@ -73,6 +112,10 @@ export function valid(retryReset = false, fallback: FallbackDirective = NO_FALLB
   };
 }
 
+/**
+ * Signals a transient error. Synchronizers retry automatically; for an
+ * initializer this is terminal since there is no retry loop.
+ */
 export function interrupted(
   errorInfo?: DataSourceStatusErrorInfo,
   fallback: FallbackDirective = NO_FALLBACK,
@@ -90,6 +133,10 @@ export function interrupted(
   };
 }
 
+/**
+ * Signals an unrecoverable error. The orchestrator will block this source
+ * and move on; it will not retry.
+ */
 export function terminalError(
   errorInfo: DataSourceStatusErrorInfo,
   fallback: FallbackDirective = NO_FALLBACK,
@@ -109,6 +156,12 @@ export function terminalError(
   };
 }
 
+/** Signals a server-initiated disconnect. Unlike `terminal_error`, the
+ * synchronizer will reconnect; the orchestrator does not block this source.
+ *
+ * @param reason Human-readable description of why the server closed the stream.
+ * @param fallback The FDv1 fallback directive, if one was observed.
+ */
 export function goodbye(reason: string, fallback: FallbackDirective = NO_FALLBACK): StatusResult {
   return {
     type: 'status',
@@ -120,6 +173,7 @@ export function goodbye(reason: string, fallback: FallbackDirective = NO_FALLBAC
   };
 }
 
+/** Signals a graceful close initiated by the local caller (not the server). */
 export function shutdown(): StatusResult {
   return {
     type: 'status',
@@ -129,6 +183,7 @@ export function shutdown(): StatusResult {
   };
 }
 
+/** Builds {@link DataSourceStatusErrorInfo} for an unexpected HTTP status. */
 export function errorInfoFromHttpError(
   statusCode: number,
   message?: string,
@@ -141,6 +196,7 @@ export function errorInfoFromHttpError(
   };
 }
 
+/** Builds {@link DataSourceStatusErrorInfo} for a network-level failure. */
 export function errorInfoFromNetworkError(message: string): DataSourceStatusErrorInfo {
   return {
     kind: DataSourceErrorKind.NetworkError,
@@ -149,6 +205,7 @@ export function errorInfoFromNetworkError(message: string): DataSourceStatusErro
   };
 }
 
+/** Builds {@link DataSourceStatusErrorInfo} for a malformed or unexpected payload. */
 export function errorInfoFromInvalidData(message: string): DataSourceStatusErrorInfo {
   return {
     kind: DataSourceErrorKind.InvalidData,
@@ -157,6 +214,7 @@ export function errorInfoFromInvalidData(message: string): DataSourceStatusError
   };
 }
 
+/** Builds {@link DataSourceStatusErrorInfo} when the error kind is not otherwise classifiable. */
 export function errorInfoFromUnknown(message: string): DataSourceStatusErrorInfo {
   return {
     kind: DataSourceErrorKind.Unknown,
@@ -165,6 +223,7 @@ export function errorInfoFromUnknown(message: string): DataSourceStatusErrorInfo
   };
 }
 
+/** Builds {@link DataSourceStatusErrorInfo} from an SDK or transport error. */
 export function errorInfoFromError(error: Error): DataSourceStatusErrorInfo {
   if (error instanceof LDPollingError) {
     return {

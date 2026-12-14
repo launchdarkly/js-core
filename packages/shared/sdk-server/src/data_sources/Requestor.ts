@@ -13,6 +13,7 @@ import {
 } from '@launchdarkly/js-sdk-common';
 
 import { LDFeatureRequestor } from '../api/subsystems';
+import type { LDFeatureRequestorCallback } from '../api/subsystems/LDFeatureRequestor';
 import Configuration from '../options/Configuration';
 
 /**
@@ -84,7 +85,7 @@ export default class Requestor implements LDFeatureRequestor {
   }
 
   async requestAllData(
-    cb: (err: any, body: any, headers: any, fallbackToFDv1?: boolean, status?: number) => void,
+    cb: LDFeatureRequestorCallback,
     queryParams: { key: string; value: string }[] = [],
   ) {
     const options: Options = {

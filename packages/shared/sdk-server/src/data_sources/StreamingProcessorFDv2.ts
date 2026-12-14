@@ -37,11 +37,11 @@ const PARSE_FAILURE_HEALTHY_RESET_MS = 60 * 1000;
 export default class StreamingProcessorFDv2
   implements subsystemCommon.DataSource, internal.Synchronizer
 {
-  private _pullSynchronizer?: internal.Synchronizer;
+  private _orchestratorSynchronizer?: internal.Synchronizer;
 
-  // True once the pull interface drives this source. Some reports differ
+  // True once the orchestrator interface drives this source. Some reports differ
   // between the two contracts; the callback path must stay unchanged.
-  private _pullMode = false;
+  private _orchestratorMode = false;
 
   private readonly _serviceEndpoints: ServiceEndpoints;
   private readonly _headers: { [key: string]: string | string[] };
@@ -49,10 +49,10 @@ export default class StreamingProcessorFDv2
 
   private _eventSource?: EventSource;
 
-  // Pending self-reconnect after a parse failure on the pull path.
+  // Pending self-reconnect after a parse failure on the orchestrator path.
   private _reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
-  // Consecutive parse failures on the pull path. Drives reconnect backoff.
+  // Consecutive parse failures on the orchestrator path. Drives reconnect backoff.
   private _parseFailureCount = 0;
 
   // When the current stream last opened. Used to age out the backoff.
@@ -74,7 +74,7 @@ export default class StreamingProcessorFDv2
     // set when this source needs its own endpoint in a composite chain; leave undefined
     // to fall back to the shared config.serviceEndpoints
     serviceEndpointsOverride?: ServiceEndpoints,
-    private readonly _pullSelectorGetter: () => string | undefined = () => undefined,
+    private readonly _orchestratorSelectorGetter: () => string | undefined = () => undefined,
   ) {
     const { basicConfiguration, platform } = clientContext;
     const { logger, serviceEndpoints } = basicConfiguration;
@@ -140,9 +140,9 @@ export default class StreamingProcessorFDv2
     this._logger?.warn(httpErrorMessage(err, 'streaming request', 'will retry'));
     this._logConnectionResult(false);
     this._logConnectionAttempt();
-    // The pull path needs the error detail to classify the failure. The
+    // The orchestrator path needs the error detail to classify the failure. The
     // callback path must not receive it.
-    if (this._pullMode) {
+    if (this._orchestratorMode) {
       statusCallback(subsystemCommon.DataSourceState.Interrupted, asStreamingError(err));
     } else {
       statusCallback(subsystemCommon.DataSourceState.Interrupted);
@@ -258,7 +258,7 @@ export default class StreamingProcessorFDv2
         // parsing error was encountered, defensively close the data source
         this.stop();
 
-        if (!fallbackRequested && this._pullMode) {
+        if (!fallbackRequested && this._orchestratorMode) {
           // A parse failure is a normal failure. The source retries itself
           // with a fresh stream instead of stopping permanently. The callback
           // path leaves that restart to the composite data source.
@@ -297,7 +297,7 @@ export default class StreamingProcessorFDv2
               this.start(dataCallback, statusCallback, selectorGetter);
             } catch (reconnectError) {
               // A failed restart must not escape the timer. Report a terminal
-              // result so the pull consumer learns the source stopped.
+              // result so the orchestrator consumer learns the source stopped.
               const message =
                 reconnectError instanceof Error ? reconnectError.message : 'unknown error';
               this._logger?.error(`Failed to restart the stream: ${message}`);
@@ -363,25 +363,25 @@ export default class StreamingProcessorFDv2
   }
 
   next(): Promise<internal.FDv2SourceResult> {
-    this._pullMode = true;
-    this._pullSynchronizer ??= createLegacySynchronizer(
+    this._orchestratorMode = true;
+    this._orchestratorSynchronizer ??= createLegacySynchronizer(
       this,
       'streaming',
-      this._pullSelectorGetter,
+      this._orchestratorSelectorGetter,
       this._logger,
     );
-    return this._pullSynchronizer.next();
+    return this._orchestratorSynchronizer.next();
   }
 
   close() {
     // Always close through the adapter so a close before the first next() is
     // remembered. A later next() then returns shutdown instead of starting.
-    this._pullSynchronizer ??= createLegacySynchronizer(
+    this._orchestratorSynchronizer ??= createLegacySynchronizer(
       this,
       'streaming',
-      this._pullSelectorGetter,
+      this._orchestratorSelectorGetter,
       this._logger,
     );
-    this._pullSynchronizer.close();
+    this._orchestratorSynchronizer.close();
   }
 }

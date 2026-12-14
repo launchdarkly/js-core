@@ -362,7 +362,7 @@ it('sends an update to FDv1 and FDv2 clients that use the same TestData', async 
   });
 });
 
-it('provides the current data through a pull initializer', async () => {
+it('provides the current data through a orchestrator initializer', async () => {
   const td = new TestData();
   td.update(td.flag('flag1').variationForAll(true));
   const source = td.createFDv2Source('initializer');
@@ -376,7 +376,7 @@ it('provides the current data through a pull initializer', async () => {
   source.close();
 });
 
-it('provides full and partial payloads through a pull synchronizer', async () => {
+it('provides full and partial payloads through a orchestrator synchronizer', async () => {
   const td = new TestData();
   const source = td.createFDv2Source('synchronizer');
 
@@ -392,7 +392,7 @@ it('provides full and partial payloads through a pull synchronizer', async () =>
   source.close();
 });
 
-it('returns shutdown when closed before the first pull', async () => {
+it('returns shutdown when closed before the first orchestrator', async () => {
   const td = new TestData();
   const source = td.createFDv2Source('synchronizer');
 
