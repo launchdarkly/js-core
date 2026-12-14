@@ -586,7 +586,7 @@ describe('FileDataInitializerFDv2', () => {
     });
   });
 
-  it('returns file data from the pull initializer', async () => {
+  it('returns file data from the orchestrator initializer', async () => {
     mockFilesystem.fileData['test.json'] = { timestamp: 1, data: flagOnlyJson };
     const initializer = new FileDataInitializerFDv2(
       { type: 'file', paths: ['test.json'] },

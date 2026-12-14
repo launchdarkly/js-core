@@ -438,7 +438,7 @@ describe('given a polling processor', () => {
     shortProcessor.close();
   });
 
-  it('returns shutdown when closed before the first orchestrator', async () => {
+  it('returns shutdown when closed before the first read', async () => {
     requestor.requestAllData = jest.fn();
 
     processor.close();

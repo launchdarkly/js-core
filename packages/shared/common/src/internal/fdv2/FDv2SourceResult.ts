@@ -8,8 +8,9 @@ import type { InitMetadata } from '../metadata/InitMetadata';
 import type { FallbackDirective } from './fallbackDirective';
 import type { Payload } from './protocolHandler';
 
-/** The RETRY classification of a failure. `normal` means the source retries
- * itself. `unexpected` means the orchestrator parks the source.
+/** The RETRY classification of a failure. A synchronizer retries a `normal`
+ * failure itself. The orchestrator parks the source on an `unexpected`
+ * failure. An initializer is single-shot under either class.
  */
 export type FailureClass = 'normal' | 'unexpected';
 
@@ -25,7 +26,8 @@ export interface DataSourceStatusErrorInfo {
  *
  * - `valid`: Successful operation. Reported on recovery from an interruption
  *   and when the retry reset threshold is met.
- * - `interrupted`: Transient error; the synchronizer retries automatically.
+ * - `interrupted`: Transient error. A normal failure is retried by the
+ *   synchronizer; an unexpected one is parked by the orchestrator.
  * - `shutdown`: Graceful shutdown; no further results will be produced.
  * - `terminal_error`: Unrecoverable error; no further results will be produced.
  * - `goodbye`: Server-initiated disconnect. Synchronizers reconnect internally
@@ -113,8 +115,9 @@ export function valid(retryReset = false, fallback: FallbackDirective = NO_FALLB
 }
 
 /**
- * Signals a transient error. Synchronizers retry automatically; for an
- * initializer this is terminal since there is no retry loop.
+ * Signals a transient error. A synchronizer retries a normal failure itself;
+ * the orchestrator parks it on an unexpected one. For an initializer this is
+ * terminal since there is no retry loop.
  */
 export function interrupted(
   errorInfo?: DataSourceStatusErrorInfo,
@@ -225,21 +228,26 @@ export function errorInfoFromUnknown(message: string): DataSourceStatusErrorInfo
 
 /** Builds {@link DataSourceStatusErrorInfo} from an SDK or transport error. */
 export function errorInfoFromError(error: Error): DataSourceStatusErrorInfo {
-  if (error instanceof LDPollingError) {
-    return {
-      kind: error.kind,
-      message: error.message,
-      ...(error.status !== undefined && { statusCode: error.status }),
-      time: Date.now(),
-    };
+  try {
+    if (error instanceof LDPollingError) {
+      return {
+        kind: error.kind,
+        message: error.message,
+        ...(error.status !== undefined && { statusCode: error.status }),
+        time: Date.now(),
+      };
+    }
+    if (error instanceof LDStreamingError || error instanceof LDFlagDeliveryFallbackError) {
+      return {
+        kind: error.kind,
+        message: error.message,
+        ...(error.code !== undefined && { statusCode: error.code }),
+        time: Date.now(),
+      };
+    }
+    return errorInfoFromUnknown(error.message);
+  } catch {
+    // A custom error can throw from its own accessors while it is reported.
+    return errorInfoFromUnknown('Unknown error');
   }
-  if (error instanceof LDStreamingError || error instanceof LDFlagDeliveryFallbackError) {
-    return {
-      kind: error.kind,
-      message: error.message,
-      ...(error.code !== undefined && { statusCode: error.code }),
-      time: Date.now(),
-    };
-  }
-  return errorInfoFromUnknown(error.message);
 }

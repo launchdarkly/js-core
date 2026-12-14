@@ -11,8 +11,6 @@
  * {@link close} ends the queue with a terminal item. Buffered items drain
  * first, then pending and future takes resolve with that item, so a terminal
  * result stays available to later readers. Puts after close are ignored.
- *
- * @internal
  */
 export interface AsyncQueue<T> {
   /** Enqueue an item. If a consumer is waiting, it is delivered directly. */
@@ -23,11 +21,7 @@ export interface AsyncQueue<T> {
   close(item: T): void;
 }
 
-/**
- * Creates a new {@link AsyncQueue}.
- *
- * @internal
- */
+/** Creates a new {@link AsyncQueue}. */
 export function createAsyncQueue<T>(): AsyncQueue<T> {
   const items: T[] = [];
   const waiters: Array<(item: T) => void> = [];

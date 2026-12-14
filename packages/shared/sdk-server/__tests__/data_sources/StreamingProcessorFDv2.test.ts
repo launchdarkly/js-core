@@ -502,7 +502,7 @@ describe('given a stream processor with mock event source', () => {
     expect(mockStatusCallback).toHaveBeenNthCalledWith(
       2,
       subsystem.DataSourceState.Interrupted,
-      new LDStreamingError(DataSourceErrorKind.Unknown, 'Event from EventStream missing data.'),
+      new LDStreamingError(DataSourceErrorKind.InvalidData, 'Event from EventStream missing data.'),
     );
   });
 
@@ -531,7 +531,7 @@ describe('given a stream processor with mock event source', () => {
 
     expect(mockStatusCallback).not.toHaveBeenCalledWith(
       subsystem.DataSourceState.Interrupted,
-      new LDStreamingError(DataSourceErrorKind.Unknown, 'Event from EventStream missing data.'),
+      new LDStreamingError(DataSourceErrorKind.InvalidData, 'Event from EventStream missing data.'),
     );
     expect(streamingProcessor.stop).not.toBeCalled();
   });
@@ -816,6 +816,90 @@ describe('given a stream processor with mock event source', () => {
 
     await expect(second).resolves.toMatchObject({ state: 'terminal_error' });
     expect(replacement.close).toHaveBeenCalled();
+    streamingProcessor.close();
+  });
+
+  it('keeps the backoff increased when a payload arrives before the healthy interval', async () => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      streamingProcessor.close();
+      streamingProcessor = new StreamingProcessorFDv2(
+        {
+          basicConfiguration: getBasicConfiguration(logger),
+          platform: basicPlatform,
+        },
+        '/all',
+        [],
+        { authorization: 'my-sdk-key' },
+        diagnosticsManager,
+      );
+      const pending = streamingProcessor.next();
+      const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+      const before = createEventSource.mock.calls.length;
+      const corrupt = () => {
+        mockEventSource.addEventListener.mock.calls[0][1]({
+          data: '{"payloads": [{"intent INTENTIONAL CORRUPTION MUWAHAHAHA',
+        });
+      };
+
+      corrupt();
+      await expect(pending).resolves.toMatchObject({ state: 'interrupted' });
+      jest.advanceTimersByTime(1000);
+      expect(createEventSource.mock.calls.length).toBe(before + 1);
+
+      // A payload arrives well before the 60 second healthy interval. It must
+      // not reset the failure streak.
+      simulateEvents();
+
+      // The next failure keeps the doubled delay rather than the initial one.
+      corrupt();
+      jest.advanceTimersByTime(1000);
+      expect(createEventSource.mock.calls.length).toBe(before + 1);
+      jest.advanceTimersByTime(1000);
+      expect(createEventSource.mock.calls.length).toBe(before + 2);
+      streamingProcessor.close();
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it('reports a terminal result when restart cleanup throws', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const first = streamingProcessor.next();
+    mockEventSource.addEventListener.mock.calls[0][1]({
+      data: '{"payloads": [{"intent INTENTIONAL CORRUPTION MUWAHAHAHA',
+    });
+    await expect(first).resolves.toMatchObject({ state: 'interrupted' });
+
+    let replacement: any;
+    (basicPlatform.requests.createEventSource as jest.Mock).mockImplementationOnce(
+      (uri: string, options: any) => {
+        replacement = createMockEventSource(uri, options);
+        replacement.addEventListener.mockImplementation(() => {
+          throw new Error('listener failed');
+        });
+        replacement.close.mockImplementation(() => {
+          throw new Error('close failed');
+        });
+        mockEventSource = replacement;
+        return replacement;
+      },
+    );
+
+    const second = streamingProcessor.next();
+    // Neither the cleanup failure nor the restart failure may escape the timer.
+    expect(() => jest.advanceTimersByTime(1100)).not.toThrow();
+    await expect(second).resolves.toMatchObject({ state: 'terminal_error' });
     streamingProcessor.close();
   });
 

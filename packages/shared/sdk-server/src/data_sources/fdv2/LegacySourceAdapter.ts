@@ -94,17 +94,17 @@ function errorFallback(error: Error): internal.FallbackDirective {
 
 /**
  * Classifies a failure for the orchestrator. A non-recoverable HTTP status is
- * an unexpected failure. The legacy sources omit the error only for failures
- * they retry themselves, so a missing error is a normal failure.
+ * an unexpected failure. A terminal result is also unexpected when its error
+ * is unrecognized. An interrupted result stays normal, because the source
+ * retries it itself. The legacy sources omit the error only for failures they
+ * retry themselves, so a missing error is a normal failure.
  */
-function failureClassOf(error: Error | undefined): internal.FailureClass {
+function failureClassOf(error: Error | undefined, terminal = false): internal.FailureClass {
   if (!error) {
     return 'normal';
   }
   const info = errorInfoFromError(error);
-  // An unrecognized error is not a routine transport failure. Treat it as
-  // unexpected, so a restart failure matches the same failure on first start.
-  if (info.kind === DataSourceErrorKind.Unknown) {
+  if (terminal && info.kind === DataSourceErrorKind.Unknown) {
     return 'unexpected';
   }
   if (info.statusCode !== undefined && !isHttpRecoverable(info.statusCode)) {
@@ -250,7 +250,7 @@ export function createLegacyInitializer(
                     terminalError(
                       errorInfoFromError(error),
                       errorFallback(error),
-                      failureClassOf(error),
+                      failureClassOf(error, true),
                     ),
                   );
                 } else if (gotData) {
@@ -402,7 +402,7 @@ export function createLegacySynchronizer(
                   ? terminalError(
                       errorInfoFromError(error),
                       errorFallback(error),
-                      failureClassOf(error),
+                      failureClassOf(error, true),
                     )
                   : shutdown(),
               );
