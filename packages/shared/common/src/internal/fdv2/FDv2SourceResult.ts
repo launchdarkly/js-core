@@ -36,6 +36,11 @@ export interface DataSourceStatusErrorInfo {
  */
 export type SourceState = 'valid' | 'interrupted' | 'shutdown' | 'terminal_error' | 'goodbye';
 
+export interface ChangeSetMetadata {
+  environmentId?: string;
+  freshness?: number;
+}
+
 /** A successfully processed FDv2 payload ready for delivery to the flag store. */
 export interface ChangeSetResult {
   type: 'changeSet';
@@ -44,6 +49,8 @@ export interface ChangeSetResult {
   fdv1Fallback: boolean;
   fdv1FallbackTtlMs?: number;
   retryReset: boolean;
+  environmentId?: string;
+  freshness?: number;
 }
 
 /** A state-transition result (valid, interrupted, shutdown, terminal error, or
@@ -92,6 +99,7 @@ export function changeSet(
   initMetadata: InitMetadata | undefined,
   fallback: FallbackDirective,
   retryReset = false,
+  metadata: ChangeSetMetadata = {},
 ): ChangeSetResult {
   return {
     type: 'changeSet',
@@ -100,6 +108,8 @@ export function changeSet(
     fdv1Fallback: fallback.fdv1Fallback,
     fdv1FallbackTtlMs: fallback.fdv1FallbackTtlMs,
     retryReset,
+    ...(metadata.environmentId !== undefined && { environmentId: metadata.environmentId }),
+    ...(metadata.freshness !== undefined && { freshness: metadata.freshness }),
   };
 }
 

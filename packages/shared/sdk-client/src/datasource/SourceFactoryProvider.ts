@@ -2,6 +2,7 @@ import {
   Context,
   Crypto,
   Encoding,
+  internal,
   LDHeaders,
   LDLogger,
   Requests,
@@ -16,7 +17,6 @@ import { FDv2Requestor, makeFDv2Requestor } from './fdv2/FDv2Requestor';
 import { poll as fdv2Poll } from './fdv2/PollingBase';
 import { createPollingInitializer } from './fdv2/PollingInitializer';
 import { createPollingSynchronizer } from './fdv2/PollingSynchronizer';
-import { createSynchronizerSlot, InitializerFactory, SynchronizerSlot } from './fdv2/SourceManager';
 import { createStreamingBase, PingHandler } from './fdv2/StreamingFDv2Base';
 import { createStreamingInitializer } from './fdv2/StreamingInitializerFDv2';
 import { createStreamingSynchronizer } from './fdv2/StreamingSynchronizerFDv2';
@@ -85,8 +85,8 @@ export interface SourceFactoryContext {
 
 /**
  * Converts declarative {@link InitializerEntry} and {@link SynchronizerEntry}
- * descriptors from the mode table into concrete {@link InitializerFactory}
- * and {@link SynchronizerSlot} instances that the {@link FDv2DataSource}
+ * descriptors from the mode table into concrete {@link internal.InitializerFactory}
+ * and {@link internal.SynchronizerSlot} instances that the {@link FDv2DataSource}
  * orchestrator can use.
  */
 export interface SourceFactoryProvider {
@@ -97,7 +97,7 @@ export interface SourceFactoryProvider {
   createInitializerFactory(
     entry: InitializerEntry,
     ctx: SourceFactoryContext,
-  ): InitializerFactory | undefined;
+  ): internal.InitializerFactory | undefined;
 
   /**
    * Create a synchronizer slot from a synchronizer entry descriptor.
@@ -106,7 +106,7 @@ export interface SourceFactoryProvider {
   createSynchronizerSlot(
     entry: SynchronizerEntry,
     ctx: SourceFactoryContext,
-  ): SynchronizerSlot | undefined;
+  ): internal.SynchronizerSlot | undefined;
 }
 
 function createPingHandler(
@@ -204,7 +204,7 @@ export function createDefaultSourceFactoryProvider(): SourceFactoryProvider {
     createInitializerFactory(
       entry: InitializerEntry,
       ctx: SourceFactoryContext,
-    ): InitializerFactory | undefined {
+    ): internal.InitializerFactory | undefined {
       switch (entry.type) {
         case 'polling': {
           const requestor = resolvePollingRequestor(ctx, entry.endpoints);
@@ -235,18 +235,18 @@ export function createDefaultSourceFactoryProvider(): SourceFactoryProvider {
     createSynchronizerSlot(
       entry: SynchronizerEntry,
       ctx: SourceFactoryContext,
-    ): SynchronizerSlot | undefined {
+    ): internal.SynchronizerSlot | undefined {
       switch (entry.type) {
         case 'polling': {
           const intervalMs = (entry.pollInterval ?? ctx.polling.intervalSeconds) * 1000;
           const requestor = resolvePollingRequestor(ctx, entry.endpoints);
-          return createSynchronizerSlot({
+          return internal.createSynchronizerSlot({
             create: (sg) => createPollingSynchronizer(requestor, ctx.logger, sg, intervalMs),
           });
         }
 
         case 'streaming':
-          return createSynchronizerSlot({
+          return internal.createSynchronizerSlot({
             create: (sg) => createStreamingSynchronizer(buildStreamingBase(entry, ctx, sg)),
           });
 

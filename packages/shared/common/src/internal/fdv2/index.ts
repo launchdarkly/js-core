@@ -1,6 +1,15 @@
 import { createAsyncQueue } from './AsyncQueue';
 import type { AsyncQueue } from './AsyncQueue';
 import {
+  CONDITION_CHECK_INTERVAL_MS,
+  FALLBACK_TIMEOUT_MS,
+  INIT_FALLBACK_TIMEOUT_MS,
+  RECOVERY_TIMEOUT_MS,
+  createCancelableDelay,
+  createConditionTracker,
+} from './Conditions';
+import type { CancelableDelay, ConditionConfig, ConditionTracker } from './Conditions';
+import {
   DEFAULT_FDV1_FALLBACK_TTL_MS,
   readFallbackDirective,
   readGoodbyeFallbackDirective,
@@ -24,6 +33,7 @@ import {
   valid,
 } from './FDv2SourceResult';
 import type {
+  ChangeSetMetadata,
   ChangeSetResult,
   DataSourceStatusErrorInfo,
   FailureClass,
@@ -47,27 +57,39 @@ import type {
   ProtocolState,
   Update,
 } from './protocolHandler';
+import { createSourceManager } from './SourceManager';
+import type { SourceManager } from './SourceManager';
 import type { Synchronizer, SynchronizerFactory } from './Synchronizer';
+import { createSynchronizerSlot } from './SynchronizerSlot';
+import type { SynchronizerSlot, SynchronizerSlotState } from './SynchronizerSlot';
 
 export {
   changeSet,
+  CONDITION_CHECK_INTERVAL_MS,
   createAsyncQueue,
+  createCancelableDelay,
+  createConditionTracker,
   createProtocolHandler,
+  createSourceManager,
+  createSynchronizerSlot,
   DEFAULT_FDV1_FALLBACK_TTL_MS,
   errorInfoFromError,
   errorInfoFromHttpError,
   errorInfoFromInvalidData,
   errorInfoFromNetworkError,
   errorInfoFromUnknown,
+  FALLBACK_TIMEOUT_MS,
   FDv1PayloadAdaptor,
   goodbye,
   hasPayloadData,
+  INIT_FALLBACK_TIMEOUT_MS,
   interrupted,
   NO_FALLBACK,
   PayloadProcessor,
   PayloadStreamReader,
   readFallbackDirective,
   readGoodbyeFallbackDirective,
+  RECOVERY_TIMEOUT_MS,
   resolveFallbackTtlMs,
   shutdown,
   terminalError,
@@ -79,7 +101,11 @@ export { MAX_SERVER_DIRECTED_DELAY_MS, readServerDirectedDelayMs } from './serve
 
 export type {
   AsyncQueue,
+  CancelableDelay,
+  ChangeSetMetadata,
   ChangeSetResult,
+  ConditionConfig,
+  ConditionTracker,
   DataSourceStatusErrorInfo,
   FailureClass,
   FallbackDirective,
@@ -96,8 +122,11 @@ export type {
   ProtocolErrorKind,
   ProtocolHandler,
   ProtocolState,
+  SourceManager,
   SourceState,
   StatusResult,
+  SynchronizerSlot,
+  SynchronizerSlotState,
   Synchronizer,
   SynchronizerFactory,
   Update,

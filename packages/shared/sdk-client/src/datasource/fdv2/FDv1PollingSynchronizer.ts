@@ -9,16 +9,17 @@ import {
 import { Flags } from '../../types';
 import { LDRequestError, Requestor } from '../Requestor';
 import { createAsyncQueue } from './AsyncQueue';
-import {
+
+const {
   changeSet,
   errorInfoFromHttpError,
   errorInfoFromInvalidData,
   errorInfoFromNetworkError,
-  FDv2SourceResult,
   shutdown,
   terminalError,
-} from './FDv2SourceResult';
-import { Synchronizer } from './Synchronizer';
+} = internal;
+type FDv2SourceResult = internal.FDv2SourceResult;
+type Synchronizer = internal.Synchronizer;
 
 function flagsToPayload(flags: Flags): internal.Payload {
   const updates: internal.Update[] = Object.entries(flags).map(([key, flag]) => ({
@@ -108,12 +109,13 @@ export function createFDv1PollingSynchronizer(
           state: 'interrupted',
           errorInfo: errorInfoFromInvalidData('Malformed data in FDv1 polling response'),
           fdv1Fallback: false,
+          retryReset: false,
         });
         scheduleNextPoll(startTime);
         return;
       }
 
-      resultQueue.put(changeSet(payload, { fdv1Fallback: false }));
+      resultQueue.put(changeSet(payload, undefined, { fdv1Fallback: false }));
     } catch (err) {
       if (stopped) {
         return;
@@ -142,6 +144,7 @@ export function createFDv1PollingSynchronizer(
           ? errorInfoFromHttpError(requestError.status)
           : errorInfoFromNetworkError(requestError.message),
         fdv1Fallback: false,
+        retryReset: false,
       });
     }
 
