@@ -134,6 +134,52 @@ describe('given a running HTTP server', () => {
     expect(req.body).toEqual('plain');
   });
 
+  it('does not compress a Uint8Array body', async () => {
+    server.byDefault(TestHttpHandlers.respond(200));
+
+    const requests = new NodeRequests(undefined, true);
+    const body = new TextEncoder().encode('plain-bytes');
+    await requests.fetch(server.url, {
+      method: 'POST',
+      body,
+      compressBodyIfPossible: true,
+    });
+
+    const req = await server.nextRequest();
+    expect(req.headers['content-encoding']).toBeUndefined();
+    expect(req.body).toEqual('plain-bytes');
+  });
+
+  it('does not compress a Buffer body', async () => {
+    server.byDefault(TestHttpHandlers.respond(200));
+
+    const requests = new NodeRequests(undefined, true);
+    await requests.fetch(server.url, {
+      method: 'POST',
+      body: Buffer.from('buffer-bytes'),
+      compressBodyIfPossible: true,
+    });
+
+    const req = await server.nextRequest();
+    expect(req.headers['content-encoding']).toBeUndefined();
+    expect(req.body).toEqual('buffer-bytes');
+  });
+
+  it('does not compress an empty string body', async () => {
+    server.byDefault(TestHttpHandlers.respond(200));
+
+    const requests = new NodeRequests(undefined, true);
+    await requests.fetch(server.url, {
+      method: 'POST',
+      body: '',
+      compressBodyIfPossible: true,
+    });
+
+    const req = await server.nextRequest();
+    expect(req.headers['content-encoding']).toBeUndefined();
+    expect(req.body).toEqual('');
+  });
+
   it('creates an event source against the given url', async () => {
     const requests = new NodeRequests();
     const es = requests.createEventSource(`${server.url}/stream`, {
