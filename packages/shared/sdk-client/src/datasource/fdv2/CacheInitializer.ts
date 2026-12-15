@@ -3,9 +3,10 @@ import { Context, Crypto, internal, LDLogger, Storage } from '@launchdarkly/js-s
 import { readFreshness } from '../../storage/freshness';
 import { loadCachedFlags } from '../../storage/loadCachedFlags';
 import { Flag } from '../../types';
-import { changeSet, FDv2SourceResult, shutdown } from './FDv2SourceResult';
-import { Initializer } from './Initializer';
-import { InitializerFactory } from './SourceManager';
+
+const { changeSet, shutdown } = internal;
+type FDv2SourceResult = internal.FDv2SourceResult;
+type Initializer = internal.Initializer;
 
 /**
  * Configuration for creating a cache initializer.
@@ -43,13 +44,17 @@ async function loadFromCache(config: CacheInitializerConfig): Promise<FDv2Source
 
   if (!storage) {
     logger?.debug('No storage available for cache initializer');
-    return changeSet({ version: 0, type: 'none', updates: [] }, { fdv1Fallback: false });
+    return changeSet({ version: 0, type: 'none', updates: [] }, undefined, {
+      fdv1Fallback: false,
+    });
   }
 
   const cached = await loadCachedFlags(storage, crypto, environmentNamespace, context, logger);
   if (!cached) {
     logger?.debug('Cache miss for context');
-    return changeSet({ version: 0, type: 'none', updates: [] }, { fdv1Fallback: false });
+    return changeSet({ version: 0, type: 'none', updates: [] }, undefined, {
+      fdv1Fallback: false,
+    });
   }
 
   const updates: internal.Update[] = Object.entries(cached.flags).map(
@@ -72,11 +77,11 @@ async function loadFromCache(config: CacheInitializerConfig): Promise<FDv2Source
   const freshness = await readFreshness(storage, crypto, environmentNamespace, context, logger);
 
   logger?.debug('Loaded cached flag evaluations via cache initializer');
-  return changeSet(payload, { fdv1Fallback: false }, undefined, freshness);
+  return changeSet(payload, undefined, { fdv1Fallback: false }, false, { freshness });
 }
 
 /**
- * Creates an {@link InitializerFactory} that produces cache initializers.
+ * Creates an {@link internal.InitializerFactory} that produces cache initializers.
  *
  * The cache initializer reads flag data and freshness from persistent storage
  * for the given context and returns them as a changeSet without a selector.
@@ -88,7 +93,9 @@ async function loadFromCache(config: CacheInitializerConfig): Promise<FDv2Source
  *
  * @internal
  */
-export function createCacheInitializerFactory(config: CacheInitializerConfig): InitializerFactory {
+export function createCacheInitializerFactory(
+  config: CacheInitializerConfig,
+): internal.InitializerFactory {
   return {
     isCache: true,
     // The selectorGetter is ignored: cache data has no selector.

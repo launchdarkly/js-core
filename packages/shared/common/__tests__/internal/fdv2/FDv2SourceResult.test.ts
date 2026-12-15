@@ -43,6 +43,21 @@ it('keeps payload metadata and fallback timing on a change set', () => {
   expect(hasPayloadData(result)).toBe(true);
 });
 
+it('retains environment and freshness metadata on a change set', () => {
+  const result = changeSet(payload, undefined, noFallback, false, {
+    environmentId: 'env-client',
+    freshness: 12345,
+  });
+
+  expect(result).toMatchObject({
+    type: 'changeSet',
+    payload,
+    environmentId: 'env-client',
+    freshness: 12345,
+    retryReset: false,
+  });
+});
+
 it('does not treat an unchanged payload as initialization data', () => {
   const result = changeSet({ version: 0, type: 'none', updates: [] }, undefined, noFallback);
 

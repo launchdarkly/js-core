@@ -1,8 +1,6 @@
-import { Context, Crypto, Storage } from '@launchdarkly/js-sdk-common';
+import { Context, Crypto, internal, Storage } from '@launchdarkly/js-sdk-common';
 
 import { createCacheInitializerFactory } from '../../../src/datasource/fdv2/CacheInitializer';
-import { ChangeSetResult } from '../../../src/datasource/fdv2/FDv2SourceResult';
-import { Initializer } from '../../../src/datasource/fdv2/Initializer';
 import { FRESHNESS_SUFFIX, hashContext } from '../../../src/storage/freshness';
 import { namespaceForContextData } from '../../../src/storage/namespaceUtils';
 import { Flag, Flags } from '../../../src/types';
@@ -15,6 +13,9 @@ import {
 
 const TEST_NAMESPACE = 'TestNamespace';
 const noSelector = () => undefined;
+
+type ChangeSetResult = internal.ChangeSetResult;
+type Initializer = internal.Initializer;
 
 async function storeFlagsForContext(
   storage: Storage,

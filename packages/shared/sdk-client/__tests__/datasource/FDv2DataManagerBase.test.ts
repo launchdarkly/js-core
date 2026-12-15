@@ -1,10 +1,9 @@
-import { Context } from '@launchdarkly/js-sdk-common';
+import { Context, internal } from '@launchdarkly/js-sdk-common';
 
 import { MODE_TABLE } from '../../src/datasource/ConnectionModeConfig';
 import { createFDv1PollingSynchronizer } from '../../src/datasource/fdv2/FDv1PollingSynchronizer';
 import { createFDv2DataSource } from '../../src/datasource/fdv2/FDv2DataSource';
 import { makeFDv2Requestor } from '../../src/datasource/fdv2/FDv2Requestor';
-import { createSynchronizerSlot } from '../../src/datasource/fdv2/SourceManager';
 import {
   createFDv2DataManagerBase,
   FDv2DataManagerBaseConfig,
@@ -104,7 +103,9 @@ function makeSourceFactoryProvider() {
     createInitializerFactory: jest.fn((entry: any) =>
       entry?.type === 'cache' ? { create: jest.fn(), isCache: true } : { create: jest.fn() },
     ),
-    createSynchronizerSlot: jest.fn((_entry: any) => createSynchronizerSlot({ create: jest.fn() })),
+    createSynchronizerSlot: jest.fn((_entry: any) =>
+      internal.createSynchronizerSlot({ create: jest.fn() }),
+    ),
   };
 }
 

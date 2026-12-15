@@ -1,3 +1,5 @@
+import { internal } from '@launchdarkly/js-sdk-common';
+
 export type { AsyncQueue } from './AsyncQueue';
 export { createAsyncQueue } from './AsyncQueue';
 
@@ -7,13 +9,14 @@ export { createCacheInitializerFactory } from './CacheInitializer';
 export type { FDv2PollResponse, FDv2Requestor } from './FDv2Requestor';
 export { makeFDv2Requestor } from './FDv2Requestor';
 
-export type {
-  ChangeSetResult,
-  FDv2SourceResult,
-  SourceState,
-  StatusResult,
-} from './FDv2SourceResult';
-export {
+export type ChangeSetResult = internal.ChangeSetResult;
+export type FDv2SourceResult = internal.FDv2SourceResult;
+export type SourceState = internal.SourceState;
+export type StatusResult = internal.StatusResult;
+export type Initializer = internal.Initializer;
+export type Synchronizer = internal.Synchronizer;
+
+export const {
   changeSet,
   errorInfoFromHttpError,
   errorInfoFromInvalidData,
@@ -23,10 +26,7 @@ export {
   interrupted,
   shutdown,
   terminalError,
-} from './FDv2SourceResult';
-
-export type { Initializer } from './Initializer';
-export type { Synchronizer } from './Synchronizer';
+} = internal;
 
 export { calculatePollDelay } from './calculatePollDelay';
 export { poll } from './PollingBase';
