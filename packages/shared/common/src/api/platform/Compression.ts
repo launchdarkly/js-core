@@ -5,8 +5,9 @@
  */
 export interface Compression {
   /**
-   * Compress the UTF-8 encoding of the body with gzip. Returns undefined when the platform
-   * cannot compress the input, so the caller sends it uncompressed.
+   * Compress the UTF-8 encoding of the body with gzip. The platform omits this function when it
+   * does not support gzip. Returns undefined when the platform cannot compress the input, so the
+   * caller sends it uncompressed.
    */
-  gzip(body: string): Promise<Uint8Array | undefined>;
+  gzip?(body: string): Promise<Uint8Array | undefined>;
 }

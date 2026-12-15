@@ -414,6 +414,22 @@ describe('given a platform with compression', () => {
     expect(mockFetch.mock.calls[0][1].headers).not.toHaveProperty('content-encoding');
   });
 
+  it('sends the body uncompressed when gzip is not available', async () => {
+    mockPlatform.compression = {};
+    const sender = makeSender();
+
+    await runWithTimers(() => sender.sendEventData(LDEventType.AnalyticsEvents, testEventData1));
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      `${basicConfig.serviceEndpoints.events}/bulk`,
+      expect.objectContaining({
+        body: JSON.stringify(testEventData1),
+        compressBodyIfPossible: true,
+      }),
+    );
+    expect(mockFetch.mock.calls[0][1].headers).not.toHaveProperty('content-encoding');
+  });
+
   it('sends the body uncompressed when compression returns undefined', async () => {
     mockPlatform.compression = { gzip: jest.fn().mockResolvedValue(undefined) };
     const sender = makeSender();

@@ -88,7 +88,7 @@ export default class EventSender implements LDEventSender {
       const skipCompression = !canRetry && this._retryWithoutCompression && afterTransportError;
       if (!skipCompression && this._compression && this._eventCompressionV2) {
         try {
-          const compressed = await this._compression.gzip(json);
+          const compressed = await this._compression.gzip?.(json);
           if (compressed) {
             body = compressed;
             compressBodyIfPossible = false;

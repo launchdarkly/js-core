@@ -14,8 +14,8 @@ export interface Platform {
 
   /**
    * The interface for compressing request bodies. The platform provides it when the SDK is
-   * configured to compress event payloads. An implementation returns undefined from `gzip`
-   * when compression is not possible at runtime.
+   * configured to compress event payloads. An implementation omits `gzip` or returns undefined
+   * from it when compression is not possible at runtime.
    */
   compression?: Compression;
 
