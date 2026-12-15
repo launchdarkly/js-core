@@ -13,11 +13,11 @@ the test data required by this example. See the [Vercel docs](https://vercel.com
 
 ## Setting up your LaunchDarkly environment
 
-For simplicity, we recommend [creating a new LaunchDarkly project](https://docs.launchdarkly.com/home/organize/projects/?q=create+proj) for this example app. After creating a new project, create the following feature flags with Client-side SDK availability:
+For simplicity, we recommend [creating a new LaunchDarkly project](https://launchdarkly.com/docs/home/account/project?utm_source=github&utm_medium=sdk_readme&utm_campaign=devrel&utm_term=js_sdk&utm_content=js_core_readme) for this example app. After creating a new project, create the following feature flags with Client-side SDK availability:
 
 - `test-flag` - (Boolean) - This flag is evaluated in [src/app/api/hello/route.ts](src/app/api/hello/route.ts).
 
-After creating your project, you will need to configure the LaunchDarkly Vercel integration to push feature flag data to your Vercel Global Config. Read the [Vercel integration documentation](https://docs.launchdarkly.com/integrations/vercel/) to set up the integration. Be sure to connect the **Test** environment from the project you created above.
+After creating your project, you will need to configure the LaunchDarkly Vercel integration to push feature flag data to your Vercel Global Config. Read the [Vercel integration documentation](https://launchdarkly.com/docs/integrations/vercel/?utm_source=github&utm_medium=sdk_readme&utm_campaign=devrel&utm_term=js_sdk&utm_content=js_core_readme) to set up the integration. Be sure to connect the **Test** environment from the project you created above.
 
 ## Setting up your development environment
 

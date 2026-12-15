@@ -2,7 +2,7 @@
 
 We've built a simple Electron application that demonstrates how the LaunchDarkly Electron SDK works. The app uses a main/renderer process setup: the main process connects to LaunchDarkly and manages flag state; the renderer uses the same client via IPC to evaluate flags and listen for changes.
 
-For more comprehensive instructions, see your [Quickstart page](https://app.launchdarkly.com/quickstart#/) or the [Electron SDK reference](https://docs.launchdarkly.com/sdk/client-side/electron).
+For more comprehensive instructions, see your [Quickstart page](https://app.launchdarkly.com/quickstart#/) or the [Electron SDK reference](https://launchdarkly.com/docs/sdk/client-side/electron?utm_source=github&utm_medium=sdk_readme&utm_campaign=devrel&utm_term=js_sdk&utm_content=js_core_readme).
 
 This example was scaffolded with [Electron Forge](https://www.electronforge.io/)'s `create-electron-app` script (version 7.11.1) using the `--template=vite-typescript` flag.
 

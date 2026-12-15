@@ -21,7 +21,7 @@ the test data required by this example. If you don't have a Fastly account, you 
 
 ## Setting up your LaunchDarkly environment
 
-For simplicity, we recommend [creating a new LaunchDarkly project](https://docs.launchdarkly.com/home/organize/projects/?q=create+proj) for this example app. After creating a new project, create the following feature flags:
+For simplicity, we recommend [creating a new LaunchDarkly project](https://launchdarkly.com/docs/home/account/project?utm_source=github&utm_medium=sdk_readme&utm_campaign=devrel&utm_term=js_sdk&utm_content=js_core_readme) for this example app. After creating a new project, create the following feature flags:
 
 - `example-flag` - (Boolean) - This flag is evaluated in the root endpoint
 - `animal` - (String) - This flag determines which animal image to show (values: "cat" or "dog")

@@ -2,7 +2,7 @@
 
 We've built a simple Cloudflare Worker that demonstrates how LaunchDarkly's Cloudflare SDK works.
 
-Below, you'll find the build procedure. For more comprehensive instructions, you can visit your [Quickstart page](https://app.launchdarkly.com/quickstart#/) or the [Cloudflare SDK reference guide](https://docs.launchdarkly.com/sdk/server-side/cloudflare).
+Below, you'll find the build procedure. For more comprehensive instructions, you can visit your [Quickstart page](https://app.launchdarkly.com/quickstart#/) or the [Cloudflare SDK reference guide](https://launchdarkly.com/docs/sdk/edge/cloudflare?utm_source=github&utm_medium=sdk_readme&utm_campaign=devrel&utm_term=js_sdk&utm_content=js_core_readme).
 
 This demo requires Node 22 or higher and yarn. It also requires the Wrangler CLI (v3, installed as a dev dependency of this example). The steps below run entirely against Wrangler's local simulated storage, so a Cloudflare account and login are not required to follow them; they're only needed if you want to seed the real remote preview KV namespace or run `yarn deploy`. See the [wrangler docs](https://developers.cloudflare.com/workers/wrangler/commands/#login) on how to log in to your Cloudflare account if you do need that.
 

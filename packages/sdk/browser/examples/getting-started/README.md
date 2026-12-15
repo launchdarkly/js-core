@@ -3,7 +3,7 @@
 We've built a simple browser application that demonstrates how this LaunchDarkly SDK works.
 
 Below, you'll find the build procedure. For more comprehensive instructions, you can visit your [Quickstart page](https://app.launchdarkly.com/quickstart#/) or
-the [{name of SDK} reference guide](https://docs.launchdarkly.com/sdk/client-side/javascript).
+the [{name of SDK} reference guide](https://launchdarkly.com/docs/sdk/client-side/javascript?utm_source=github&utm_medium=sdk_readme&utm_campaign=devrel&utm_term=js_sdk&utm_content=js_core_readme).
 
 ## Prerequisites
 

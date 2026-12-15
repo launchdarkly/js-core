@@ -19,7 +19,7 @@ The demo shows 2 ways to use React server-side rendering:
 
 Below, you'll find the build procedure. For more comprehensive instructions, you can visit your
 [Quickstart page](https://app.launchdarkly.com/quickstart#/) or the
-[React SDK reference guide](https://docs.launchdarkly.com/sdk/client-side/react/react-web).
+[React SDK reference guide](https://launchdarkly.com/docs/sdk/client-side/react/react-web?utm_source=github&utm_medium=sdk_readme&utm_campaign=devrel&utm_term=js_sdk&utm_content=js_core_readme).
 
 This demo requires Node.js 18 or higher.
 

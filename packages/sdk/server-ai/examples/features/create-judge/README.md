@@ -10,7 +10,7 @@ This example demonstrates how to use LaunchDarkly's `createJudge` method to eval
 
 ## Setup
 
-1. [Create an AI Config](https://launchdarkly.com/docs/home/ai-configs/create) in LaunchDarkly with the key `sample-judge`, in Judge mode. Configure a provider, model, and judge criteria messages.
+1. [Create an AI Config](https://launchdarkly.com/docs/home/agentcontrol/create?utm_source=github&utm_medium=sdk_readme&utm_campaign=devrel&utm_term=js_ai_sdk&utm_content=js_core_readme) in LaunchDarkly with the key `sample-judge`, in Judge mode. Configure a provider, model, and judge criteria messages.
 2. Copy `.env.example` to `.env` and fill in your keys:
    ```
    cp .env.example .env

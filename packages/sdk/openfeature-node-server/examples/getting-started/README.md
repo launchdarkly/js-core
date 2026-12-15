@@ -6,7 +6,7 @@ LaunchDarkly OpenFeature provider for Node.js to evaluate flags through the
 
 Below, you'll find the build procedure. For more comprehensive instructions, you
 can visit your [Quickstart page](https://app.launchdarkly.com/quickstart#/) or
-the [Node.js (server-side) reference guide](https://docs.launchdarkly.com/sdk/server-side/node-js).
+the [Node.js (server-side) reference guide](https://launchdarkly.com/docs/sdk/server-side/node-js?utm_source=github&utm_medium=sdk_readme&utm_campaign=devrel&utm_term=js_sdk&utm_content=js_core_readme).
 
 This demo requires Node.js 20 or higher.
 

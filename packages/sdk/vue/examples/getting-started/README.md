@@ -2,7 +2,7 @@
 
 We've built a simple Vue application that demonstrates how the LaunchDarkly Vue SDK works.
 
-Below, you'll find the build procedure. For more comprehensive instructions, you can visit your [Quickstart page](https://app.launchdarkly.com/quickstart#/) or the [Vue SDK reference guide](https://docs.launchdarkly.com/sdk/client-side/vue).
+Below, you'll find the build procedure. For more comprehensive instructions, you can visit your [Quickstart page](https://app.launchdarkly.com/quickstart#/) or the [Vue SDK reference guide](https://launchdarkly.com/docs/sdk/client-side/vue?utm_source=github&utm_medium=sdk_readme&utm_campaign=devrel&utm_term=js_sdk&utm_content=js_core_readme).
 
 This demo requires Node.js v18 or later.
 

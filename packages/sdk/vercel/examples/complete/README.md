@@ -9,7 +9,7 @@ This example shows how to evaluate feature flags in Vercel's edge runtime using 
 
 #### Create a new LaunchDarkly project and flags
 
-For simplicity, we recommend [creating a new LaunchDarkly project](https://docs.launchdarkly.com/home/organize/projects/?q=create+proj) for this example app. After creating a new project, create the following feature flags with Client-side SDK availability:
+For simplicity, we recommend [creating a new LaunchDarkly project](https://launchdarkly.com/docs/home/account/project?utm_source=github&utm_medium=sdk_readme&utm_campaign=devrel&utm_term=js_sdk&utm_content=js_core_readme) for this example app. After creating a new project, create the following feature flags with Client-side SDK availability:
 
 - `bootstrap-flags` - (Boolean) - This flag will determine whether or not the LaunchDarkly React SDK will bootstrap feature flags from the edge.
 - `show-debugging-info` - (Boolean) - This flag is used to expose the current flag values.
@@ -19,7 +19,7 @@ For simplicity, we recommend [creating a new LaunchDarkly project](https://docs.
 
 #### Set up the LaunchDarkly Vercel integration
 
-You will need to have the LaunchDarkly Vercel integration configured to push feature flag data to your Vercel Global Config. Read the [Vercel documentation](https://docs.launchdarkly.com/integrations/vercel/) to set up the integration. Be sure to connect the project you created above.
+You will need to have the LaunchDarkly Vercel integration configured to push feature flag data to your Vercel Global Config. Read the [Vercel documentation](https://launchdarkly.com/docs/integrations/vercel/?utm_source=github&utm_medium=sdk_readme&utm_campaign=devrel&utm_term=js_sdk&utm_content=js_core_readme) to set up the integration. Be sure to connect the project you created above.
 
 #### Set up environment variables
 

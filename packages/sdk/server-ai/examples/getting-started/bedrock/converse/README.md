@@ -10,7 +10,7 @@ This example demonstrates how to use LaunchDarkly's AI Config with the AWS Bedro
 
 ## Setup
 
-1. [Create an AI Config](https://launchdarkly.com/docs/home/ai-configs/create) in LaunchDarkly with the key `sample-completion`. Select a Bedrock model (e.g. `anthropic.claude-3-haiku-20240307-v1:0`) and add a system message.
+1. [Create an AI Config](https://launchdarkly.com/docs/home/agentcontrol/create?utm_source=github&utm_medium=sdk_readme&utm_campaign=devrel&utm_term=js_ai_sdk&utm_content=js_core_readme) in LaunchDarkly with the key `sample-completion`. Select a Bedrock model (e.g. `anthropic.claude-3-haiku-20240307-v1:0`) and add a system message.
 2. Copy `.env.example` to `.env` and fill in your keys:
    ```
    cp .env.example .env
