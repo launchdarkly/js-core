@@ -1,4 +1,10 @@
 import { createAsyncQueue } from '../../../src/internal/fdv2/AsyncQueue';
+import {
+  type FDv2SourceResult,
+  interrupted,
+  shutdown,
+  valid,
+} from '../../../src/internal/fdv2/FDv2SourceResult';
 
 it('delivers buffered items in FIFO order', async () => {
   const queue = createAsyncQueue<number>();
@@ -50,4 +56,82 @@ it('ignores puts after close', async () => {
   queue.put(1);
 
   await expect(queue.take()).resolves.toBe(0);
+});
+
+it('coalesces only consecutive buffered interrupted results', async () => {
+  const queue = createAsyncQueue<FDv2SourceResult>();
+  const first = interrupted();
+  const recovery = valid();
+  const later = interrupted();
+
+  queue.put(first);
+  queue.put(interrupted());
+  queue.put(recovery);
+  queue.put(later);
+  queue.put(interrupted());
+  queue.close(shutdown());
+
+  await expect(queue.take()).resolves.toBe(first);
+  await expect(queue.take()).resolves.toBe(recovery);
+  await expect(queue.take()).resolves.toBe(later);
+  await expect(queue.take()).resolves.toMatchObject({ state: 'shutdown' });
+});
+
+it('does not coalesce an interrupted result that reports a different failure class', async () => {
+  const queue = createAsyncQueue<FDv2SourceResult>();
+  const first = interrupted(undefined, undefined, 'normal');
+  const second = interrupted(undefined, undefined, 'unexpected');
+
+  queue.put(first);
+  queue.put(second);
+
+  await expect(queue.take()).resolves.toBe(first);
+  await expect(queue.take()).resolves.toBe(second);
+});
+
+it('does not coalesce an interrupted result that reports a retry reset', async () => {
+  const queue = createAsyncQueue<FDv2SourceResult>();
+  const first = interrupted(undefined, undefined, 'normal');
+  const reset = interrupted(undefined, undefined, 'normal', true);
+
+  queue.put(first);
+  queue.put(reset);
+
+  await expect(queue.take()).resolves.toBe(first);
+  await expect(queue.take()).resolves.toBe(reset);
+});
+
+it('does not coalesce an interrupted result that carries a fallback directive', async () => {
+  const queue = createAsyncQueue<FDv2SourceResult>();
+  const first = interrupted();
+  const fallback = interrupted(undefined, { fdv1Fallback: true });
+
+  queue.put(first);
+  queue.put(fallback);
+
+  await expect(queue.take()).resolves.toBe(first);
+  await expect(queue.take()).resolves.toBe(fallback);
+});
+
+it('does not treat a null item as an interrupted result', async () => {
+  const queue = createAsyncQueue<FDv2SourceResult | null>();
+  const failure = interrupted();
+
+  queue.put(null);
+  queue.put(failure);
+
+  await expect(queue.take()).resolves.toBeNull();
+  await expect(queue.take()).resolves.toBe(failure);
+});
+
+it('does not coalesce a non-status item that reports an interrupted state', async () => {
+  const queue = createAsyncQueue<FDv2SourceResult | { state: string }>();
+  const notStatus = { state: 'interrupted' };
+  const failure = interrupted();
+
+  queue.put(notStatus);
+  queue.put(failure);
+
+  await expect(queue.take()).resolves.toBe(notStatus);
+  await expect(queue.take()).resolves.toBe(failure);
 });

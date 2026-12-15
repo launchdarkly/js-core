@@ -8,6 +8,11 @@
  * Multiple concurrent {@link take} calls are supported. Each one receives
  * a distinct item in FIFO order.
  *
+ * Consecutive buffered interrupted status results coalesce when they report
+ * the same failure class and the later one carries neither an FDv1 fallback
+ * directive nor a retry reset. The first result is retained, and results
+ * delivered directly to waiting consumers are unchanged.
+ *
  * {@link close} ends the queue with a terminal item. Buffered items drain
  * first, then pending and future takes resolve with that item, so a terminal
  * result stays available to later readers. Puts after close are ignored.
@@ -19,6 +24,33 @@ export interface AsyncQueue<T> {
   take(): Promise<T>;
   /** Close the queue with a terminal item. Buffered items drain first. */
   close(item: T): void;
+}
+
+function isInterruptedResult(item: unknown): boolean {
+  if (typeof item !== 'object' || item === null) {
+    return false;
+  }
+  const candidate = item as { type?: unknown; state?: unknown };
+  return candidate.type === 'status' && candidate.state === 'interrupted';
+}
+
+/**
+ * Reports whether a buffered interrupted result may absorb a later one. A
+ * result that carries an FDv1 fallback directive, reports a retry reset, or
+ * reports a different failure class must stay distinct.
+ */
+function canCoalesce(retained: unknown, later: unknown): boolean {
+  const retainedStatus = retained as { fdv1Fallback?: unknown; failureClass?: unknown };
+  const laterStatus = later as {
+    fdv1Fallback?: unknown;
+    failureClass?: unknown;
+    retryReset?: unknown;
+  };
+  return (
+    laterStatus.fdv1Fallback !== true &&
+    laterStatus.retryReset !== true &&
+    laterStatus.failureClass === retainedStatus.failureClass
+  );
 }
 
 /** Creates a new {@link AsyncQueue}. */
@@ -36,6 +68,14 @@ export function createAsyncQueue<T>(): AsyncQueue<T> {
       if (waiter) {
         waiter(item);
       } else {
+        const lastItem = items[items.length - 1];
+        if (
+          isInterruptedResult(lastItem) &&
+          isInterruptedResult(item) &&
+          canCoalesce(lastItem, item)
+        ) {
+          return;
+        }
         items.push(item);
       }
     },

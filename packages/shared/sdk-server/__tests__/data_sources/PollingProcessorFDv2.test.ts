@@ -532,6 +532,50 @@ describe('given a polling processor', () => {
     expect(requestor.invalidateETagCache).toHaveBeenCalledTimes(1);
     processor.close();
   });
+
+  it('reports only initialization for a callback-mode response with no payload', () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(undefined, JSON.stringify({ events: [] }), headers),
+    );
+    const dataCallback = jest.fn();
+    const statusCallback = jest.fn();
+
+    processor.start(dataCallback, statusCallback);
+
+    expect(statusCallback.mock.calls).toEqual([[subsystem.DataSourceState.Initializing]]);
+    expect(dataCallback).not.toHaveBeenCalled();
+    expect(requestor.invalidateETagCache).toHaveBeenCalledTimes(1);
+  });
+
+  it('schedules the next poll from monotonic elapsed time when the wall clock moves backward', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2023-08-10T00:00:00Z'));
+    try {
+      let completeFirstPoll: (() => void) | undefined;
+      requestor.requestAllData = jest.fn((cb) => {
+        if (requestor.requestAllData.mock.calls.length === 1) {
+          completeFirstPoll = () => cb(undefined, fdv2JsonData, headers);
+        }
+      });
+      const dataCallback = jest.fn();
+      const statusCallback = jest.fn();
+      processor = new PollingProcessorFDv2(requestor as unknown as Requestor, 30, new TestLogger());
+
+      processor.start(dataCallback, statusCallback);
+      jest.advanceTimersByTime(1000);
+      jest.setSystemTime(new Date('2023-08-09T00:00:00Z'));
+      completeFirstPoll!();
+
+      // One second of request time leaves the remainder of the 30-second interval.
+      jest.advanceTimersByTime(28999);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(1);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+    } finally {
+      processor.stop();
+      jest.useRealTimers();
+    }
+  });
 });
 
 describe('given a polling processor with a short poll duration', () => {

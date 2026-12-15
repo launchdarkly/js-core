@@ -16,6 +16,14 @@ export interface ResetPolicy {
   noteFailure(): void;
 
   /**
+   * Restarts the healthy stretch. The next healthy report begins a new one,
+   * so progress already made toward the reset condition is discarded. It does
+   * not record a failure. It is optional. A policy without it treats a
+   * restart as a no-op.
+   */
+  restartHealthyStretch?(): void;
+
+  /**
    * Reports whether the reset condition is met.
    */
   isSatisfied(): boolean;
@@ -24,7 +32,7 @@ export interface ResetPolicy {
 /**
  * Creates a policy that resets once the component has operated without failing
  * for the given duration. Repeated healthy reports do not move the starting
- * point; only a failure clears it.
+ * point; only a failure or an explicit restart clears it.
  *
  * @param healthyForMs How long the component must operate without failing,
  * in milliseconds; must be a positive, finite number.
@@ -45,6 +53,10 @@ export function createAfterHealthyFor(
     },
 
     noteFailure(): void {
+      healthySinceMs = undefined;
+    },
+
+    restartHealthyStretch(): void {
       healthySinceMs = undefined;
     },
 
@@ -70,6 +82,10 @@ export function createAfterConsecutiveSuccesses(count: number): ResetPolicy {
     },
 
     noteFailure(): void {
+      successes = 0;
+    },
+
+    restartHealthyStretch(): void {
       successes = 0;
     },
 

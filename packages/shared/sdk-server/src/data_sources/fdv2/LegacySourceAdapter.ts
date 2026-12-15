@@ -338,11 +338,13 @@ export function createLegacySynchronizer(
     }
     let retryReset = false;
     if (kind === 'streaming') {
-      // Healthy operation starts at the first Valid result on a new stream.
-      // The reset is reported when the stream stays healthy for the threshold.
-      // Report it once per healthy streak. A later Valid does not rearm the
-      // timer until an interruption resets the health state.
-      if (resetTimer === undefined && !resetReported) {
+      // Every Valid from a streaming source marks a newly established stream,
+      // including a transport reconnect that reuses the event source. The
+      // threshold measures the health of the current stream, so each Valid
+      // rearms the timer and a reconnect never inherits time from the stream
+      // it replaced.
+      clearResetTimer();
+      if (!resetReported) {
         const timer = setTimeout(() => {
           resetTimer = undefined;
           resetReported = true;

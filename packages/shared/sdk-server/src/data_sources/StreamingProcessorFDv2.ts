@@ -2,6 +2,7 @@ import {
   ClientContext,
   DataSourceErrorKind,
   EventSource,
+  forStreaming,
   getStreamingUri,
   httpErrorMessage,
   HttpErrorResponse,
@@ -11,6 +12,7 @@ import {
   LDLogger,
   LDStreamingError,
   Requests,
+  RetryState,
   ServiceEndpoints,
   shouldRetry,
   subsystem as subsystemCommon,
@@ -25,15 +27,6 @@ import {
   readFallbackTtlMs,
 } from './fdv2/LegacySourceAdapter';
 
-/** Normal-tier reconnect ceiling for parse-failure retries. */
-const MAX_NORMAL_RECONNECT_DELAY_MS = 30 * 1000;
-
-/** Jitter subtracted from a parse-failure reconnect delay, up to half of it. */
-const RECONNECT_JITTER_RATIO = 0.5;
-
-/** Healthy streaming time after which the parse-failure backoff starts over. */
-const PARSE_FAILURE_HEALTHY_RESET_MS = 60 * 1000;
-
 /** Reads an error message without letting a hostile value throw. */
 function safeErrorMessage(error: unknown): string {
   try {
@@ -41,6 +34,28 @@ function safeErrorMessage(error: unknown): string {
   } catch {
     return 'unknown error';
   }
+}
+
+// The default the retry state substitutes for an invalid configured delay.
+const DEFAULT_STREAM_INITIAL_RECONNECT_DELAY_S = 1;
+const DEFAULT_STREAM_INITIAL_RECONNECT_DELAY_MS = DEFAULT_STREAM_INITIAL_RECONNECT_DELAY_S * 1000;
+
+// A timer delay beyond 2 ** 31 - 1 milliseconds overflows Node's timer, which
+// clamps it to 1. The cap keeps a large configured delay backing off instead
+// of reconnecting immediately.
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
+// The configured delay is in seconds. It is validated before the conversion so
+// a value that overflows the product still converts and caps rather than
+// falling to the default.
+function positiveFiniteSecondsOrDefault(value: number, logger?: LDLogger): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return value;
+  }
+  logger?.warn(
+    `initialReconnectDelayMs must be a positive, finite number of milliseconds; using the default of ${DEFAULT_STREAM_INITIAL_RECONNECT_DELAY_MS}`,
+  );
+  return DEFAULT_STREAM_INITIAL_RECONNECT_DELAY_S;
 }
 
 export default class StreamingProcessorFDv2
@@ -55,17 +70,23 @@ export default class StreamingProcessorFDv2
   private readonly _serviceEndpoints: ServiceEndpoints;
   private readonly _headers: { [key: string]: string | string[] };
   private readonly _logger?: LDLogger;
+  private readonly _retryState: RetryState;
+
+  // The configured reconnect delay in milliseconds, substituted with the
+  // default when invalid. Both the retry state and the transport receive it.
+  private readonly _streamInitialReconnectDelayMillis: number;
 
   private _eventSource?: EventSource;
+
+  // Increments each time this processor opens or stops a stream. Per-stream
+  // callbacks ignore reports from any earlier generation, so a queued event
+  // from a replaced stream has no effect even when a transport reuses the
+  // same event source object.
+  private _streamGeneration = 0;
 
   // Pending self-reconnect after a parse failure on the orchestrator path.
   private _reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
-  // Consecutive parse failures on the orchestrator path. Drives reconnect backoff.
-  private _parseFailureCount = 0;
-
-  // When the current stream last opened. Used to age out the backoff.
-  private _healthySince?: number;
   private _requests: Requests;
   private _connectionAttemptStartTime?: number;
 
@@ -92,6 +113,11 @@ export default class StreamingProcessorFDv2
     this._headers = { ...baseHeaders };
     this._serviceEndpoints = serviceEndpointsOverride ?? serviceEndpoints;
     this._logger = logger;
+    this._streamInitialReconnectDelayMillis = Math.min(
+      positiveFiniteSecondsOrDefault(this._streamInitialReconnectDelay, this._logger) * 1000,
+      MAX_TIMER_DELAY_MS,
+    );
+    this._retryState = forStreaming(this._streamInitialReconnectDelayMillis, this._logger);
     this._requests = requests;
   }
 
@@ -164,6 +190,12 @@ export default class StreamingProcessorFDv2
     statusCallback: (status: subsystemCommon.DataSourceState, err?: any) => void,
     selectorGetter?: () => string | undefined,
   ) {
+    // A start during the reconnect wait supersedes the timer. The callback
+    // clears it before calling start, so this only fires for an outside start.
+    if (this._reconnectTimer !== undefined) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = undefined;
+    }
     this._logConnectionAttempt();
     statusCallback(subsystemCommon.DataSourceState.Initializing);
 
@@ -186,10 +218,20 @@ export default class StreamingProcessorFDv2
     let fallbackRequested = false;
     let fallbackTtlMs: number | undefined;
 
+    // A start supersedes any stream in flight. Bumping the generation makes
+    // the replaced stream's callbacks stale, and closing it stops the
+    // transport from serving a stream this processor no longer owns.
+    const generation = (this._streamGeneration += 1);
+    const previousEventSource = this._eventSource;
+    this._eventSource = undefined;
+    previousEventSource?.close();
+
     const eventSource = this._requests.createEventSource(uri, {
       headers: this._headers,
-      errorFilter: (error: HttpErrorResponse) => this._retryAndHandleError(error, statusCallback),
-      initialRetryDelayMillis: 1000 * this._streamInitialReconnectDelay,
+      // A filter left over from a replaced stream must neither retry nor report.
+      errorFilter: (error: HttpErrorResponse) =>
+        this._streamGeneration === generation && this._retryAndHandleError(error, statusCallback),
+      initialRetryDelayMillis: this._streamInitialReconnectDelayMillis,
       readTimeoutMillis: 5 * 60 * 1000,
       retryResetIntervalMillis: 60 * 1000,
       urlBuilder: buildStreamUri,
@@ -212,10 +254,15 @@ export default class StreamingProcessorFDv2
     };
 
     eventSource.onopen = (e) => {
+      if (this._streamGeneration !== generation) {
+        return;
+      }
       this._logger?.info('Opened LaunchDarkly stream connection');
       this._initMetadata = internal.initMetadataFromHeaders(e.headers);
-      // Track healthy operation for the parse-failure backoff reset.
-      this._healthySince = Date.now();
+      // A transport reconnect opens a new stream, so its healthy interval
+      // starts with this success rather than continuing the previous one.
+      this._retryState.restartHealthyStretch?.();
+      this._retryState.recordSuccess();
       // The fallback signal is captured here from the connection-open response headers and
       // is honored by the payload listener above once the next payload has been applied.
       if (e.headers?.[`x-ld-fd-fallback`] === `true`) {
@@ -243,6 +290,13 @@ export default class StreamingProcessorFDv2
         },
       },
       (errorKind: DataSourceErrorKind, message: string) => {
+        // Only the first parse failure on the current stream reports and closes.
+        // A stale event from a replaced stream, or a later event from the same
+        // dispatch, must not report another failure or schedule another restart.
+        if (this._streamGeneration !== generation) {
+          return;
+        }
+
         // If a parse error fires while the fallback directive is in flight, route it
         // through the LDFlagDeliveryFallbackError path so CompositeDataSource still engages
         // FDv1. Otherwise the directive would be lost: the composite's status handler would
@@ -264,45 +318,21 @@ export default class StreamingProcessorFDv2
           );
         }
 
+        // The status callback may start a replacement stream synchronously. A
+        // stale handler must not close that replacement or schedule a
+        // reconnect for it.
+        if (this._streamGeneration !== generation) {
+          return;
+        }
+
         // parsing error was encountered, defensively close the data source
         this.stop();
 
         if (!fallbackRequested && this._orchestratorMode) {
-          // A parse failure is a normal failure. The source retries itself
-          // with a fresh stream instead of stopping permanently. The callback
-          // path leaves that restart to the composite data source.
-          //
-          // Each new event source starts with fresh transport retry state, so
-          // the parse failures carry their own backoff. The delay grows
-          // exponentially from the configured initial delay up to the normal
-          // ceiling, with jitter so a fleet does not reconnect in lockstep.
-          // A stream that stayed healthy for the streaming reset threshold
-          // starts its backoff over. A single applied payload does not reset
-          // it, so an endpoint cannot hold the delay at the initial value by
-          // sending one payload before each malformed event.
-          if (
-            this._healthySince !== undefined &&
-            Date.now() - this._healthySince >= PARSE_FAILURE_HEALTHY_RESET_MS
-          ) {
-            this._parseFailureCount = 0;
-          }
-          // The next attempt starts a new health interval. A nonconforming
-          // transport must not reuse the previous stream's timestamp.
-          this._healthySince = undefined;
-
-          // Match the transport backoff. The delay is finite and at least
-          // 1ms, even for a misconfigured reconnect option.
-          const configuredMillis = this._streamInitialReconnectDelay * 1000;
-          const baseDelayMillis = Number.isFinite(configuredMillis)
-            ? Math.max(1, configuredMillis)
-            : 1000;
-          const delayMillis = Math.min(
-            baseDelayMillis * 2 ** this._parseFailureCount,
-            MAX_NORMAL_RECONNECT_DELAY_MS,
-          );
-          this._parseFailureCount += 1;
-          const waitMillis =
-            delayMillis - Math.trunc(Math.random() * RECONNECT_JITTER_RATIO * delayMillis);
+          // A parse failure is a normal failure. The orchestrator path retries
+          // itself, while the callback path leaves restart to its composite.
+          this._retryState.recordFailure('normal');
+          const waitMillis = this._retryState.nextDelay;
           this._reconnectTimer = setTimeout(() => {
             this._reconnectTimer = undefined;
             try {
@@ -337,6 +367,9 @@ export default class StreamingProcessorFDv2
       this._logger,
     );
     payloadReader.addPayloadListener((payload) => {
+      if (this._streamGeneration !== generation) {
+        return;
+      }
       this._logConnectionResult(true);
 
       // The server may signal FDv1 fallback alongside a valid streaming payload via the
@@ -370,12 +403,17 @@ export default class StreamingProcessorFDv2
   }
 
   stop() {
+    // A stopped stream's callbacks become stale even if no new stream starts.
+    this._streamGeneration += 1;
     if (this._reconnectTimer !== undefined) {
       clearTimeout(this._reconnectTimer);
       this._reconnectTimer = undefined;
     }
-    this._eventSource?.close();
+    const eventSource = this._eventSource;
+    // A transport may deliver a queued event synchronously from close. Clearing
+    // the source first makes such an event see no live source.
     this._eventSource = undefined;
+    eventSource?.close();
   }
 
   next(): Promise<internal.FDv2SourceResult> {

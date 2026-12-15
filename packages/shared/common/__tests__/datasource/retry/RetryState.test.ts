@@ -1,6 +1,7 @@
 import {
   createAfterConsecutiveSuccesses,
   createAfterHealthyFor,
+  ResetPolicy,
 } from '../../../src/datasource/retry/ResetPolicy';
 import {
   createRetryState,
@@ -61,6 +62,48 @@ it('doubles the delay on consecutive normal failures up to the normal ceiling', 
     delays.push(state.nextDelay);
   }
   expect(delays).toEqual([1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+});
+
+it('restarts the reset stretch without recording a failure', () => {
+  const state = streamingState();
+  state.recordFailure('normal');
+  state.recordSuccess();
+  now = 30 * 1000;
+  state.restartHealthyStretch?.();
+  now = MINUTE;
+  state.recordFailure('normal');
+  // Only the 30 seconds after the restart are healthy, so the state does not
+  // reset and the delay keeps doubling.
+  expect(state.nextDelay).toEqual(2000);
+});
+
+it('treats a restart as a no-op for a policy without the optional method', () => {
+  const policy: ResetPolicy = {
+    noteHealthy(): void {},
+    noteFailure(): void {},
+    isSatisfied(): boolean {
+      return false;
+    },
+  };
+  const state = streamingState({ resetPolicy: policy });
+
+  state.restartHealthyStretch?.();
+  state.recordFailure('normal');
+  expect(state.nextDelay).toEqual(1000);
+});
+
+it('accepts a custom implementation without restartHealthyStretch', () => {
+  const custom: RetryState = {
+    get nextDelay(): number {
+      return 0;
+    },
+    recordFailure(): void {},
+    recordSuccess(): void {},
+    applyServerDirectedRetry(): void {},
+  };
+
+  // The streaming source invokes the method only when it is present.
+  expect(() => custom.restartHealthyStretch?.()).not.toThrow();
 });
 
 it('moves to the extended regime on the first unexpected failure', () => {
