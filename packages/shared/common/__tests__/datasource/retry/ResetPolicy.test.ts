@@ -48,6 +48,30 @@ it('clears the healthy stretch on a failure', () => {
   expect(policy.isSatisfied()).toEqual(false);
 });
 
+it('restarts the healthy stretch without recording a failure', () => {
+  const policy = createAfterHealthyFor(MINUTE, clock);
+  policy.noteHealthy();
+  now = 30 * 1000;
+  policy.restartHealthyStretch?.();
+  // The new stretch starts at the restart, so 30 seconds of healthy time
+  // already elapsed no longer counts.
+  now = 90 * 1000;
+  expect(policy.isSatisfied()).toEqual(false);
+  policy.noteHealthy();
+  now = 90 * 1000 + MINUTE;
+  expect(policy.isSatisfied()).toEqual(true);
+});
+
+it('restarts the success count without recording a failure', () => {
+  const policy = createAfterConsecutiveSuccesses(2);
+  policy.noteHealthy();
+  policy.restartHealthyStretch?.();
+  policy.noteHealthy();
+  expect(policy.isSatisfied()).toEqual(false);
+  policy.noteHealthy();
+  expect(policy.isSatisfied()).toEqual(true);
+});
+
 it('is satisfied by consecutive successes and not by fewer', () => {
   const policy = createAfterConsecutiveSuccesses(2);
   expect(policy.isSatisfied()).toEqual(false);

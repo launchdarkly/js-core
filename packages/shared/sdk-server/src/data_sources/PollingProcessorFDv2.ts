@@ -6,6 +6,7 @@ import {
   LDFlagDeliveryFallbackError,
   LDLogger,
   LDPollingError,
+  monotonicNow,
   subsystem as subsystemCommon,
 } from '@launchdarkly/js-sdk-common';
 
@@ -85,7 +86,7 @@ export default class PollingProcessorFDv2
       return;
     }
 
-    const startTime = Date.now();
+    const startTime = monotonicNow();
     this._logger?.debug('Polling LaunchDarkly for feature flag updates');
     this._requestor.requestAllData((err, body, headers, fallbackToFDv1, status) => {
       if (this._stopped) {
@@ -95,7 +96,7 @@ export default class PollingProcessorFDv2
       // Preserve the server-directed fallback TTL alongside the fallback flag.
       const fallbackTtlMs = fallbackToFDv1 ? readFallbackTtlMs(headers) : undefined;
 
-      const elapsed = Date.now() - startTime;
+      const elapsed = monotonicNow() - startTime;
       const sleepFor = Math.max(this._pollInterval * 1000 - elapsed, 0);
 
       // Helper to emit the terminal FDv1 fallback signal. Callers must `return` after

@@ -272,6 +272,36 @@ it('reports a streaming retry reset only once per healthy streak', async () => {
   }
 });
 
+it('measures the streaming reset from the latest Valid status', async () => {
+  jest.useFakeTimers();
+  try {
+    const source = legacySource();
+    let statusCallback: any;
+    source.start.mockImplementation((_dataCallback, status) => {
+      statusCallback = status;
+    });
+    const synchronizer = createLegacySynchronizer(source, 'streaming');
+
+    const pending = synchronizer.next();
+    statusCallback(subsystem.DataSourceState.Valid);
+    // A second stream reports Valid before the threshold elapses.
+    jest.advanceTimersByTime(30 * 1000);
+    statusCallback(subsystem.DataSourceState.Valid);
+    jest.advanceTimersByTime(30 * 1000);
+
+    // Only the latest open's 30 seconds count, so the reset is not due yet.
+    const marker = Symbol('no-result');
+    const outcome = await Promise.race([pending, Promise.resolve(marker)]);
+    expect(outcome).toBe(marker);
+
+    jest.advanceTimersByTime(30 * 1000);
+    await expect(pending).resolves.toMatchObject({ state: 'valid', retryReset: true });
+    synchronizer.close();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it('closes the queue after a change set that carries the fallback directive', async () => {
   const source = legacySource();
   source.start.mockImplementation((dataCallback) => {

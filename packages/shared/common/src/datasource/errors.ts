@@ -43,8 +43,9 @@ export class LDFlagDeliveryFallbackError extends Error {
   public readonly code?: number;
   public readonly recoverable: boolean;
   /**
-   * How long to remain on FDv1, in milliseconds, when the directive carried a
-   * TTL. Undefined when the directive carried none.
+   * How long to remain on FDv1, in milliseconds. Undefined only when there is
+   * no FDv1 fallback directive. A directive without a TTL resolves to the
+   * jittered default before this error is constructed.
    */
   public readonly fdv1FallbackTtlMs?: number;
 
