@@ -13,18 +13,19 @@ import {
 
 import { processFlagEval } from '../flagEvalMapper';
 import { createAsyncQueue } from './AsyncQueue';
-import {
+
+const {
   changeSet,
   errorInfoFromHttpError,
   errorInfoFromInvalidData,
   errorInfoFromNetworkError,
   errorInfoFromUnknown,
-  FDv2SourceResult,
   goodbye,
   interrupted,
   shutdown,
   terminalError,
-} from './FDv2SourceResult';
+} = internal;
+type FDv2SourceResult = internal.FDv2SourceResult;
 
 /**
  * Handler invoked when a legacy `"ping"` event is received on the stream.
@@ -192,7 +193,7 @@ export function createStreamingBase(config: {
     switch (action.type) {
       case 'payload':
         logConnectionResult(true);
-        putWithFallback((fallback) => changeSet(action.payload, fallback));
+        putWithFallback((fallback) => changeSet(action.payload, undefined, fallback));
         break;
 
       case 'goodbye': {

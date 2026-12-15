@@ -1,0 +1,270 @@
+import { shutdown } from '../../../src/internal/fdv2/FDv2SourceResult';
+import type { InitializerFactory } from '../../../src/internal/fdv2/Initializer';
+import { createSourceManager } from '../../../src/internal/fdv2/SourceManager';
+import type { SynchronizerFactory } from '../../../src/internal/fdv2/Synchronizer';
+
+function initializerFactory(name: string): InitializerFactory {
+  return {
+    name,
+    create: () => ({ run: jest.fn().mockResolvedValue(shutdown()), close: jest.fn() }),
+  };
+}
+
+function synchronizerFactory(name: string): SynchronizerFactory {
+  return {
+    name,
+    create: () => ({ next: jest.fn().mockResolvedValue(shutdown()), close: jest.fn() }),
+  };
+}
+
+it('runs initializers in configuration order and passes the selector getter', () => {
+  const selectorGetter = () => 'selector';
+  const first = initializerFactory('first');
+  const firstCreate = jest.spyOn(first, 'create');
+  const manager = createSourceManager([first, initializerFactory('second')], [], selectorGetter);
+
+  expect(manager.getNextInitializer()).toBeDefined();
+  expect(manager.currentName).toBe('first');
+  expect(firstCreate).toHaveBeenCalledWith(selectorGetter);
+  expect(manager.getNextInitializer()).toBeDefined();
+  expect(manager.currentName).toBe('second');
+  expect(manager.getNextInitializer()).toBeUndefined();
+  manager.close();
+});
+
+it('closes the previous initializer before selecting the next', () => {
+  const firstClose = jest.fn();
+  const first: InitializerFactory = {
+    name: 'first',
+    create: () => ({ run: jest.fn(), close: firstClose }),
+  };
+  const manager = createSourceManager([first, initializerFactory('second')], [], () => undefined);
+
+  manager.getNextInitializer();
+  manager.getNextInitializer();
+
+  expect(firstClose).toHaveBeenCalledTimes(1);
+  manager.close();
+});
+
+it('wraps synchronizer selection around the preference list', () => {
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
+    ],
+    () => undefined,
+  );
+
+  expect(manager.getNextSynchronizer()).toBeDefined();
+  expect(manager.currentName).toBe('primary');
+  expect(manager.getNextSynchronizer()).toBeDefined();
+  expect(manager.currentName).toBe('fallback');
+  expect(manager.getNextSynchronizer()).toBeDefined();
+  expect(manager.currentName).toBe('primary');
+  manager.close();
+});
+
+it('selects the preferred eligible synchronizer on recovery', () => {
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
+    ],
+    () => undefined,
+  );
+
+  manager.getNextSynchronizer();
+  manager.getNextSynchronizer();
+  expect(manager.hasMorePreferredEligible()).toBe(true);
+
+  expect(manager.selectPreferredSynchronizer()).toBeDefined();
+  expect(manager.currentName).toBe('primary');
+  expect(manager.hasMorePreferredEligible()).toBe(false);
+  manager.close();
+});
+
+it('skips a blocked synchronizer and updates the eligible count', () => {
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
+    ],
+    () => undefined,
+  );
+
+  expect(manager.eligibleCount).toBe(2);
+  manager.getNextSynchronizer();
+  manager.blockCurrentSynchronizer();
+
+  expect(manager.eligibleCount).toBe(1);
+  expect(manager.getNextSynchronizer()).toBeDefined();
+  expect(manager.currentName).toBe('fallback');
+  expect(manager.hasMorePreferredEligible()).toBe(false);
+  manager.close();
+});
+
+it('returns undefined when every synchronizer is blocked', () => {
+  const manager = createSourceManager(
+    [],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+  );
+
+  manager.getNextSynchronizer();
+  manager.blockCurrentSynchronizer();
+
+  expect(manager.getNextSynchronizer()).toBeUndefined();
+  expect(manager.currentName).toBeUndefined();
+  expect(manager.eligibleCount).toBe(0);
+  manager.close();
+});
+
+it('selects only FDv1 after a directive', () => {
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('fdv1'), isFDv1Fallback: true, state: 'blocked' },
+    ],
+    () => undefined,
+  );
+
+  expect(manager.hasFDv1Fallback).toBe(true);
+  manager.fdv1Fallback();
+
+  expect(manager.getNextSynchronizer()).toBeDefined();
+  expect(manager.currentName).toBe('fdv1');
+  expect(manager.isCurrentFDv1Fallback).toBe(true);
+  expect(manager.eligibleCount).toBe(1);
+  manager.close();
+});
+
+it('rotates an initially-unblocked FDv1 slot with the other synchronizers', () => {
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('fdv1'), isFDv1Fallback: true, state: 'available' },
+    ],
+    () => undefined,
+  );
+
+  manager.getNextSynchronizer();
+  expect(manager.currentName).toBe('primary');
+  manager.getNextSynchronizer();
+  expect(manager.currentName).toBe('fdv1');
+
+  manager.fdv1Fallback();
+  expect(manager.getNextSynchronizer()).toBeDefined();
+  expect(manager.currentName).toBe('fdv1');
+  expect(manager.eligibleCount).toBe(1);
+  manager.close();
+});
+
+it('keeps every configured FDv1 slot for fallback', () => {
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('fdv1-a'), isFDv1Fallback: true, state: 'blocked' },
+      { factory: synchronizerFactory('fdv1-b'), isFDv1Fallback: true, state: 'blocked' },
+    ],
+    () => undefined,
+  );
+
+  manager.fdv1Fallback();
+  expect(manager.eligibleCount).toBe(2);
+  expect(manager.hasFDv1Fallback).toBe(true);
+  manager.close();
+});
+
+it('reports when no FDv1 fallback is configured', () => {
+  const manager = createSourceManager(
+    [],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+  );
+
+  expect(manager.hasFDv1Fallback).toBe(false);
+  expect(manager.isCurrentFDv1Fallback).toBe(false);
+  manager.close();
+});
+
+it('closes the active source once and prevents further selection', () => {
+  const close = jest.fn();
+  const factory: SynchronizerFactory = {
+    name: 'primary',
+    create: () => ({ next: jest.fn(), close }),
+  };
+  const manager = createSourceManager(
+    [],
+    [{ factory, isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+  );
+  manager.getNextSynchronizer();
+
+  manager.close();
+  manager.close();
+
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(manager.getNextSynchronizer()).toBeUndefined();
+  expect(manager.getNextInitializer()).toBeUndefined();
+});
+
+it('detaches the active source before a throwing close', () => {
+  const throwing: SynchronizerFactory = {
+    name: 'throwing',
+    create: () => ({
+      next: jest.fn(),
+      close: jest.fn(() => {
+        throw new Error('close failed');
+      }),
+    }),
+  };
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: throwing, isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
+    ],
+    () => undefined,
+  );
+  manager.getNextSynchronizer();
+
+  // The first transition throws from the faulty close, but the source is
+  // already detached, so the next selection succeeds instead of repeating
+  // the same throw.
+  expect(() => manager.getNextSynchronizer()).toThrow('close failed');
+  expect(manager.getNextSynchronizer()).toBeDefined();
+  expect(manager.currentName).toBe('fallback');
+  manager.close();
+});
+
+it('clears the active reference even when close throws during shutdown', () => {
+  const throwingClose = jest.fn(() => {
+    throw new Error('close failed');
+  });
+  const factory: SynchronizerFactory = {
+    name: 'primary',
+    create: () => ({ next: jest.fn(), close: throwingClose }),
+  };
+  const manager = createSourceManager(
+    [],
+    [{ factory, isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+  );
+  manager.getNextSynchronizer();
+
+  expect(() => manager.close()).toThrow('close failed');
+
+  // The reference is already detached, so a repeated close does not throw
+  // again and no source remains selected.
+  expect(() => manager.close()).not.toThrow();
+  expect(throwingClose).toHaveBeenCalledTimes(1);
+  expect(manager.currentName).toBeUndefined();
+});

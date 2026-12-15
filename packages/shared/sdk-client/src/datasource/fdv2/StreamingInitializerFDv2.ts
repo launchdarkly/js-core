@@ -1,6 +1,10 @@
-import { FDv2SourceResult, shutdown } from './FDv2SourceResult';
-import { Initializer } from './Initializer';
+import { internal } from '@launchdarkly/js-sdk-common';
+
 import { StreamingFDv2Base } from './StreamingFDv2Base';
+
+const { shutdown } = internal;
+type FDv2SourceResult = internal.FDv2SourceResult;
+type Initializer = internal.Initializer;
 
 /**
  * Creates a one-shot streaming initializer for FDv2.

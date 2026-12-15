@@ -1,12 +1,11 @@
 import { DataSourceErrorKind, internal } from '@launchdarkly/js-sdk-common';
 
-import { FDv2SourceResult, shutdown } from '../../../src/datasource/fdv2/FDv2SourceResult';
-import { Initializer } from '../../../src/datasource/fdv2/Initializer';
-import {
-  InitializerFactory,
-  SynchronizerFactory,
-} from '../../../src/datasource/fdv2/SourceManager';
-import { Synchronizer } from '../../../src/datasource/fdv2/Synchronizer';
+const { shutdown } = internal;
+type FDv2SourceResult = internal.FDv2SourceResult;
+type Initializer = internal.Initializer;
+type InitializerFactory = internal.InitializerFactory;
+type Synchronizer = internal.Synchronizer;
+type SynchronizerFactory = internal.SynchronizerFactory;
 
 export function makeLogger() {
   return {
