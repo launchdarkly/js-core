@@ -80,10 +80,7 @@ export default class StreamingProcessorFDv2
 
   // The status callback of the stream that is running. A start that replaces
   // the stream reports it closed through this callback.
-  private _streamStatusCallback?: (
-    status: subsystemCommon.DataSourceState,
-    err?: any,
-  ) => void;
+  private _streamStatusCallback?: (status: subsystemCommon.DataSourceState, err?: any) => void;
 
   // Pending self-reconnect after a parse failure on the orchestrator path.
   private _reconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -219,14 +216,23 @@ export default class StreamingProcessorFDv2
     let fallbackRequested = false;
     let fallbackTtlMs: number | undefined;
 
-    // A start supersedes any stream in flight. Report the replaced stream
-    // closed to its reader, then close it so the transport does not serve a
-    // stream this processor no longer owns.
+    // A start supersedes any stream in flight, and any reader a previous stop
+    // left attached. Detach both before any consumer code runs so a re-entrant
+    // start sees a consistent state.
     const previousEventSource = this._eventSource;
-    if (previousEventSource) {
-      this._streamStatusCallback?.(subsystemCommon.DataSourceState.Closed);
-      this._eventSource = undefined;
-      previousEventSource.close();
+    const previousStatusCallback = this._streamStatusCallback;
+    this._eventSource = undefined;
+    this._streamStatusCallback = undefined;
+    previousEventSource?.close();
+    if (
+      previousStatusCallback &&
+      (previousEventSource || previousStatusCallback !== statusCallback)
+    ) {
+      previousStatusCallback(subsystemCommon.DataSourceState.Closed);
+      // A callback that started a new stream owns the processor now.
+      if (this._eventSource) {
+        return;
+      }
     }
 
     const eventSource = this._requests.createEventSource(uri, {
@@ -309,6 +315,9 @@ export default class StreamingProcessorFDv2
             fallbackTtlMs,
           );
           this._logger?.warn(fallbackErr.message);
+          // This stream has reported its terminal status. A start from this
+          // callback must not report it again.
+          this._streamStatusCallback = undefined;
           statusCallback(subsystemCommon.DataSourceState.Closed, fallbackErr);
         } else {
           statusCallback(
@@ -404,7 +413,6 @@ export default class StreamingProcessorFDv2
     }
     this._eventSource?.close();
     this._eventSource = undefined;
-    this._streamStatusCallback = undefined;
   }
 
   next(): Promise<internal.FDv2SourceResult> {
