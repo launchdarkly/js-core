@@ -78,6 +78,13 @@ export default class StreamingProcessorFDv2
 
   private _eventSource?: EventSource;
 
+  // The status callback of the stream that is running. A start that replaces
+  // the stream reports it closed through this callback.
+  private _streamStatusCallback?: (
+    status: subsystemCommon.DataSourceState,
+    err?: any,
+  ) => void;
+
   // Pending self-reconnect after a parse failure on the orchestrator path.
   private _reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -212,11 +219,15 @@ export default class StreamingProcessorFDv2
     let fallbackRequested = false;
     let fallbackTtlMs: number | undefined;
 
-    // A start supersedes any stream in flight. Closing it stops the transport
-    // from serving a stream this processor no longer owns.
+    // A start supersedes any stream in flight. Report the replaced stream
+    // closed to its reader, then close it so the transport does not serve a
+    // stream this processor no longer owns.
     const previousEventSource = this._eventSource;
-    this._eventSource = undefined;
-    previousEventSource?.close();
+    if (previousEventSource) {
+      this._streamStatusCallback?.(subsystemCommon.DataSourceState.Closed);
+      this._eventSource = undefined;
+      previousEventSource.close();
+    }
 
     const eventSource = this._requests.createEventSource(uri, {
       headers: this._headers,
@@ -227,6 +238,7 @@ export default class StreamingProcessorFDv2
       urlBuilder: buildStreamUri,
     });
     this._eventSource = eventSource;
+    this._streamStatusCallback = statusCallback;
 
     // Assign every on* handler before the PayloadStreamReader below registers its listeners.
     // An EventSource implementation may implement on* assignment by replacing the registered
@@ -303,6 +315,12 @@ export default class StreamingProcessorFDv2
             subsystemCommon.DataSourceState.Interrupted,
             new LDStreamingError(errorKind, message),
           );
+        }
+
+        // A status callback can start a replacement stream synchronously. Only
+        // close the stream this handler belongs to.
+        if (this._eventSource !== eventSource) {
+          return;
         }
 
         // parsing error was encountered, defensively close the data source
@@ -386,6 +404,7 @@ export default class StreamingProcessorFDv2
     }
     this._eventSource?.close();
     this._eventSource = undefined;
+    this._streamStatusCallback = undefined;
   }
 
   next(): Promise<internal.FDv2SourceResult> {
