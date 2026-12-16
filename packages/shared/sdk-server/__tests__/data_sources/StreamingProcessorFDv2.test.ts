@@ -1027,6 +1027,71 @@ describe('given a stream processor with mock event source', () => {
     streamingProcessor.close();
   });
 
+  it('keeps the stream a status callback starts when it replaces the old one', () => {
+    const firstStream = mockEventSource;
+    mockStatusCallback.mockImplementation((state: subsystem.DataSourceState) => {
+      if (state === subsystem.DataSourceState.Closed) {
+        streamingProcessor.start(mockDataCallback, mockStatusCallback);
+      }
+    });
+
+    streamingProcessor.start(mockDataCallback, mockStatusCallback);
+    const created = (basicPlatform.requests.createEventSource as jest.Mock).mock.results.map(
+      (result: any) => result.value,
+    );
+    expect(created.length).toBe(2);
+
+    streamingProcessor.stop();
+    expect(firstStream.close).toHaveBeenCalled();
+    created.forEach((stream: any) => expect(stream.close).toHaveBeenCalled());
+  });
+
+  it('closes the replaced stream when its status callback throws', () => {
+    const firstStream = mockEventSource;
+    mockStatusCallback.mockImplementation((state: subsystem.DataSourceState) => {
+      if (state === subsystem.DataSourceState.Closed) {
+        throw new Error('callback failed');
+      }
+    });
+
+    expect(() => streamingProcessor.start(mockDataCallback, mockStatusCallback)).toThrow(
+      'callback failed',
+    );
+    expect(firstStream.close).toHaveBeenCalled();
+    streamingProcessor.stop();
+    expect(firstStream.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports the previous reader closed when a start follows a parse failure', async () => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      streamingProcessor.close();
+      streamingProcessor = new StreamingProcessorFDv2(
+        {
+          basicConfiguration: getBasicConfiguration(logger),
+          platform: basicPlatform,
+        },
+        '/all',
+        [],
+        { authorization: 'my-sdk-key' },
+        diagnosticsManager,
+      );
+      const first = streamingProcessor.next();
+      mockEventSource.addEventListener.mock.calls[0][1]({
+        data: '{"payloads": [{"intent INTENTIONAL CORRUPTION MUWAHAHAHA',
+      });
+      await expect(first).resolves.toMatchObject({ state: 'interrupted' });
+
+      // A direct start during the reconnect wait replaces the pending restart.
+      const pending = streamingProcessor.next();
+      streamingProcessor.start(mockDataCallback, mockStatusCallback);
+      await expect(pending).resolves.toMatchObject({ state: 'shutdown' });
+      streamingProcessor.close();
+    } finally {
+      random.mockRestore();
+    }
+  });
+
   it('stops a partially started replacement stream on a restart failure', async () => {
     streamingProcessor.close();
     streamingProcessor = new StreamingProcessorFDv2(
