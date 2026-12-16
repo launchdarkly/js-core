@@ -205,10 +205,6 @@ export interface EventSourceCapabilities {
 export interface Requests {
   fetch(url: string, options?: Options): Promise<Response>;
 
-  /**
-   * Each call returns a new EventSource instance, and a consumer treats event-source
-   * identity as stream identity.
-   */
   createEventSource(url: string, eventSourceInitDict: EventSourceInitDict): EventSource;
 
   getEventSourceCapabilities(): EventSourceCapabilities;

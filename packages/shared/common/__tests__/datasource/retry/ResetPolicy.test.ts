@@ -52,7 +52,7 @@ it('restarts the healthy stretch without recording a failure', () => {
   const policy = createAfterHealthyFor(MINUTE, clock);
   policy.noteHealthy();
   now = 30 * 1000;
-  policy.restartHealthyStretch?.();
+  policy.restartHealthyInterval?.();
   // The new stretch starts at the restart, so 30 seconds of healthy time
   // already elapsed no longer counts.
   now = 90 * 1000;
@@ -65,7 +65,7 @@ it('restarts the healthy stretch without recording a failure', () => {
 it('restarts the success count without recording a failure', () => {
   const policy = createAfterConsecutiveSuccesses(2);
   policy.noteHealthy();
-  policy.restartHealthyStretch?.();
+  policy.restartHealthyInterval?.();
   policy.noteHealthy();
   expect(policy.isSatisfied()).toEqual(false);
   policy.noteHealthy();
