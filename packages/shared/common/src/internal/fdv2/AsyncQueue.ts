@@ -53,7 +53,7 @@ function canCoalesce(retained: unknown, later: unknown): boolean {
   );
 }
 
-/** Creates a new {@link AsyncQueue}. */
+/** Creates an empty queue with no buffered results and no terminal result. */
 export function createAsyncQueue<T>(): AsyncQueue<T> {
   const items: T[] = [];
   const waiters: Array<(item: T) => void> = [];

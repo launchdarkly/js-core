@@ -1082,7 +1082,6 @@ describe('given a stream processor with mock event source', () => {
       });
       await expect(first).resolves.toMatchObject({ state: 'interrupted' });
 
-      // A direct start during the reconnect wait replaces the pending restart.
       const pending = streamingProcessor.next();
       streamingProcessor.start(mockDataCallback, mockStatusCallback);
       await expect(pending).resolves.toMatchObject({ state: 'shutdown' });
@@ -1090,6 +1089,267 @@ describe('given a stream processor with mock event source', () => {
     } finally {
       random.mockRestore();
     }
+  });
+
+  it('keeps a replacement stream open when the fallback payload callback starts it', () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    (basicPlatform.requests.createEventSource as jest.Mock).mockClear();
+    let startedReplacement = false;
+    const replacementStatusCallback = jest.fn();
+    const dataCallback = jest.fn(() => {
+      if (!startedReplacement) {
+        startedReplacement = true;
+        streamingProcessor.start(mockDataCallback, replacementStatusCallback);
+      }
+    });
+    streamingProcessor.start(dataCallback, jest.fn());
+    const streamA = mockEventSource;
+    streamA.onopen({ headers: { ...openHeaders, 'x-ld-fd-fallback': 'true' } });
+    streamA.addEventListener.mock.calls[0][1](events['server-intent']);
+    streamA.addEventListener.mock.calls[1][1](events['put-object']);
+    streamA.addEventListener.mock.calls[3][1](events['payload-transferred']);
+
+    const created = (basicPlatform.requests.createEventSource as jest.Mock).mock.results.map(
+      (result: any) => result.value,
+    );
+    expect(created.length).toBe(2);
+    expect(created[1].close).not.toHaveBeenCalled();
+    streamingProcessor.stop();
+  });
+
+  it('ignores a stale fallback parse event from a replaced stream', () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    (basicPlatform.requests.createEventSource as jest.Mock).mockClear();
+    const firstStatusCallback = jest.fn();
+    const secondStatusCallback = jest.fn();
+    streamingProcessor.start(mockDataCallback, firstStatusCallback);
+    const streamA = mockEventSource;
+    streamA.onopen({ headers: { ...openHeaders, 'x-ld-fd-fallback': 'true' } });
+
+    streamingProcessor.start(mockDataCallback, secondStatusCallback);
+    streamA.addEventListener.mock.calls[0][1]({ data: '{bad' });
+    streamingProcessor.start(mockDataCallback, jest.fn());
+
+    expect(secondStatusCallback).toHaveBeenCalledWith(subsystem.DataSourceState.Closed);
+    streamingProcessor.stop();
+  });
+
+  it('notifies the replaced reader when closing the old stream throws', () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    (basicPlatform.requests.createEventSource as jest.Mock).mockClear();
+    const firstStatusCallback = jest.fn();
+    streamingProcessor.start(mockDataCallback, firstStatusCallback);
+    const streamA = mockEventSource;
+    streamA.close.mockImplementation(() => {
+      throw new Error('close failed');
+    });
+
+    expect(() => streamingProcessor.start(mockDataCallback, jest.fn())).toThrow('close failed');
+    expect(firstStatusCallback).toHaveBeenCalledWith(subsystem.DataSourceState.Closed);
+  });
+
+  it('does not create a stream when a callback stops the start', () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    (basicPlatform.requests.createEventSource as jest.Mock).mockClear();
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    const statusCallback = jest.fn((state: subsystem.DataSourceState) => {
+      if (state === subsystem.DataSourceState.Initializing) {
+        streamingProcessor.close();
+      }
+    });
+
+    streamingProcessor.start(mockDataCallback, statusCallback);
+
+    expect(createEventSource).not.toHaveBeenCalled();
+  });
+
+  it('does not create a stream when the replaced reader stops the start', () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    (basicPlatform.requests.createEventSource as jest.Mock).mockClear();
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    const firstStatusCallback = jest.fn();
+    streamingProcessor.start(mockDataCallback, firstStatusCallback);
+    firstStatusCallback.mockImplementation((state: subsystem.DataSourceState) => {
+      if (state === subsystem.DataSourceState.Closed) {
+        streamingProcessor.stop();
+      }
+    });
+
+    streamingProcessor.start(mockDataCallback, jest.fn());
+
+    expect(createEventSource).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a terminal HTTP failure once when its callback starts a replacement', () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    (basicPlatform.requests.createEventSource as jest.Mock).mockClear();
+    const replacementStatusCallback = jest.fn();
+    const statusCallback = jest.fn((state: subsystem.DataSourceState) => {
+      if (state === subsystem.DataSourceState.Closed) {
+        streamingProcessor.start(mockDataCallback, replacementStatusCallback);
+      }
+    });
+    streamingProcessor.start(mockDataCallback, statusCallback);
+
+    expect(simulateError({ status: 401, message: 'unauthorized' })).toBe(false);
+
+    const closedCalls = statusCallback.mock.calls.filter(
+      (call) => call[0] === subsystem.DataSourceState.Closed,
+    );
+    expect(closedCalls).toHaveLength(1);
+    const created = (basicPlatform.requests.createEventSource as jest.Mock).mock.results.map(
+      (result: any) => result.value,
+    );
+    expect(created.length).toBe(2);
+    expect(created[1].close).not.toHaveBeenCalled();
+    streamingProcessor.stop();
+  });
+
+  it('closes the stream when a terminal parse callback throws', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    (basicPlatform.requests.createEventSource as jest.Mock).mockClear();
+    const statusCallback = jest.fn((state: subsystem.DataSourceState) => {
+      if (state === subsystem.DataSourceState.Closed) {
+        throw new Error('consumer failed');
+      }
+    });
+    streamingProcessor.start(mockDataCallback, statusCallback);
+    const streamA = mockEventSource;
+    streamA.onopen({ headers: { ...openHeaders, 'x-ld-fd-fallback': 'true' } });
+
+    await expect(streamA.addEventListener.mock.calls[0][1]({ data: '{bad' })).rejects.toThrow(
+      'consumer failed',
+    );
+    expect(streamA.close).toHaveBeenCalled();
+  });
+
+  it('does not report a stopped reader closed when a later start uses a different callback', () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    (basicPlatform.requests.createEventSource as jest.Mock).mockClear();
+    const firstStatusCallback = jest.fn();
+    streamingProcessor.start(mockDataCallback, firstStatusCallback);
+    streamingProcessor.stop();
+    streamingProcessor.start(mockDataCallback, jest.fn());
+
+    expect(firstStatusCallback).not.toHaveBeenCalledWith(subsystem.DataSourceState.Closed);
+    streamingProcessor.stop();
+  });
+
+  it('reports one Closed when a terminal fallback parse callback starts a replacement', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    (basicPlatform.requests.createEventSource as jest.Mock).mockClear();
+    const replacementStatusCallback = jest.fn();
+    const statusCallback = jest.fn((state: subsystem.DataSourceState) => {
+      if (state === subsystem.DataSourceState.Closed) {
+        streamingProcessor.start(mockDataCallback, replacementStatusCallback);
+      }
+    });
+    streamingProcessor.start(mockDataCallback, statusCallback);
+    const streamA = mockEventSource;
+    streamA.onopen({ headers: { ...openHeaders, 'x-ld-fd-fallback': 'true' } });
+
+    await streamA.addEventListener.mock.calls[0][1]({ data: '{bad' });
+
+    const closedCalls = statusCallback.mock.calls.filter(
+      (call) => call[0] === subsystem.DataSourceState.Closed,
+    );
+    expect(closedCalls).toHaveLength(1);
+    const created = (basicPlatform.requests.createEventSource as jest.Mock).mock.results.map(
+      (result: any) => result.value,
+    );
+    expect(created.length).toBe(2);
+    expect(created[1].close).not.toHaveBeenCalled();
+    streamingProcessor.stop();
   });
 
   it('stops a partially started replacement stream on a restart failure', async () => {

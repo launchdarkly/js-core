@@ -20,9 +20,10 @@
  *   information the orchestrator does not already have.
  * - An Initializing status produces no result.
  *
- * The adapter keeps each source internals unchanged. The sources keep their
- * existing behavior and test coverage. Rewriting them as orchestrator-native
- * sources is a larger change than this stack needs.
+ * The adapter leaves the sources on the legacy callback interface. It maps
+ * their callbacks and statuses to pull results without changing how they poll
+ * or stream. Rewriting them as orchestrator-native sources is a larger change
+ * than this stack needs.
  *
  * Remove this module when the server sources implement the orchestrator interfaces
  * directly.
