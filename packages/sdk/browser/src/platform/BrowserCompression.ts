@@ -30,23 +30,28 @@ function concatChunks(chunks: Uint8Array<ArrayBuffer>[]): Uint8Array<ArrayBuffer
  * Gzip compression through the browser `CompressionStream` API. The event sender applies it
  * before the request, so request implementations stay unaware of compression.
  */
-export default class BrowserCompression implements Compression {
-  async gzip(body: string): Promise<Uint8Array<ArrayBuffer> | undefined> {
-    if (typeof CompressionStream === 'undefined') {
-      return undefined;
-    }
+export default function createBrowserCompression(): Compression {
+  return {
+    async gzip(body: string): Promise<Uint8Array<ArrayBuffer> | undefined> {
+      if (typeof CompressionStream === 'undefined') {
+        return undefined;
+      }
 
-    // On page exit, the keepalive fetch must start before the page unloads. A timer can fail to
-    // fire at that time, so do not race the compression against a timeout.
-    try {
-      const stream = new CompressionStream('gzip');
-      const writer = stream.writable.getWriter();
-      const writing = writer.write(new TextEncoder().encode(body)).then(() => writer.close());
-      const [, chunks] = await Promise.all([writing, readChunks(stream.readable.getReader(), [])]);
-      return concatChunks(chunks);
-    } catch {
-      // A failed compression sends the body uncompressed.
-      return undefined;
-    }
-  }
+      // On page exit, the keepalive fetch must start before the page unloads. A timer can fail to
+      // fire at that time, so do not race the compression against a timeout.
+      try {
+        const stream = new CompressionStream('gzip');
+        const writer = stream.writable.getWriter();
+        const writing = writer.write(new TextEncoder().encode(body)).then(() => writer.close());
+        const [, chunks] = await Promise.all([
+          writing,
+          readChunks(stream.readable.getReader(), []),
+        ]);
+        return concatChunks(chunks);
+      } catch {
+        // A failed compression sends the body uncompressed.
+        return undefined;
+      }
+    },
+  };
 }
