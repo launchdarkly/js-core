@@ -1,7 +1,7 @@
 import { CompressionStream as NodeCompressionStream } from 'node:stream/web';
 import { gunzipSync } from 'node:zlib';
 
-import BrowserCompression from '../../src/platform/BrowserCompression';
+import createBrowserCompression from '../../src/platform/BrowserCompression';
 
 const eventsBody = JSON.stringify([{ kind: 'custom', key: 'metric', creationDate: 1 }]);
 
@@ -26,19 +26,19 @@ describe('given a gzip CompressionStream', () => {
   });
 
   it('gzips the UTF-8 bytes of the body', async () => {
-    const compression = new BrowserCompression();
+    const compression = createBrowserCompression();
 
-    const compressed = await compression.gzip(eventsBody);
+    const compressed = await compression.gzip?.(eventsBody);
 
     expect(compressed).toBeInstanceOf(Uint8Array);
     expect(gunzipSync(compressed as Uint8Array).toString('utf8')).toBe(eventsBody);
   });
 
   it('gzips non-ASCII text as UTF-8', async () => {
-    const compression = new BrowserCompression();
+    const compression = createBrowserCompression();
     const body = JSON.stringify([{ kind: 'custom', key: 'café-日本' }]);
 
-    const compressed = await compression.gzip(body);
+    const compressed = await compression.gzip?.(body);
 
     expect(gunzipSync(compressed as Uint8Array).toString('utf8')).toBe(body);
   });
@@ -46,18 +46,18 @@ describe('given a gzip CompressionStream', () => {
 
 it('returns undefined when CompressionStream is not available', async () => {
   delete (globalThis as any).CompressionStream;
-  const compression = new BrowserCompression();
+  const compression = createBrowserCompression();
 
-  expect(await compression.gzip(eventsBody)).toBeUndefined();
+  expect(await compression.gzip?.(eventsBody)).toBeUndefined();
 });
 
 it('returns undefined when the CompressionStream constructor throws', async () => {
   (globalThis as any).CompressionStream = jest.fn(() => {
     throw new Error('gzip is not supported');
   });
-  const compression = new BrowserCompression();
+  const compression = createBrowserCompression();
 
-  expect(await compression.gzip(eventsBody)).toBeUndefined();
+  expect(await compression.gzip?.(eventsBody)).toBeUndefined();
 });
 
 it('returns undefined when the compression stream fails', async () => {
@@ -72,7 +72,7 @@ it('returns undefined when the compression stream fails', async () => {
       getReader: () => ({ read: () => Promise.reject(new Error('read failed')) }),
     },
   }));
-  const compression = new BrowserCompression();
+  const compression = createBrowserCompression();
 
-  expect(await compression.gzip(eventsBody)).toBeUndefined();
+  expect(await compression.gzip?.(eventsBody)).toBeUndefined();
 });

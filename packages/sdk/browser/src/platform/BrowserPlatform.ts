@@ -11,7 +11,7 @@ import {
 } from '@launchdarkly/js-client-sdk-common';
 
 import { BrowserOptions } from '../options';
-import BrowserCompression from './BrowserCompression';
+import createBrowserCompression from './BrowserCompression';
 import BrowserCrypto from './BrowserCrypto';
 import BrowserEncoding from './BrowserEncoding';
 import BrowserInfo from './BrowserInfo';
@@ -36,7 +36,7 @@ export default class BrowserPlatform implements Platform {
   ) {
     this.storage = storage ?? (isLocalStorageSupported() ? new LocalStorage(logger) : undefined);
     if (enableEventCompression) {
-      this.compression = new BrowserCompression();
+      this.compression = createBrowserCompression();
     }
     this.requests = new BrowserRequests(eventSourceFactory);
     this.info = new BrowserInfo(options);
