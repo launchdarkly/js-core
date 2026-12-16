@@ -1315,6 +1315,32 @@ describe('given a stream processor with mock event source', () => {
     streamingProcessor.stop();
   });
 
+  it('reports the previous reader closed when a start follows a stop during a reconnect wait', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    (basicPlatform.requests.createEventSource as jest.Mock).mockClear();
+    const first = streamingProcessor.next();
+    mockEventSource.addEventListener.mock.calls[0][1]({
+      data: '{"payloads": [{"intent INTENTIONAL CORRUPTION MUWAHAHAHA',
+    });
+    await expect(first).resolves.toMatchObject({ state: 'interrupted' });
+
+    const pending = streamingProcessor.next();
+    streamingProcessor.stop();
+    streamingProcessor.start(mockDataCallback, mockStatusCallback);
+    await expect(pending).resolves.toMatchObject({ state: 'shutdown' });
+    streamingProcessor.close();
+  });
+
   it('reports one Closed when a terminal fallback parse callback starts a replacement', async () => {
     streamingProcessor.close();
     streamingProcessor = new StreamingProcessorFDv2(

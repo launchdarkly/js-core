@@ -205,7 +205,6 @@ export default class StreamingProcessorFDv2
     this._stopped = false;
     // A start during the reconnect wait supersedes the timer. The callback
     // clears it before calling start, so this only fires for an outside start.
-    const hadPendingReconnect = this._reconnectTimer !== undefined;
     if (this._reconnectTimer !== undefined) {
       clearTimeout(this._reconnectTimer);
       this._reconnectTimer = undefined;
@@ -221,12 +220,13 @@ export default class StreamingProcessorFDv2
     try {
       previousEventSource?.close();
     } finally {
-      // A reader left pending by stop() during a reconnect wait is reported
-      // closed only when the start replaces it. A stop followed by a start
+      // A reader the orchestrator left pending is reported closed when a later
+      // start replaces it. A stop followed by a start on the callback path
       // with a different callback keeps the callback-path behavior unchanged.
       if (
         previousStatusCallback &&
-        (previousEventSource || (hadPendingReconnect && previousStatusCallback !== statusCallback))
+        (previousEventSource ||
+          (this._orchestratorMode && previousStatusCallback !== statusCallback))
       ) {
         previousStatusCallback(subsystemCommon.DataSourceState.Closed);
       }
