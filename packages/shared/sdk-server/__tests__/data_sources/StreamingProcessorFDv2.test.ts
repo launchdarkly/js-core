@@ -450,6 +450,22 @@ describe('given a stream processor with mock event source', () => {
 
     expect(replacedStream.close).toHaveBeenCalled();
   });
+
+  it('does not close a stream that a status callback starts during a parse error', () => {
+    mockStatusCallback.mockImplementation((state: subsystem.DataSourceState) => {
+      if (state === subsystem.DataSourceState.Interrupted) {
+        streamingProcessor.start(mockDataCallback, mockStatusCallback);
+      }
+    });
+
+    mockEventSource.addEventListener.mock.calls[0][1]({
+      data: '{"payloads": [{"intent INTENTIONAL CORRUPTION MUWAHAHAHA',
+    });
+
+    // The re-entrant start replaces the failed stream. The stale handler must
+    // leave the replacement open.
+    expect(mockEventSource.close).not.toHaveBeenCalled();
+  });
   it('attaches fallback marker to data callback when fallback header rides along on open', () => {
     mockEventSource.onopen({
       headers: { ...openHeaders, 'x-ld-fd-fallback': 'true' },
@@ -983,6 +999,32 @@ describe('given a stream processor with mock event source', () => {
     } finally {
       random.mockRestore();
     }
+  });
+
+  it('reports the replaced stream closed when a later start replaces it', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+    simulateOpen();
+    jest.advanceTimersByTime(30 * 1000);
+
+    // A direct start replaces the open stream with different callbacks.
+    streamingProcessor.start(mockDataCallback, mockStatusCallback);
+    jest.advanceTimersByTime(60 * 1000);
+
+    // The reader of the replaced stream gets a shutdown result instead of a
+    // reset report from the stream it replaced.
+    await expect(pending).resolves.toMatchObject({ state: 'shutdown' });
+    streamingProcessor.close();
   });
 
   it('stops a partially started replacement stream on a restart failure', async () => {
