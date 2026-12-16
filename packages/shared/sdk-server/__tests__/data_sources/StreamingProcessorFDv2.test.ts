@@ -702,6 +702,43 @@ describe('given a stream processor with mock event source', () => {
     streamingProcessor.close();
   });
 
+  it('starts with fresh retry state when started outside the reconnect wait', async () => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      streamingProcessor.close();
+      streamingProcessor = new StreamingProcessorFDv2(
+        {
+          basicConfiguration: getBasicConfiguration(logger),
+          platform: basicPlatform,
+        },
+        '/all',
+        [],
+        { authorization: 'my-sdk-key' },
+        diagnosticsManager,
+      );
+      const first = streamingProcessor.next();
+      mockEventSource.addEventListener.mock.calls[0][1]({
+        data: '{"payloads": [{"intent INTENTIONAL CORRUPTION MUWAHAHAHA',
+      });
+      await expect(first).resolves.toMatchObject({ state: 'interrupted' });
+
+      // A direct start cancels the pending reconnect and begins with fresh retry state.
+      streamingProcessor.start(mockDataCallback, mockStatusCallback);
+      const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+      const before = createEventSource.mock.calls.length;
+      mockEventSource.addEventListener.mock.calls[0][1]({
+        data: '{"payloads": [{"intent INTENTIONAL CORRUPTION MUWAHAHAHA',
+      });
+
+      // The first failure after the new start waits the initial delay, not a doubled one.
+      jest.advanceTimersByTime(1000);
+      expect(createEventSource.mock.calls.length).toBe(before + 1);
+      streamingProcessor.close();
+    } finally {
+      random.mockRestore();
+    }
+  });
+
   it('schedules only one reconnect for re-entrant parse errors', async () => {
     const random = jest.spyOn(Math, 'random').mockReturnValue(0);
     try {

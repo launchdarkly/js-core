@@ -272,6 +272,191 @@ it('reports a streaming retry reset only once per healthy streak', async () => {
   }
 });
 
+it('reports a due streaming reset when a reopen arrives before the timer fires', async () => {
+  jest.useFakeTimers();
+  const nowSpy = jest.spyOn(performance, 'now').mockReturnValue(1000);
+  try {
+    const source = legacySource();
+    let statusCallback: any;
+    source.start.mockImplementation((_dataCallback, status) => {
+      statusCallback = status;
+    });
+    const synchronizer = createLegacySynchronizer(source, 'streaming');
+
+    const pending = synchronizer.next();
+    statusCallback(subsystem.DataSourceState.Valid);
+    nowSpy.mockReturnValue(1000 + 60 * 1000);
+    statusCallback(subsystem.DataSourceState.Valid);
+
+    await expect(pending).resolves.toMatchObject({ state: 'valid', retryReset: true });
+    synchronizer.close();
+  } finally {
+    nowSpy.mockRestore();
+    jest.useRealTimers();
+  }
+});
+
+it('reports a due streaming reset on the interruption that follows it', async () => {
+  jest.useFakeTimers();
+  const nowSpy = jest.spyOn(performance, 'now').mockReturnValue(1000);
+  try {
+    const source = legacySource();
+    let statusCallback: any;
+    source.start.mockImplementation((_dataCallback, status) => {
+      statusCallback = status;
+    });
+    const synchronizer = createLegacySynchronizer(source, 'streaming');
+
+    const pending = synchronizer.next();
+    statusCallback(subsystem.DataSourceState.Valid);
+    nowSpy.mockReturnValue(1000 + 60 * 1000);
+    statusCallback(subsystem.DataSourceState.Interrupted, new Error('dropped'));
+
+    await expect(pending).resolves.toMatchObject({ state: 'interrupted', retryReset: true });
+    synchronizer.close();
+  } finally {
+    nowSpy.mockRestore();
+    jest.useRealTimers();
+  }
+});
+
+it('reports a due streaming reset before a terminal error', async () => {
+  jest.useFakeTimers();
+  const nowSpy = jest.spyOn(performance, 'now').mockReturnValue(1000);
+  try {
+    const source = legacySource();
+    let statusCallback: any;
+    source.start.mockImplementation((_dataCallback, status) => {
+      statusCallback = status;
+    });
+    const synchronizer = createLegacySynchronizer(source, 'streaming');
+
+    const first = synchronizer.next();
+    statusCallback(subsystem.DataSourceState.Valid);
+    nowSpy.mockReturnValue(1000 + 60 * 1000);
+    statusCallback(
+      subsystem.DataSourceState.Closed,
+      new LDPollingError(DataSourceErrorKind.ErrorResponse, 'rejected', 401, false),
+    );
+
+    await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: true });
+    await expect(synchronizer.next()).resolves.toMatchObject({ state: 'terminal_error' });
+    synchronizer.close();
+  } finally {
+    nowSpy.mockRestore();
+    jest.useRealTimers();
+  }
+});
+
+it('reports a due streaming reset before a graceful close', async () => {
+  jest.useFakeTimers();
+  const nowSpy = jest.spyOn(performance, 'now').mockReturnValue(1000);
+  try {
+    const source = legacySource();
+    let statusCallback: any;
+    source.start.mockImplementation((_dataCallback, status) => {
+      statusCallback = status;
+    });
+    const synchronizer = createLegacySynchronizer(source, 'streaming');
+
+    const first = synchronizer.next();
+    statusCallback(subsystem.DataSourceState.Valid);
+    nowSpy.mockReturnValue(1000 + 60 * 1000);
+    statusCallback(subsystem.DataSourceState.Closed);
+
+    await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: true });
+    await expect(synchronizer.next()).resolves.toMatchObject({ state: 'shutdown' });
+    synchronizer.close();
+  } finally {
+    nowSpy.mockRestore();
+    jest.useRealTimers();
+  }
+});
+
+it('reports a due streaming reset on a change set before a fallback close', async () => {
+  jest.useFakeTimers();
+  const nowSpy = jest.spyOn(performance, 'now').mockReturnValue(1000);
+  try {
+    const source = legacySource();
+    let dataCallback: any;
+    let statusCallback: any;
+    source.start.mockImplementation((data, status) => {
+      dataCallback = data;
+      statusCallback = status;
+    });
+    const synchronizer = createLegacySynchronizer(source, 'streaming');
+
+    const pending = synchronizer.next();
+    statusCallback(subsystem.DataSourceState.Valid);
+    nowSpy.mockReturnValue(1000 + 60 * 1000);
+    dataCallback(true, { payload, fallbackToFDv1: true, fdv1FallbackTtlMs: 60000 });
+
+    await expect(pending).resolves.toMatchObject({
+      type: 'changeSet',
+      retryReset: true,
+      fdv1Fallback: true,
+    });
+    await expect(synchronizer.next()).resolves.toMatchObject({ state: 'shutdown' });
+    synchronizer.close();
+  } finally {
+    nowSpy.mockRestore();
+    jest.useRealTimers();
+  }
+});
+
+it('does not emit a later reset after a due change set reports it', async () => {
+  jest.useFakeTimers();
+  const nowSpy = jest.spyOn(performance, 'now').mockReturnValue(1000);
+  try {
+    const source = legacySource();
+    let dataCallback: any;
+    let statusCallback: any;
+    source.start.mockImplementation((data, status) => {
+      dataCallback = data;
+      statusCallback = status;
+    });
+    const synchronizer = createLegacySynchronizer(source, 'streaming');
+
+    const pending = synchronizer.next();
+    statusCallback(subsystem.DataSourceState.Valid);
+    nowSpy.mockReturnValue(1000 + 60 * 1000);
+    dataCallback(true, { payload });
+
+    await expect(pending).resolves.toMatchObject({ type: 'changeSet', retryReset: true });
+    jest.advanceTimersByTime(120000);
+    const marker = Symbol('no-result');
+    const outcome = await Promise.race([synchronizer.next(), Promise.resolve(marker)]);
+    expect(outcome).toBe(marker);
+    synchronizer.close();
+  } finally {
+    nowSpy.mockRestore();
+    jest.useRealTimers();
+  }
+});
+
+it('reports a polling retry reset on a fallback change set', async () => {
+  const source = legacySource();
+  let dataCallback: any;
+  let statusCallback: any;
+  source.start.mockImplementation((data, status) => {
+    dataCallback = data;
+    statusCallback = status;
+  });
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+
+  const pending = synchronizer.next();
+  statusCallback(subsystem.DataSourceState.Valid);
+  dataCallback(true, { payload, fallbackToFDv1: true });
+
+  await expect(pending).resolves.toMatchObject({
+    type: 'changeSet',
+    retryReset: true,
+    fdv1Fallback: true,
+  });
+  await expect(synchronizer.next()).resolves.toMatchObject({ state: 'shutdown' });
+  synchronizer.close();
+});
+
 it('measures the streaming reset from the latest Valid status', async () => {
   jest.useFakeTimers();
   try {
