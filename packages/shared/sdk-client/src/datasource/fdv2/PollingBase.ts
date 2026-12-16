@@ -17,7 +17,7 @@ const {
   errorInfoFromUnknown,
   goodbye,
   interrupted,
-  terminalError,
+  shutdown,
 } = internal;
 type FDv2SourceResult = internal.FDv2SourceResult;
 
@@ -28,15 +28,13 @@ function getEnvironmentId(headers: { get(name: string): string | null }): string
 /**
  * Processes FDv2 events using the protocol handler directly.
  *
- * A poll response must collapse every protocol action into a single result,
- * and the result must carry the response's fallback directive. A payload
- * becomes a change set with the directive. A goodbye paired with the directive
- * is a terminal error. A server error is an interruption with the server's
- * reason.
- *
- * PayloadProcessor cannot provide this shape. It dispatches a separate callback
- * for each action. It does not collapse a whole response into one result, and
- * it does not attach response metadata to the payload listener.
+ * A poll response must collapse every protocol action into a single result
+ * that carries the response's fallback directive: a payload becomes a change
+ * set with the directive, a goodbye paired with the directive is a failed
+ * shutdown, and a server error is an interruption with the server's reason.
+ * PayloadProcessor dispatches a separate callback per action. It does not
+ * collapse a whole response into one result, and it does not attach response
+ * metadata to the payload listener.
  */
 function processEvents(
   events: internal.FDv2Event[],
@@ -78,7 +76,7 @@ function processEvents(
         const goodbyeDirective = internal.readGoodbyeFallbackDirective(event.data);
         const effectiveFallback = goodbyeDirective.fdv1Fallback ? goodbyeDirective : fallback;
         earlyResult = effectiveFallback.fdv1Fallback
-          ? terminalError(errorInfoFromUnknown(action.reason), effectiveFallback)
+          ? shutdown(errorInfoFromUnknown(action.reason), effectiveFallback, 'unexpected')
           : goodbye(action.reason, effectiveFallback);
         break;
       }
@@ -117,7 +115,7 @@ function processEvents(
  * returns an {@link FDv2SourceResult}.
  *
  * Recoverable errors produce interrupted results; unrecoverable HTTP errors
- * produce terminal errors.
+ * produce failed shutdown results.
  *
  * @internal
  */
@@ -153,7 +151,7 @@ export async function poll(
       logger?.error(`Polling request failed with HTTP error: ${response.status}`);
       return failureClass === 'normal'
         ? interrupted(errorInfo, directive, 'normal', false, serverDirectedDelay)
-        : terminalError(errorInfo, directive, 'unexpected', serverDirectedDelay);
+        : shutdown(errorInfo, directive, 'unexpected', serverDirectedDelay);
     }
 
     // Successful response - process FDv2 events

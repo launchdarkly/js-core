@@ -330,7 +330,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     }
     if (
       result.state === 'interrupted' ||
-      result.state === 'terminal_error' ||
       (result.state === 'shutdown' && result.errorInfo !== undefined)
     ) {
       report(statusCallback, subsystem.DataSourceState.Interrupted, result.errorInfo);
@@ -409,7 +408,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         if (
           result.type === 'status' &&
           (result.state === 'interrupted' ||
-            result.state === 'terminal_error' ||
             (result.state === 'shutdown' && result.errorInfo !== undefined))
         ) {
           logger?.warn(
@@ -419,9 +417,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         if (
           result.type === 'status' &&
           result.errorInfo !== undefined &&
-          (result.state === 'terminal_error' ||
-            result.state === 'shutdown' ||
-            result.failureClass === 'unexpected') &&
+          (result.state === 'shutdown' || result.failureClass === 'unexpected') &&
           (!result.fdv1Fallback || manager.hasFDv1Fallback)
         ) {
           invokeErrorCallback(config.onSourceError, statusErrorFromInfo(result.errorInfo));
@@ -740,8 +736,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           // error info is unexpected because the source stopped on its own.
           const unexpected =
             result.type === 'status' &&
-            (result.state === 'terminal_error' ||
-              result.failureClass === 'unexpected' ||
+            (result.failureClass === 'unexpected' ||
               (result.state === 'shutdown' && result.errorInfo === undefined));
           const serverDirectedDelay =
             result.type === 'status' ? result.serverDirectedDelay : undefined;

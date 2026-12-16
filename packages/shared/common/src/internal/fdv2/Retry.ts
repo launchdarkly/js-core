@@ -1,6 +1,7 @@
 export const PARK_INITIAL_DELAY_MS = 5 * 60 * 1000;
 export const PARK_MAX_DELAY_MS = 60 * 60 * 1000;
 export const FAILOVER_BASE_DELAY_MS = 1000;
+export { MAX_SERVER_DIRECTED_DELAY_MS } from './serverDirectedDelay';
 
 // Jitter only shortens a delay, so a delay never exceeds its configured
 // bound. Randomized wake times also spread simultaneous retries.

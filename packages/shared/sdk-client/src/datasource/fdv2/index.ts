@@ -31,7 +31,6 @@ export const {
   interrupted,
   NO_FALLBACK,
   shutdown,
-  terminalError,
   valid,
 } = internal;
 

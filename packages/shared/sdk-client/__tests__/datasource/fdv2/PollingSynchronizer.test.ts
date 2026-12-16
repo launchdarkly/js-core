@@ -113,7 +113,7 @@ it('stops polling on terminal error', async () => {
   const result2 = await synchronizer.next();
   expect(result2.type).toBe('status');
   if (result2.type === 'status') {
-    expect(result2.state).toBe('terminal_error');
+    expect(result2.state).toBe('shutdown');
   }
 
   // No more polls should happen
@@ -214,7 +214,7 @@ it('does not schedule another poll after an unexpected failure', async () => {
   await jest.advanceTimersByTimeAsync(0);
   const result = await synchronizer.next();
   expect(result).toMatchObject({
-    state: 'terminal_error',
+    state: 'shutdown',
     failureClass: 'unexpected',
   });
 

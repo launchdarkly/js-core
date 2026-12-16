@@ -14,7 +14,6 @@ const {
   goodbye,
   interrupted,
   shutdown,
-  terminalError,
   valid,
 } = internal;
 type FDv2SourceResult = internal.FDv2SourceResult;
@@ -1049,7 +1048,7 @@ it('reports INTERRUPTED and restarts a single source at its unpark time', async 
     const create = jest.fn(() => ({
       next: jest
         .fn()
-        .mockResolvedValue(terminalError(errorInfoFromUnknown('rejected'), noFallback)),
+        .mockResolvedValue(shutdown(errorInfoFromUnknown('rejected'), noFallback, 'unexpected')),
       close: jest.fn(),
     }));
     const source = createFDv2DataSource({
@@ -2479,7 +2478,9 @@ it('reports a terminal initializer failure to onSourceError and continues', asyn
   const initializer: InitializerFactory = {
     name: 'cache',
     create: () => ({
-      run: jest.fn().mockResolvedValue(terminalError(errorInfoFromUnknown('rejected'), noFallback)),
+      run: jest
+        .fn()
+        .mockResolvedValue(shutdown(errorInfoFromUnknown('rejected'), noFallback, 'unexpected')),
       close: jest.fn(),
     }),
   };

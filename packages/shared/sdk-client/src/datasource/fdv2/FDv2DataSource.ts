@@ -269,9 +269,9 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   // The orchestration loops intentionally use await-in-loop for sequential
   // state machine processing, one result at a time.
   async function runInitializers(): Promise<void> {
-    // Tracks whether any initializer reported interrupted/terminal_error.
-    // Used below so the cache-only exhaustion branch does not overwrite
-    // that error status with VALID.
+    // Tracks whether any initializer reported a failure (an interruption or a
+    // failed shutdown). Used below so the cache-only exhaustion branch does
+    // not overwrite that error status with VALID.
     let errorReportedDuringInit = false;
 
     while (!closed) {
@@ -315,7 +315,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       } else if (result.type === 'status') {
         switch (result.state) {
           case 'interrupted':
-          case 'terminal_error':
             logger?.warn(
               `Initializer '${name}' failed: ${result.errorInfo?.message ?? 'unknown error'}`,
             );
@@ -323,8 +322,10 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             errorReportedDuringInit = true;
             break;
           case 'shutdown':
+            // A failed shutdown is a failed fetch; a graceful shutdown ends
+            // the initializer chain after fallback handling.
             if (result.errorInfo) {
-              logger?.warn(`Initializer failed: ${result.errorInfo.message}`);
+              logger?.warn(`Initializer '${name}' failed: ${result.errorInfo.message}`);
               reportStatusError(result);
               errorReportedDuringInit = true;
             }
@@ -554,19 +555,16 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
               unexpected = result.failureClass === 'unexpected';
               reported = 'INTERRUPTED';
               break;
-            case 'terminal_error':
-              logger?.error(
-                `Synchronizer terminal error: ${result.errorInfo?.message ?? 'unknown error'}`,
-              );
-              reportStatusError(result, true);
-              unexpected = true;
-              reported = 'INTERRUPTED';
-              break;
             case 'shutdown': {
-              const failure = interrupted(
-                result.errorInfo ?? errorInfoFromUnknown('Synchronizer shut down unexpectedly'),
-                { fdv1Fallback: false },
-                'unexpected',
+              const failure = result.errorInfo
+                ? result
+                : interrupted(
+                    errorInfoFromUnknown('Synchronizer shut down unexpectedly'),
+                    { fdv1Fallback: false },
+                    'unexpected',
+                  );
+              logger?.error(
+                `Synchronizer shut down: ${failure.errorInfo?.message ?? 'unknown error'}`,
               );
               reportStatusError(failure, true);
               unexpected = true;

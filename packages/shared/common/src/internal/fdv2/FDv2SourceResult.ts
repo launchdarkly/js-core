@@ -31,14 +31,11 @@ export interface DataSourceStatusErrorInfo {
  * - `shutdown`: The source stopped and will produce no further results. A
  *   graceful local close carries no error. A failed source carries the error
  *   info and its failure class.
- * - `terminal_error`: Unrecoverable error; no further results will be produced.
- *   The server sources use `shutdown` with `failureClass: 'unexpected'`
- *   instead. The state stays until the client sources migrate.
  * - `goodbye`: Server-initiated disconnect. Synchronizers reconnect internally
  *   and may still produce results. Initializers are single-shot, so the
  *   orchestrator moves on to the next one.
  */
-export type SourceState = 'valid' | 'interrupted' | 'shutdown' | 'terminal_error' | 'goodbye';
+export type SourceState = 'valid' | 'interrupted' | 'shutdown' | 'goodbye';
 
 export interface ChangeSetMetadata {
   /**
@@ -68,8 +65,8 @@ export interface ChangeSetResult {
   freshness?: number;
 }
 
-/** A state-transition result (valid, interrupted, shutdown, terminal error, or
- * goodbye) with no payload.
+/** A state-transition result (valid, interrupted, shutdown, or goodbye) with no
+ * payload.
  */
 export interface StatusResult {
   type: 'status';
@@ -165,36 +162,8 @@ export function interrupted(
   };
 }
 
-/**
- * Signals an unrecoverable error. The orchestrator will block this source
- * and move on; it will not retry.
- *
- * The server sources use `shutdown` with `failureClass: 'unexpected'` instead.
- * This helper stays for the client sources, which still consume the state.
- */
-export function terminalError(
-  errorInfo: DataSourceStatusErrorInfo,
-  fallback: FallbackDirective = NO_FALLBACK,
-  failureClass: FailureClass = 'unexpected',
-  serverDirectedDelay?: number,
-): StatusResult {
-  return {
-    type: 'status',
-    state: 'terminal_error',
-    errorInfo,
-    fdv1Fallback: fallback.fdv1Fallback,
-    fdv1FallbackTtlMs: fallback.fdv1FallbackTtlMs,
-    // The caller classifies the failure. A terminal error is unexpected unless
-    // the underlying failure was a normal one, such as a malformed body or a
-    // recoverable status that carried a fallback directive.
-    failureClass,
-    retryReset: false,
-    ...(serverDirectedDelay !== undefined && { serverDirectedDelay }),
-  };
-}
-
-/** Signals a server-initiated disconnect. Unlike `terminal_error`, the
- * synchronizer will reconnect; the orchestrator does not block this source.
+/** Signals a server-initiated disconnect. The synchronizer will reconnect; the
+ * orchestrator does not block this source.
  *
  * @param reason Human-readable description of why the server closed the stream.
  * @param fallback The FDv1 fallback directive, if one was observed.
