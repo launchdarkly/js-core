@@ -114,6 +114,27 @@ it('omits the server-directed delay when no failure reports one', () => {
   expect(terminalError(errorInfo, noFallback)).not.toHaveProperty('serverDirectedDelay');
 });
 
+it('preserves failure metadata on shutdown and keeps the graceful result shape', () => {
+  const errorInfo = errorInfoFromUnknown('source failed');
+  const fallback = { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 };
+
+  expect(shutdown(errorInfo, fallback, 'unexpected')).toEqual({
+    type: 'status',
+    state: 'shutdown',
+    errorInfo,
+    fdv1Fallback: true,
+    fdv1FallbackTtlMs: 60000,
+    failureClass: 'unexpected',
+    retryReset: false,
+  });
+  expect(shutdown()).toEqual({
+    type: 'status',
+    state: 'shutdown',
+    fdv1Fallback: false,
+    retryReset: false,
+  });
+});
+
 it('builds an HTTP error info with the status code', () => {
   const info = errorInfoFromHttpError(503);
 

@@ -3,7 +3,12 @@ import {
   createCancelableDelay,
   createConditionTracker,
 } from '../../../src/internal/fdv2/Conditions';
-import { changeSet, interrupted, valid } from '../../../src/internal/fdv2/FDv2SourceResult';
+import {
+  changeSet,
+  goodbye,
+  interrupted,
+  valid,
+} from '../../../src/internal/fdv2/FDv2SourceResult';
 
 const payload = { version: 1, state: 'selector', type: 'full' as const, updates: [] };
 const noFallback = { fdv1Fallback: false };
@@ -51,6 +56,18 @@ it('recovers only after five minutes valid with a preferred eligible source', ()
   expect(tracker.shouldRecover(300999, true)).toBe(false);
   expect(tracker.shouldRecover(301000, false)).toBe(false);
   expect(tracker.shouldRecover(301000, true)).toBe(true);
+});
+
+it('ends the valid interval on a goodbye', () => {
+  const tracker = createConditionTracker(0);
+  tracker.inform(valid(), 1000);
+  tracker.inform(goodbye('migrate'), 2000);
+
+  expect(tracker.shouldRecover(301000, true)).toBe(false);
+
+  tracker.inform(valid(), 3000);
+  expect(tracker.shouldRecover(302999, true)).toBe(false);
+  expect(tracker.shouldRecover(303000, true)).toBe(true);
 });
 
 it('supports client recovery based on active-source duration', () => {
