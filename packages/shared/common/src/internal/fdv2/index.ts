@@ -74,6 +74,8 @@ export {
   valid,
 };
 
+export { monotonicNow } from '../../utils/time';
+
 export type {
   AsyncQueue,
   ChangeSetResult,

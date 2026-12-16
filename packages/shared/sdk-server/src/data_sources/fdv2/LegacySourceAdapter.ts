@@ -46,6 +46,7 @@ const {
   errorInfoFromError,
   errorInfoFromInvalidData,
   interrupted,
+  monotonicNow,
   NO_FALLBACK,
   shutdown,
   terminalError,
@@ -322,6 +323,7 @@ export function createLegacySynchronizer(
   let wasInterrupted = false;
   let consecutiveSuccesses = 0;
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
+  let resetArmedAt: number | undefined;
   let resetReported = false;
 
   function clearResetTimer(): void {
@@ -329,6 +331,15 @@ export function createLegacySynchronizer(
       clearTimeout(resetTimer);
       resetTimer = undefined;
     }
+    resetArmedAt = undefined;
+  }
+
+  function resetDue(now: number): boolean {
+    return (
+      !resetReported &&
+      resetArmedAt !== undefined &&
+      now - resetArmedAt >= STREAMING_RESET_THRESHOLD_MS
+    );
   }
 
   function onValid(): void {
@@ -343,11 +354,18 @@ export function createLegacySynchronizer(
       // including a transport reconnect that reuses the event source. The
       // threshold measures the health of the current stream, so each Valid
       // rearms the timer and a reconnect never inherits time from the stream
-      // it replaced.
+      // it replaced. A threshold reached before the timer ran is still due.
+      const now = monotonicNow();
+      const due = resetDue(now);
       clearResetTimer();
-      if (!resetReported) {
+      if (due) {
+        resetReported = true;
+        queue.put(valid(true));
+      } else if (!resetReported) {
+        resetArmedAt = now;
         const timer = setTimeout(() => {
           resetTimer = undefined;
+          resetArmedAt = undefined;
           resetReported = true;
           queue.put(valid(true));
         }, STREAMING_RESET_THRESHOLD_MS);
@@ -379,7 +397,20 @@ export function createLegacySynchronizer(
             return;
           }
           const fallback = dataFallback(data);
-          queue.put(changeSet(data.payload, data.initMetadata, fallback));
+          let retryReset = false;
+          if (kind === 'streaming') {
+            retryReset = resetDue(monotonicNow());
+            if (retryReset) {
+              resetReported = true;
+              clearResetTimer();
+            }
+          } else if (kind === 'polling' && fallback.fdv1Fallback) {
+            // A fallback payload skips the Valid status that normally counts a
+            // successful poll, so count it here before the source closes.
+            consecutiveSuccesses += 1;
+            retryReset = consecutiveSuccesses === POLLING_RESET_THRESHOLD_SUCCESSES;
+          }
+          queue.put(changeSet(data.payload, data.initMetadata, fallback, retryReset));
           if (fallback.fdv1Fallback) {
             // The source stops itself after this payload, and the orchestrator
             // switches to FDv1. Close the queue so a later read returns a
@@ -398,9 +429,10 @@ export function createLegacySynchronizer(
             case subsystem.DataSourceState.Valid:
               onValid();
               break;
-            case subsystem.DataSourceState.Interrupted:
+            case subsystem.DataSourceState.Interrupted: {
               wasInterrupted = true;
               consecutiveSuccesses = 0;
+              const due = kind === 'streaming' && resetDue(monotonicNow());
               resetReported = false;
               clearResetTimer();
               queue.put(
@@ -408,10 +440,15 @@ export function createLegacySynchronizer(
                   error ? errorInfoFromError(error) : undefined,
                   error ? errorFallback(error) : NO_FALLBACK,
                   failureClassOf(error),
+                  due,
                 ),
               );
               break;
+            }
             case subsystem.DataSourceState.Closed: {
+              if (kind === 'streaming' && resetDue(monotonicNow())) {
+                queue.put(valid(true));
+              }
               clearResetTimer();
               // Closing the queue makes the terminal result sticky. A later
               // next() returns it instead of waiting for a stopped source.

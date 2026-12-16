@@ -70,7 +70,7 @@ export default class StreamingProcessorFDv2
   private readonly _serviceEndpoints: ServiceEndpoints;
   private readonly _headers: { [key: string]: string | string[] };
   private readonly _logger?: LDLogger;
-  private readonly _retryState: RetryState;
+  private _retryState: RetryState;
 
   // The configured reconnect delay in milliseconds, substituted with the
   // default when invalid. Both the retry state and the transport receive it.
@@ -85,8 +85,8 @@ export default class StreamingProcessorFDv2
   // Pending self-reconnect after a parse failure on the orchestrator path.
   private _reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
-  // Set by stop(). start() clears it and returns without creating a stream
-  // when a consumer callback stops the processor during the start.
+  // True after stop() until the next start(). A consumer stop during start()
+  // cancels the rest of that start.
   private _stopped = false;
 
   private _requests: Requests;
@@ -160,8 +160,7 @@ export default class StreamingProcessorFDv2
         err.status,
         readFallbackTtlMs(err.headers),
       );
-      // This stream has reported its terminal status. A start from this
-      // callback must not report it again.
+      // A re-entrant start must not report this terminal stream Closed again.
       if (this._streamStatusCallback === statusCallback) {
         this._streamStatusCallback = undefined;
       }
@@ -172,8 +171,7 @@ export default class StreamingProcessorFDv2
     if (!shouldRetry(err)) {
       this._logger?.error(httpErrorMessage(err, 'streaming request'));
       this._logConnectionResult(false);
-      // This stream has reported its terminal status. A start from this
-      // callback must not report it again.
+      // A re-entrant start must not report this terminal stream Closed again.
       if (this._streamStatusCallback === statusCallback) {
         this._streamStatusCallback = undefined;
       }
@@ -202,6 +200,18 @@ export default class StreamingProcessorFDv2
     statusCallback: (status: subsystemCommon.DataSourceState, err?: any) => void,
     selectorGetter?: () => string | undefined,
   ) {
+    this._startStream(dataCallback, statusCallback, selectorGetter, true);
+  }
+
+  private _startStream(
+    dataCallback: (basis: boolean, data: any) => void,
+    statusCallback: (status: subsystemCommon.DataSourceState, err?: any) => void,
+    selectorGetter: (() => string | undefined) | undefined,
+    freshRetryState: boolean,
+  ) {
+    if (freshRetryState) {
+      this._retryState = forStreaming(this._streamInitialReconnectDelayMillis, this._logger);
+    }
     this._stopped = false;
     // A start during the reconnect wait supersedes the timer. The callback
     // clears it before calling start, so this only fires for an outside start.
@@ -220,9 +230,9 @@ export default class StreamingProcessorFDv2
     try {
       previousEventSource?.close();
     } finally {
-      // A reader the orchestrator left pending is reported closed when a later
-      // start replaces it. A stop followed by a start on the callback path
-      // with a different callback keeps the callback-path behavior unchanged.
+      // Report a reader replaced by this start closed. After stop() there is
+      // no transport; only the orchestrator path reports the old reader when a
+      // different callback replaces it.
       if (
         previousStatusCallback &&
         (previousEventSource ||
@@ -342,8 +352,7 @@ export default class StreamingProcessorFDv2
               fallbackTtlMs,
             );
             this._logger?.warn(fallbackErr.message);
-            // This stream has reported its terminal status. A start from this
-            // callback must not report it again.
+            // A re-entrant start must not report this terminal stream Closed again.
             this._streamStatusCallback = undefined;
             statusCallback(subsystemCommon.DataSourceState.Closed, fallbackErr);
           } else {
@@ -356,7 +365,6 @@ export default class StreamingProcessorFDv2
           // A status callback can start a replacement stream synchronously or
           // stop this source. Only close the stream this handler belongs to.
           if (this._eventSource === eventSource) {
-            // parsing error was encountered, defensively close the data source
             this.stop();
 
             if (!fallbackRequested && this._orchestratorMode) {
@@ -367,7 +375,7 @@ export default class StreamingProcessorFDv2
               this._reconnectTimer = setTimeout(() => {
                 this._reconnectTimer = undefined;
                 try {
-                  this.start(dataCallback, statusCallback, selectorGetter);
+                  this._startStream(dataCallback, statusCallback, selectorGetter, false);
                 } catch (reconnectError) {
                   // A failed restart must not escape the timer. Stop any stream
                   // that was only partially created, then report a terminal result
