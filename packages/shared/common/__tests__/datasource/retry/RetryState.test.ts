@@ -69,7 +69,7 @@ it('restarts the reset stretch without recording a failure', () => {
   state.recordFailure('normal');
   state.recordSuccess();
   now = 30 * 1000;
-  state.restartHealthyStretch?.();
+  state.restartHealthyInterval?.();
   now = MINUTE;
   state.recordFailure('normal');
   // Only the 30 seconds after the restart are healthy, so the state does not
@@ -87,12 +87,12 @@ it('treats a restart as a no-op for a policy without the optional method', () =>
   };
   const state = streamingState({ resetPolicy: policy });
 
-  state.restartHealthyStretch?.();
+  state.restartHealthyInterval?.();
   state.recordFailure('normal');
   expect(state.nextDelay).toEqual(1000);
 });
 
-it('accepts a custom implementation without restartHealthyStretch', () => {
+it('accepts a custom implementation without restartHealthyInterval', () => {
   const custom: RetryState = {
     get nextDelay(): number {
       return 0;
@@ -103,7 +103,7 @@ it('accepts a custom implementation without restartHealthyStretch', () => {
   };
 
   // The streaming source invokes the method only when it is present.
-  expect(() => custom.restartHealthyStretch?.()).not.toThrow();
+  expect(() => custom.restartHealthyInterval?.()).not.toThrow();
 });
 
 it('moves to the extended regime on the first unexpected failure', () => {

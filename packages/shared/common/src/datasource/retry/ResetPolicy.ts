@@ -16,12 +16,12 @@ export interface ResetPolicy {
   noteFailure(): void;
 
   /**
-   * Restarts the healthy stretch. The next healthy report begins a new one,
+   * Restarts the healthy interval. The next healthy report begins a new one,
    * so progress already made toward the reset condition is discarded. It does
    * not record a failure. It is optional. A policy without it treats a
    * restart as a no-op.
    */
-  restartHealthyStretch?(): void;
+  restartHealthyInterval?(): void;
 
   /**
    * Reports whether the reset condition is met.
@@ -56,7 +56,7 @@ export function createAfterHealthyFor(
       healthySinceMs = undefined;
     },
 
-    restartHealthyStretch(): void {
+    restartHealthyInterval(): void {
       healthySinceMs = undefined;
     },
 
@@ -85,7 +85,7 @@ export function createAfterConsecutiveSuccesses(count: number): ResetPolicy {
       successes = 0;
     },
 
-    restartHealthyStretch(): void {
+    restartHealthyInterval(): void {
       successes = 0;
     },
 

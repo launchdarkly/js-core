@@ -78,12 +78,6 @@ export default class StreamingProcessorFDv2
 
   private _eventSource?: EventSource;
 
-  // Increments each time this processor opens or stops a stream. Per-stream
-  // callbacks ignore reports from any earlier generation, so a queued event
-  // from a replaced stream has no effect even when a transport reuses the
-  // same event source object.
-  private _streamGeneration = 0;
-
   // Pending self-reconnect after a parse failure on the orchestrator path.
   private _reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -218,19 +212,15 @@ export default class StreamingProcessorFDv2
     let fallbackRequested = false;
     let fallbackTtlMs: number | undefined;
 
-    // A start supersedes any stream in flight. Bumping the generation makes
-    // the replaced stream's callbacks stale, and closing it stops the
-    // transport from serving a stream this processor no longer owns.
-    const generation = (this._streamGeneration += 1);
+    // A start supersedes any stream in flight. Closing it stops the transport
+    // from serving a stream this processor no longer owns.
     const previousEventSource = this._eventSource;
     this._eventSource = undefined;
     previousEventSource?.close();
 
     const eventSource = this._requests.createEventSource(uri, {
       headers: this._headers,
-      // A filter left over from a replaced stream must neither retry nor report.
-      errorFilter: (error: HttpErrorResponse) =>
-        this._streamGeneration === generation && this._retryAndHandleError(error, statusCallback),
+      errorFilter: (error: HttpErrorResponse) => this._retryAndHandleError(error, statusCallback),
       initialRetryDelayMillis: this._streamInitialReconnectDelayMillis,
       readTimeoutMillis: 5 * 60 * 1000,
       retryResetIntervalMillis: 60 * 1000,
@@ -254,14 +244,11 @@ export default class StreamingProcessorFDv2
     };
 
     eventSource.onopen = (e) => {
-      if (this._streamGeneration !== generation) {
-        return;
-      }
       this._logger?.info('Opened LaunchDarkly stream connection');
       this._initMetadata = internal.initMetadataFromHeaders(e.headers);
       // A transport reconnect opens a new stream, so its healthy interval
       // starts with this success rather than continuing the previous one.
-      this._retryState.restartHealthyStretch?.();
+      this._retryState.restartHealthyInterval?.();
       this._retryState.recordSuccess();
       // The fallback signal is captured here from the connection-open response headers and
       // is honored by the payload listener above once the next payload has been applied.
@@ -290,10 +277,10 @@ export default class StreamingProcessorFDv2
         },
       },
       (errorKind: DataSourceErrorKind, message: string) => {
-        // Only the first parse failure on the current stream reports and closes.
-        // A stale event from a replaced stream, or a later event from the same
-        // dispatch, must not report another failure or schedule another restart.
-        if (this._streamGeneration !== generation) {
+        // The first parse failure closes the stream. A later event from the
+        // same dispatch must not report another failure or schedule another
+        // restart.
+        if (!this._eventSource) {
           return;
         }
 
@@ -316,13 +303,6 @@ export default class StreamingProcessorFDv2
             subsystemCommon.DataSourceState.Interrupted,
             new LDStreamingError(errorKind, message),
           );
-        }
-
-        // The status callback may start a replacement stream synchronously. A
-        // stale handler must not close that replacement or schedule a
-        // reconnect for it.
-        if (this._streamGeneration !== generation) {
-          return;
         }
 
         // parsing error was encountered, defensively close the data source
@@ -367,9 +347,6 @@ export default class StreamingProcessorFDv2
       this._logger,
     );
     payloadReader.addPayloadListener((payload) => {
-      if (this._streamGeneration !== generation) {
-        return;
-      }
       this._logConnectionResult(true);
 
       // The server may signal FDv1 fallback alongside a valid streaming payload via the
@@ -403,17 +380,12 @@ export default class StreamingProcessorFDv2
   }
 
   stop() {
-    // A stopped stream's callbacks become stale even if no new stream starts.
-    this._streamGeneration += 1;
     if (this._reconnectTimer !== undefined) {
       clearTimeout(this._reconnectTimer);
       this._reconnectTimer = undefined;
     }
-    const eventSource = this._eventSource;
-    // A transport may deliver a queued event synchronously from close. Clearing
-    // the source first makes such an event see no live source.
+    this._eventSource?.close();
     this._eventSource = undefined;
-    eventSource?.close();
   }
 
   next(): Promise<internal.FDv2SourceResult> {

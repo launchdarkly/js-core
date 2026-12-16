@@ -116,12 +116,12 @@ export interface RetryState {
   recordSuccess(): void;
 
   /**
-   * Restarts the healthy stretch the reset policy measures, without recording
-   * a failure. The next success begins a new stretch, so healthy time already
+   * Restarts the healthy interval the reset policy measures, without recording
+   * a failure. The next success begins a new interval, so healthy time already
    * elapsed does not satisfy the reset condition. It is optional. An
    * implementation without it treats a restart as a no-op.
    */
-  restartHealthyStretch?(): void;
+  restartHealthyInterval?(): void;
 
   /**
    * Applies a server-directed retry time.
@@ -213,8 +213,8 @@ export function createRetryState(config: RetryStateConfig): RetryState {
       nextDelayMs = operatingCadenceMs;
     },
 
-    restartHealthyStretch(): void {
-      resetPolicy.restartHealthyStretch?.();
+    restartHealthyInterval(): void {
+      resetPolicy.restartHealthyInterval?.();
     },
 
     applyServerDirectedRetry(delayMs: number): void {
