@@ -28,7 +28,9 @@ export interface DataSourceStatusErrorInfo {
  *   and when the retry reset threshold is met.
  * - `interrupted`: Transient error. A normal failure is retried by the
  *   synchronizer; an unexpected one is parked by the orchestrator.
- * - `shutdown`: Graceful shutdown; no further results will be produced.
+ * - `shutdown`: The source stopped and will produce no further results. A
+ *   graceful local close carries no error. A failed source carries the error
+ *   info and its failure class.
  * - `terminal_error`: Unrecoverable error; no further results will be produced.
  * - `goodbye`: Server-initiated disconnect. Synchronizers reconnect internally
  *   and may still produce results. Initializers are single-shot, so the
@@ -192,12 +194,27 @@ export function goodbye(reason: string, fallback: FallbackDirective = NO_FALLBAC
   };
 }
 
-/** Signals a graceful close initiated by the local caller (not the server). */
-export function shutdown(): StatusResult {
+/**
+ * Signals that the source stopped and will produce no further results.
+ *
+ * A graceful close has no error info and no failure class. A failed source
+ * carries the error info and its failure class; an unexpected failure tells
+ * the orchestrator to park the source.
+ */
+export function shutdown(
+  errorInfo?: DataSourceStatusErrorInfo,
+  fallback: FallbackDirective = NO_FALLBACK,
+  failureClass?: FailureClass,
+): StatusResult {
   return {
     type: 'status',
     state: 'shutdown',
-    fdv1Fallback: false,
+    ...(errorInfo !== undefined && { errorInfo }),
+    fdv1Fallback: fallback.fdv1Fallback,
+    ...(fallback.fdv1FallbackTtlMs !== undefined && {
+      fdv1FallbackTtlMs: fallback.fdv1FallbackTtlMs,
+    }),
+    ...(failureClass !== undefined && { failureClass }),
     retryReset: false,
   };
 }

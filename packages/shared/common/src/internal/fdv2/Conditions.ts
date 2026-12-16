@@ -20,7 +20,8 @@ export interface ConditionTracker {
    * Records a synchronizer result.
    *
    * An interrupted status starts the interruption duration. A change set or
-   * valid status clears it and starts the valid duration when needed.
+   * valid status clears it and starts the valid duration when needed. A
+   * goodbye ends the valid duration without starting an interruption.
    */
   inform(result: FDv2SourceResult, nowMs: number): void;
 
@@ -78,6 +79,12 @@ export function createConditionTracker(
 
   return {
     inform(result: FDv2SourceResult, nowMs: number): void {
+      if (result.type === 'status' && result.state === 'goodbye') {
+        // A disconnect ends the healthy interval. Recovery needs a new
+        // uninterrupted valid interval after the source reconnects.
+        validSinceMs = undefined;
+        return;
+      }
       if (result.type === 'status' && result.state === 'interrupted') {
         interruptedSinceMs ??= nowMs;
         validSinceMs = undefined;
