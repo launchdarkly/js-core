@@ -33,7 +33,7 @@ export default class LaunchDarklyProvider extends BaseOpenFeatureProvider<LDClie
       const client = init(clientSideID, kvNamespace, {
         ...options,
         wrapperName: 'open-feature-cloudflare-server',
-        wrapperVersion: '1.3.3', // x-release-please-version
+        wrapperVersion: '1.3.4', // x-release-please-version
       });
       this.setClient(client);
     } catch {
