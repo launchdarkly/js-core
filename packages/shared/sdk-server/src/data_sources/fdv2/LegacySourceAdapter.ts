@@ -98,6 +98,17 @@ function errorFallback(error: Error): internal.FallbackDirective {
   return NO_FALLBACK;
 }
 
+function serverDirectedDelayOf(error: Error | undefined): number | undefined {
+  if (!error) {
+    return undefined;
+  }
+  const delay = (error as { serverDirectedDelay?: unknown }).serverDirectedDelay;
+  if (typeof delay !== 'number' || !Number.isFinite(delay) || delay < 0) {
+    return undefined;
+  }
+  return Math.min(delay, internal.MAX_SERVER_DIRECTED_DELAY_MS);
+}
+
 /**
  * Classifies a failure for the orchestrator. A non-recoverable HTTP status is
  * an unexpected failure. A terminal result is also unexpected when its error
@@ -175,13 +186,19 @@ export function asPollingError(error: unknown): LDPollingError {
  * HTTP status. The streaming error filter reports a plain HttpErrorResponse,
  * which is not an Error subclass.
  */
-export function asStreamingError(error: unknown): LDStreamingError {
+export function asStreamingError(error: unknown, serverDirectedDelay?: number): LDStreamingError {
   try {
     if (error instanceof LDStreamingError) {
       return error;
     }
     const raw = error as { message?: string; status?: number } | undefined;
-    return new LDStreamingError(transportKind(raw), raw?.message ?? String(error), raw?.status);
+    return new LDStreamingError(
+      transportKind(raw),
+      raw?.message ?? String(error),
+      raw?.status,
+      true,
+      serverDirectedDelay,
+    );
   } catch {
     // A custom platform can reject with a value whose accessors throw. That
     // must not throw while a failure is being reported.
@@ -246,6 +263,8 @@ export function createLegacyInitializer(
                     error ? errorInfoFromError(error) : undefined,
                     error ? errorFallback(error) : NO_FALLBACK,
                     failureClassOf(error),
+                    false,
+                    serverDirectedDelayOf(error),
                   ),
                 );
               } else if (state === subsystem.DataSourceState.Closed) {
@@ -257,6 +276,7 @@ export function createLegacyInitializer(
                       errorInfoFromError(error),
                       errorFallback(error),
                       failureClassOf(error, true),
+                      serverDirectedDelayOf(error),
                     ),
                   );
                 } else if (gotData) {
@@ -441,6 +461,7 @@ export function createLegacySynchronizer(
                   error ? errorFallback(error) : NO_FALLBACK,
                   failureClassOf(error),
                   due,
+                  serverDirectedDelayOf(error),
                 ),
               );
               break;
@@ -458,6 +479,7 @@ export function createLegacySynchronizer(
                       errorInfoFromError(error),
                       errorFallback(error),
                       failureClassOf(error, true),
+                      serverDirectedDelayOf(error),
                     )
                   : shutdown(),
               );

@@ -701,6 +701,47 @@ describe('given a polling processor with a short poll duration', () => {
     expect(testLogger.getCount(LogLevel.Error)).toBeGreaterThan(2);
   });
 
+  it('reports Retry-After on a non-recoverable error response', () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb({ status: 401 }, undefined, { 'retry-after': '9' }),
+    );
+    processor.start(mockDataCallback, mockStatusCallback);
+
+    expect(mockStatusCallback).toHaveBeenNthCalledWith(
+      2,
+      subsystem.DataSourceState.Closed,
+      expect.objectContaining({ status: 401, serverDirectedDelay: 9000 }),
+    );
+  });
+
+  it('reports Retry-After on a fallback error response', () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb({ status: 500 }, undefined, { 'x-ld-fd-fallback': 'true', 'retry-after': '7' }, true),
+    );
+    processor.start(mockDataCallback, mockStatusCallback);
+
+    expect(mockStatusCallback).toHaveBeenNthCalledWith(
+      2,
+      subsystem.DataSourceState.Closed,
+      expect.objectContaining({
+        fdv1FallbackTtlMs: expect.any(Number),
+        serverDirectedDelay: 7000,
+      }),
+    );
+    expect(mockStatusCallback.mock.calls[1][1]).toBeInstanceOf(LDFlagDeliveryFallbackError);
+  });
+
+  it('reports Retry-After on a malformed polling response', () => {
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, '{sad', { 'retry-after': '5' }));
+    processor.start(mockDataCallback, mockStatusCallback);
+
+    expect(mockStatusCallback).toHaveBeenNthCalledWith(
+      2,
+      subsystem.DataSourceState.Interrupted,
+      expect.objectContaining({ serverDirectedDelay: 5000 }),
+    );
+  });
+
   it.each<number | jest.DoneCallback>([401, 403])(
     'does not continue after non-recoverable error',
     (status, done) => {
@@ -770,5 +811,54 @@ describe('given a polling synchronizer in a composite data source', () => {
 
     await dataSource.stop();
     await running;
+  });
+
+  it('waits for a server-directed Retry-After delay before polling again', async () => {
+    const requestor = {
+      requestAllData: jest.fn((cb) => cb({ status: 503 }, undefined, { 'retry-after': '120' })),
+    };
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+    );
+    const pending = processor.next();
+
+    await expect(pending).resolves.toMatchObject({
+      state: 'interrupted',
+      failureClass: 'normal',
+      serverDirectedDelay: 120000,
+    });
+    expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(119999);
+    expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+    processor.close();
+  });
+
+  it('does not poll before the poll interval when Retry-After is shorter', async () => {
+    const requestor = {
+      requestAllData: jest.fn((cb) => cb({ status: 503 }, undefined, { 'retry-after': '2' })),
+    };
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+    );
+    const pending = processor.next();
+
+    await expect(pending).resolves.toMatchObject({
+      state: 'interrupted',
+      serverDirectedDelay: 2000,
+    });
+    expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(29000);
+    expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+    processor.close();
   });
 });

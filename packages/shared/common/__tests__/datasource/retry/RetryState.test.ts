@@ -77,6 +77,19 @@ it('restarts the reset stretch without recording a failure', () => {
   expect(state.nextDelay).toEqual(2000);
 });
 
+it('applies a due reset before restarting the healthy interval', () => {
+  const state = streamingState();
+  state.recordFailure('normal');
+  state.recordFailure('normal');
+  state.recordSuccess();
+  now = MINUTE;
+  state.restartHealthyInterval?.();
+  state.recordFailure('normal');
+  // The healthy interval was satisfied before the restart, so the failure
+  // computes from a fresh sequence.
+  expect(state.nextDelay).toEqual(1000);
+});
+
 it('treats a restart as a no-op for a policy without the optional method', () => {
   const policy: ResetPolicy = {
     noteHealthy(): void {},

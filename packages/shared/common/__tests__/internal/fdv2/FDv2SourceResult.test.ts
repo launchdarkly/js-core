@@ -77,6 +77,28 @@ it('constructs valid, failure, goodbye, and shutdown results', () => {
   });
 });
 
+it('carries a server-directed delay on failure results when one is reported', () => {
+  const errorInfo = errorInfoFromError(
+    new LDPollingError(DataSourceErrorKind.ErrorResponse, 'slow down', 429),
+  );
+
+  expect(interrupted(errorInfo, noFallback, 'normal', false, 5000)).toMatchObject({
+    state: 'interrupted',
+    serverDirectedDelay: 5000,
+  });
+  expect(terminalError(errorInfo, noFallback, 'normal', 5000)).toMatchObject({
+    state: 'terminal_error',
+    serverDirectedDelay: 5000,
+  });
+});
+
+it('omits the server-directed delay when no failure reports one', () => {
+  const errorInfo = errorInfoFromNetworkError('offline');
+
+  expect(interrupted(errorInfo, noFallback, 'normal')).not.toHaveProperty('serverDirectedDelay');
+  expect(terminalError(errorInfo, noFallback)).not.toHaveProperty('serverDirectedDelay');
+});
+
 it('builds an HTTP error info with the status code', () => {
   const info = errorInfoFromHttpError(503);
 

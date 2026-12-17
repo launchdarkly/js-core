@@ -180,6 +180,46 @@ describe('given a one shot initializer', () => {
     expect(lastCall[1]).toBeInstanceOf(LDFlagDeliveryFallbackError);
   });
 
+  it('forwards Retry-After from an error response', async () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb({ status: 503 }, undefined, { 'retry-after': '15' }),
+    );
+
+    const result = await initializer.run();
+
+    expect(result).toMatchObject({
+      state: 'terminal_error',
+      failureClass: 'normal',
+      serverDirectedDelay: 15000,
+      errorInfo: expect.objectContaining({ statusCode: 503 }),
+    });
+  });
+
+  it('forwards Retry-After from a fallback error response', async () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb({ status: 500 }, undefined, { 'retry-after': '20' }, true),
+    );
+
+    const result = await initializer.run();
+
+    expect(result).toMatchObject({
+      state: 'terminal_error',
+      fdv1Fallback: true,
+      serverDirectedDelay: 20000,
+    });
+  });
+
+  it('reports Retry-After on a malformed response', () => {
+    const statusCb = jest.fn();
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, '{not json', { 'retry-after': '4' }));
+    initializer.start(jest.fn(), statusCb);
+
+    const lastCall = statusCb.mock.calls[statusCb.mock.calls.length - 1];
+    expect(lastCall[0]).toBe(subsystem.DataSourceState.Closed);
+    expect(lastCall[1]).toBeInstanceOf(LDPollingError);
+    expect(lastCall[1].serverDirectedDelay).toEqual(4000);
+  });
+
   it('returns the fetched payload from the orchestrator initializer', async () => {
     requestor.requestAllData = jest.fn((cb) => cb(undefined, jsonData));
 

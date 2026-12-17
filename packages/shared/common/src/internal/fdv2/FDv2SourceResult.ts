@@ -65,6 +65,8 @@ export interface StatusResult {
   failureClass?: FailureClass;
   /** True when this result met the source's retry reset threshold. */
   retryReset: boolean;
+  /** A server-directed retry time (Retry-After), capped at one hour. */
+  serverDirectedDelay?: number;
 }
 
 /**
@@ -124,6 +126,7 @@ export function interrupted(
   fallback: FallbackDirective = NO_FALLBACK,
   failureClass?: FailureClass,
   retryReset = false,
+  serverDirectedDelay?: number,
 ): StatusResult {
   return {
     type: 'status',
@@ -133,6 +136,7 @@ export function interrupted(
     fdv1FallbackTtlMs: fallback.fdv1FallbackTtlMs,
     failureClass,
     retryReset,
+    ...(serverDirectedDelay !== undefined && { serverDirectedDelay }),
   };
 }
 
@@ -144,6 +148,7 @@ export function terminalError(
   errorInfo: DataSourceStatusErrorInfo,
   fallback: FallbackDirective = NO_FALLBACK,
   failureClass: FailureClass = 'unexpected',
+  serverDirectedDelay?: number,
 ): StatusResult {
   return {
     type: 'status',
@@ -156,6 +161,7 @@ export function terminalError(
     // recoverable status that carried a fallback directive.
     failureClass,
     retryReset: false,
+    ...(serverDirectedDelay !== undefined && { serverDirectedDelay }),
   };
 }
 

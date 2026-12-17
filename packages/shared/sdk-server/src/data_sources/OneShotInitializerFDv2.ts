@@ -40,8 +40,8 @@ export default class OneShotInitializerFDv2
         return;
       }
 
-      // Preserve the server-directed fallback TTL alongside the fallback flag.
       const fallbackTtlMs = fallbackToFDv1 ? readFallbackTtlMs(headers) : undefined;
+      const serverDirectedDelay = internal.readServerDirectedDelayMs(headers);
 
       // Helper used to emit the FDv1 fallback signal once any accompanying payload has been
       // applied. Callers should `return` immediately after invoking it.
@@ -64,6 +64,7 @@ export default class OneShotInitializerFDv2
             message,
             err?.status,
             fallbackTtlMs,
+            serverDirectedDelay,
           ),
         );
       };
@@ -89,6 +90,8 @@ export default class OneShotInitializerFDv2
               : DataSourceErrorKind.ErrorResponse,
             message,
             status,
+            true,
+            serverDirectedDelay,
           ),
         );
         return;
@@ -104,6 +107,9 @@ export default class OneShotInitializerFDv2
           new LDPollingError(
             DataSourceErrorKind.InvalidData,
             'One shot initializer response missing body.',
+            undefined,
+            true,
+            serverDirectedDelay,
           ),
         );
         return;
@@ -136,7 +142,7 @@ export default class OneShotInitializerFDv2
             }
             statusCallback(
               subsystemCommon.DataSourceState.Interrupted,
-              new LDPollingError(errorKind, message),
+              new LDPollingError(errorKind, message, undefined, true, serverDirectedDelay),
             );
           },
           this._logger,
@@ -186,7 +192,13 @@ export default class OneShotInitializerFDv2
         }
         statusCallback(
           subsystemCommon.DataSourceState.Closed,
-          new LDPollingError(DataSourceErrorKind.InvalidData, 'Malformed data in polling response'),
+          new LDPollingError(
+            DataSourceErrorKind.InvalidData,
+            'Malformed data in polling response',
+            undefined,
+            true,
+            serverDirectedDelay,
+          ),
         );
       }
     });
