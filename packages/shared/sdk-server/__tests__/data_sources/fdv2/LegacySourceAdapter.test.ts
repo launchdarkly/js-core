@@ -12,6 +12,8 @@ import {
   asStreamingError,
   createLegacyInitializer,
   createLegacySynchronizer,
+  readFallbackTtlMs,
+  snapshotHttpError,
 } from '../../../src/data_sources/fdv2/LegacySourceAdapter';
 
 const payload: internal.Payload = {
@@ -735,4 +737,55 @@ it('returns a terminal result when an Error message getter throws', async () => 
   const synchronizer = createLegacySynchronizer(source, 'polling');
 
   await expect(synchronizer.next()).resolves.toMatchObject({ state: 'terminal_error' });
+});
+
+it('snapshots accessible transport fields when another accessor throws', () => {
+  const headers = { 'retry-after': '5' };
+  const error = {
+    get message(): string {
+      throw new Error('hostile message');
+    },
+    status: 503,
+    headers,
+  };
+
+  expect(snapshotHttpError(error)).toEqual({
+    message: 'unknown error',
+    status: 503,
+    headers,
+  });
+});
+
+it('snapshots a revoked proxy without throwing', () => {
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+
+  expect(snapshotHttpError(revoked.proxy)).toEqual({ message: 'unknown error' });
+});
+
+it('ignores fallback TTL headers that throw during enumeration or reads', () => {
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+
+  expect(readFallbackTtlMs(revoked.proxy as Record<string, string>)).toBeUndefined();
+});
+
+it('reports an interruption when the directed-delay accessor throws', async () => {
+  const source = legacySource();
+  const error = new LDStreamingError(DataSourceErrorKind.ErrorResponse, 'slow down', 503);
+  Object.defineProperty(error, 'serverDirectedDelay', {
+    get() {
+      throw new Error('hostile delay');
+    },
+  });
+  source.start.mockImplementation((_dataCallback, statusCallback) => {
+    statusCallback(subsystem.DataSourceState.Interrupted, error);
+  });
+  const synchronizer = createLegacySynchronizer(source, 'streaming');
+
+  await expect(synchronizer.next()).resolves.toMatchObject({
+    state: 'interrupted',
+    failureClass: 'normal',
+  });
+  synchronizer.close();
 });

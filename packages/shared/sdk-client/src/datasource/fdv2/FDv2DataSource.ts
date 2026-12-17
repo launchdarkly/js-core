@@ -3,7 +3,6 @@ import { internal, LDLogger, monotonicNow } from '@launchdarkly/js-sdk-common';
 import { DataSourceStatusManager } from '../DataSourceStatusManager';
 
 const {
-  CONDITION_CHECK_INTERVAL_MS,
   FALLBACK_TIMEOUT_MS,
   RECOVERY_TIMEOUT_MS,
   createAsyncQueue,
@@ -13,6 +12,8 @@ const {
 type ChangeSetResult = internal.ChangeSetResult;
 type FDv2SourceResult = internal.FDv2SourceResult;
 type StatusResult = internal.StatusResult;
+
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
 /**
  * Callback invoked when the orchestrator produces a changeSet payload.
@@ -136,7 +137,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         result.errorInfo.kind,
         result.errorInfo.message,
         result.errorInfo.statusCode,
-        result.state === 'interrupted',
+        result.state === 'interrupted' || result.state === 'shutdown',
       );
     }
   }
@@ -189,7 +190,12 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             errorReportedDuringInit = true;
             break;
           case 'shutdown':
-            return;
+            if (result.errorInfo) {
+              logger?.warn(`Initializer failed: ${result.errorInfo.message}`);
+              reportStatusError(result);
+              errorReportedDuringInit = true;
+            }
+            break;
           case 'goodbye':
             break;
           default:
@@ -205,6 +211,10 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       // synchronizer takes over.
       if (handleFdv1Fallback(result)) {
         break;
+      }
+
+      if (result.type === 'status' && result.state === 'shutdown' && !result.errorInfo) {
+        return;
       }
 
       if (result.type === 'changeSet' && result.payload.type !== 'none' && result.payload.state) {
@@ -267,17 +277,35 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         recoveryTimeoutMs,
         recoveryRequiresValid: false,
       });
-      // Results, ticks, and failures flow through one queue. A pending next()
-      // keeps its single subscription until it settles, so a tick arriving
-      // first cannot drop or duplicate the read. The interval keeps condition
-      // checks on a fixed cadence even when the source is quiet.
       const events = createAsyncQueue<SyncEvent>();
-      const interval = setInterval(() => {
-        events.put({ type: 'tick' });
-      }, CONDITION_CHECK_INTERVAL_MS);
+      let conditionTimer: ReturnType<typeof setTimeout> | undefined;
       let pendingNext: Promise<FDv2SourceResult> | undefined;
       let synchronizerRunning = true;
 
+      const clearConditionTimer = () => {
+        if (conditionTimer !== undefined) {
+          clearTimeout(conditionTimer);
+          conditionTimer = undefined;
+        }
+      };
+      const armConditionTimer = () => {
+        clearConditionTimer();
+        const deadline = conditions.nextDeadlineMs(
+          dataReceived,
+          sourceManager.eligibleCount,
+          sourceManager.hasMorePreferredEligible(),
+        );
+        if (deadline === undefined) {
+          return;
+        }
+        const delay = Math.min(Math.max(deadline - monotonicNow(), 0), MAX_TIMER_DELAY_MS);
+        conditionTimer = setTimeout(() => {
+          conditionTimer = undefined;
+          events.put({ type: 'tick' });
+        }, delay);
+      };
+
+      armConditionTimer();
       try {
         while (!closed && synchronizerRunning) {
           if (!pendingNext) {
@@ -309,6 +337,9 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             ) {
               logger?.warn('Fallback condition fired, moving to next synchronizer.');
               synchronizerRunning = false;
+            }
+            if (synchronizerRunning) {
+              armConditionTimer();
             }
             continue;
           }
@@ -342,7 +373,15 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
                 statusManager.requestStateUpdate('VALID');
                 break;
               case 'shutdown':
-                return;
+                if (syncResult.errorInfo) {
+                  logger?.error(
+                    `Synchronizer stopped after failure: ${syncResult.errorInfo.message}`,
+                  );
+                  reportStatusError(syncResult);
+                  sourceManager.blockCurrentSynchronizer();
+                  synchronizerRunning = false;
+                }
+                break;
               case 'goodbye':
                 break;
               default:
@@ -350,12 +389,24 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             }
           }
 
-          if (handleFdv1Fallback(syncResult)) {
+          const fallbackRequested = handleFdv1Fallback(syncResult);
+          if (fallbackRequested) {
             synchronizerRunning = false;
+          }
+          if (
+            syncResult.type === 'status' &&
+            syncResult.state === 'shutdown' &&
+            !syncResult.errorInfo &&
+            !fallbackRequested
+          ) {
+            return;
+          }
+          if (synchronizerRunning) {
+            armConditionTimer();
           }
         }
       } finally {
-        clearInterval(interval);
+        clearConditionTimer();
       }
     }
   }

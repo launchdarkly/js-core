@@ -31,6 +31,7 @@
 
 import {
   DataSourceErrorKind,
+  HttpErrorResponse,
   internal,
   isHttpRecoverable,
   LDFlagDeliveryFallbackError,
@@ -72,6 +73,36 @@ type LegacyData = {
   fdv1FallbackTtlMs?: number;
 };
 
+/** Captures transport error fields without propagating accessor failures. */
+export function snapshotHttpError(error: unknown): HttpErrorResponse {
+  const snapshot: HttpErrorResponse = { message: 'unknown error' };
+  try {
+    const message = (error as { message?: unknown } | null | undefined)?.message;
+    if (typeof message === 'string') {
+      snapshot.message = message;
+    }
+  } catch {
+    // The default message remains available.
+  }
+  try {
+    const status = (error as { status?: unknown } | null | undefined)?.status;
+    if (typeof status === 'number') {
+      snapshot.status = status;
+    }
+  } catch {
+    // A missing status follows transport-failure classification.
+  }
+  try {
+    const headers = (error as { headers?: Record<string, string> } | null | undefined)?.headers;
+    if (headers !== undefined) {
+      snapshot.headers = headers;
+    }
+  } catch {
+    // A missing header record carries no response metadata.
+  }
+  return snapshot;
+}
+
 function normalizedFallback(
   requested: boolean | undefined,
   ttlMs: number | undefined,
@@ -99,14 +130,18 @@ function errorFallback(error: Error): internal.FallbackDirective {
 }
 
 function serverDirectedDelayOf(error: Error | undefined): number | undefined {
-  if (!error) {
+  try {
+    if (!error) {
+      return undefined;
+    }
+    const delay = (error as { serverDirectedDelay?: unknown }).serverDirectedDelay;
+    if (typeof delay !== 'number' || !Number.isFinite(delay) || delay < 0) {
+      return undefined;
+    }
+    return Math.min(delay, internal.MAX_SERVER_DIRECTED_DELAY_MS);
+  } catch {
     return undefined;
   }
-  const delay = (error as { serverDirectedDelay?: unknown }).serverDirectedDelay;
-  if (typeof delay !== 'number' || !Number.isFinite(delay) || delay < 0) {
-    return undefined;
-  }
-  return Math.min(delay, internal.MAX_SERVER_DIRECTED_DELAY_MS);
 }
 
 /**
@@ -144,12 +179,16 @@ function asError(value: unknown): Error {
  * the response carried no fallback directive.
  */
 export function readFallbackTtlMs(headers: Record<string, string> | undefined): number | undefined {
-  if (!headers) {
+  try {
+    if (!headers) {
+      return undefined;
+    }
+    return internal.readFallbackDirective({
+      get: (name: string) => headers[name] ?? null,
+    }).fdv1FallbackTtlMs;
+  } catch {
     return undefined;
   }
-  return internal.readFallbackDirective({
-    get: (name: string) => headers[name] ?? null,
-  }).fdv1FallbackTtlMs;
 }
 
 /**

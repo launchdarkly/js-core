@@ -1,7 +1,5 @@
 import type { FDv2SourceResult } from './FDv2SourceResult';
 
-/** Interval between condition checks while a synchronizer runs. */
-export const CONDITION_CHECK_INTERVAL_MS = 10 * 1000;
 /** Default timeout for fallback while initialization is incomplete. */
 export const INIT_FALLBACK_TIMEOUT_MS = 10 * 1000;
 /** Default timeout for fallback after a synchronizer is interrupted. */
@@ -24,6 +22,16 @@ export interface ConditionTracker {
    * goodbye ends the valid duration without starting an interruption.
    */
   inform(result: FDv2SourceResult, nowMs: number): void;
+
+  /**
+   * Returns the earliest absolute monotonic deadline whose guard is active, or
+   * undefined when no condition can currently fire.
+   */
+  nextDeadlineMs(
+    initialized: boolean,
+    eligibleCount: number,
+    hasMorePreferredEligible: boolean,
+  ): number | undefined;
 
   /**
    * Reports whether the fallback condition is satisfied.
@@ -96,6 +104,29 @@ export function createConditionTracker(
       }
     },
 
+    nextDeadlineMs(
+      initialized: boolean,
+      eligibleCount: number,
+      hasMorePreferredEligible: boolean,
+    ): number | undefined {
+      const deadlines: number[] = [];
+      if (eligibleCount > 1) {
+        if (initFallbackTimeoutMs !== undefined && !initialized) {
+          deadlines.push(startedAtMs + initFallbackTimeoutMs);
+        }
+        if (interruptedSinceMs !== undefined) {
+          deadlines.push(interruptedSinceMs + fallbackTimeoutMs);
+        }
+      }
+      if (hasMorePreferredEligible) {
+        const recoveryStartedMs = recoveryRequiresValid ? validSinceMs : startedAtMs;
+        if (recoveryStartedMs !== undefined) {
+          deadlines.push(recoveryStartedMs + recoveryTimeoutMs);
+        }
+      }
+      return deadlines.length > 0 ? Math.min(...deadlines) : undefined;
+    },
+
     shouldFallback(nowMs: number, initialized: boolean, eligibleCount: number): boolean {
       if (eligibleCount <= 1) {
         return false;
@@ -116,44 +147,6 @@ export function createConditionTracker(
         recoveryStartedMs !== undefined &&
         nowMs - recoveryStartedMs >= recoveryTimeoutMs
       );
-    },
-  };
-}
-
-/** A delay promise that settles as elapsed or cancelled. */
-export interface CancelableDelay {
-  readonly promise: Promise<'elapsed' | 'cancelled'>;
-  /** Settles the delay as cancelled and clears its timer. */
-  cancel(): void;
-}
-
-/**
- * Creates a cancelable delay.
- *
- * The promise resolves with `elapsed` after the delay or `cancelled` when
- * `cancel` is called first. Cancel clears the timer so it cannot keep the
- * runtime alive.
- */
-export function createCancelableDelay(delayMs: number): CancelableDelay {
-  let handle: ReturnType<typeof setTimeout> | undefined;
-  let resolvePromise: ((value: 'elapsed' | 'cancelled') => void) | undefined;
-  const promise = new Promise<'elapsed' | 'cancelled'>((resolve) => {
-    resolvePromise = resolve;
-    handle = setTimeout(() => {
-      handle = undefined;
-      resolve('elapsed');
-    }, delayMs);
-  });
-
-  return {
-    promise,
-    cancel(): void {
-      if (handle !== undefined) {
-        clearTimeout(handle);
-        handle = undefined;
-      }
-      resolvePromise?.('cancelled');
-      resolvePromise = undefined;
     },
   };
 }

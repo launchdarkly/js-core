@@ -85,12 +85,12 @@ it('uses monotonic elapsed time for fallback across wall-clock steps', async () 
 
   monotonicTime = 999;
   wallTime = 100_000;
-  await jest.advanceTimersByTimeAsync(10_000);
+  await jest.advanceTimersByTimeAsync(999);
   expect(fallbackCreate).not.toHaveBeenCalled();
 
   monotonicTime = 1_000;
   wallTime = 0;
-  await jest.advanceTimersByTimeAsync(10_000);
+  await jest.advanceTimersByTimeAsync(1);
   await starting;
 
   expect(fallbackCreate).toHaveBeenCalledTimes(1);
@@ -159,17 +159,17 @@ it('uses monotonic elapsed time for recovery across wall-clock steps', async () 
 
   monotonicTime = 1_000;
   wallTime = 11_000;
-  await jest.advanceTimersByTimeAsync(10_000);
+  await jest.advanceTimersByTimeAsync(1_000);
   expect(fallbackCreate).toHaveBeenCalledTimes(1);
 
   monotonicTime = 1_999;
   wallTime = 200_000;
-  await jest.advanceTimersByTimeAsync(10_000);
+  await jest.advanceTimersByTimeAsync(999);
   expect(primaryCallCount).toBe(1);
 
   monotonicTime = 3_000;
   wallTime = 0;
-  await jest.advanceTimersByTimeAsync(10_000);
+  await jest.advanceTimersByTimeAsync(1_001);
   await starting;
 
   expect(primaryCallCount).toBe(2);

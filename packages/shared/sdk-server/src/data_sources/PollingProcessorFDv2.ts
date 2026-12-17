@@ -17,6 +17,7 @@ import {
   asPollingError,
   createLegacySynchronizer,
   readFallbackTtlMs,
+  snapshotHttpError,
 } from './fdv2/LegacySourceAdapter';
 import Requestor from './Requestor';
 
@@ -33,6 +34,14 @@ function selectorAsQueryParams(selector: string | undefined): { key: string; val
       value: selector,
     },
   ];
+}
+
+function isFallbackError(error: unknown): boolean {
+  try {
+    return error instanceof LDFlagDeliveryFallbackError;
+  } catch {
+    return false;
+  }
 }
 
 // helper function to transform FDv1 response data into events the PayloadProcessor can parse
@@ -95,29 +104,31 @@ export default class PollingProcessorFDv2
 
       const fallbackTtlMs = fallbackToFDv1 ? readFallbackTtlMs(headers) : undefined;
       const serverDirectedDelay = internal.readServerDirectedDelayMs(headers);
+      const error = err ? snapshotHttpError(err) : undefined;
+      const fallbackError = isFallbackError(err);
+      let pollFailed = false;
 
       const elapsed = monotonicNow() - startTime;
       const sleepFor = Math.max(this._pollInterval * 1000 - elapsed, 0);
-      const nextPollDelay =
-        serverDirectedDelay !== undefined
+      const nextPollDelay = () =>
+        pollFailed && serverDirectedDelay !== undefined
           ? Math.max(serverDirectedDelay, this._pollInterval * 1000)
           : sleepFor;
 
       // Helper to emit the terminal FDv1 fallback signal. Callers must `return` after
       // invoking this; no further poll is scheduled.
       const emitFallback = () => {
-        const fallbackErr =
-          err instanceof LDFlagDeliveryFallbackError
-            ? err
-            : new LDFlagDeliveryFallbackError(
-                DataSourceErrorKind.ErrorResponse,
-                err
-                  ? httpErrorMessage(err, 'polling request', 'falling back to FDv1')
-                  : `Response header indicates to fallback to FDv1`,
-                err?.status,
-                fallbackTtlMs,
-                serverDirectedDelay,
-              );
+        const fallbackErr = fallbackError
+          ? err
+          : new LDFlagDeliveryFallbackError(
+              DataSourceErrorKind.ErrorResponse,
+              err
+                ? httpErrorMessage(error!, 'polling request', 'falling back to FDv1')
+                : `Response header indicates to fallback to FDv1`,
+              error?.status,
+              fallbackTtlMs,
+              serverDirectedDelay,
+            );
         this._logger?.warn(fallbackErr.message);
         statusCallback(subsystemCommon.DataSourceState.Closed, fallbackErr);
       };
@@ -126,14 +137,14 @@ export default class PollingProcessorFDv2
       if (err) {
         // The fallback directive can ride along on either an error or a successful response.
         // Honor it before any other error handling so we always switch to FDv1 when asked.
-        if (fallbackToFDv1 || err instanceof LDFlagDeliveryFallbackError) {
+        if (fallbackToFDv1 || fallbackError) {
           emitFallback();
           return;
         }
 
-        const { status } = err;
+        const status = error?.status;
         if (status && !isHttpRecoverable(status)) {
-          const message = httpErrorMessage(err, 'polling request');
+          const message = httpErrorMessage(error!, 'polling request');
           this._logger?.error(message);
           statusCallback(
             subsystemCommon.DataSourceState.Closed,
@@ -149,16 +160,12 @@ export default class PollingProcessorFDv2
           return;
         }
 
-        const message = httpErrorMessage(err, 'polling request', 'will retry');
-        // Report the interruption without an error, because this processor polls again after the
-        // poll interval. If the status has an error, the composite data source stops this
-        // processor and starts a new one after its backoff delay. That delay can be shorter than
-        // the poll interval.
-        // The orchestrator path needs the error detail to classify the failure. The
-        // callback path must not receive it. The composite data source stops
-        // this processor when an interruption carries an error.
+        pollFailed = true;
+        const message = httpErrorMessage(error!, 'polling request', 'will retry');
+        // The callback path omits error detail because it retries on its own schedule.
+        // The orchestrator path includes detail for classification and directed delays.
         if (this._orchestratorMode) {
-          const pollingError = asPollingError(err);
+          const pollingError = asPollingError(error);
           const reportedError =
             serverDirectedDelay !== undefined && pollingError.serverDirectedDelay === undefined
               ? new LDPollingError(
@@ -174,10 +181,9 @@ export default class PollingProcessorFDv2
           statusCallback(subsystemCommon.DataSourceState.Interrupted);
         }
         this._logger?.warn(message);
-        // schedule poll
         this._timeoutHandle = setTimeout(() => {
           this._poll(dataCallback, statusCallback, selectorGetter);
-        }, nextPollDelay);
+        }, nextPollDelay());
         return;
       }
 
@@ -269,6 +275,7 @@ export default class PollingProcessorFDv2
           // drop the cached response so the next poll refetches a body that
           // was never applied.
           if (payloadFailed || !producedPayload) {
+            pollFailed = true;
             this._requestor.invalidateETagCache();
             if (!payloadFailed && this._orchestratorMode) {
               statusCallback(
@@ -286,20 +293,11 @@ export default class PollingProcessorFDv2
             statusCallback(subsystemCommon.DataSourceState.Valid);
           }
         } catch {
-          // The body could not be parsed, so it was never applied. Drop the
-          // cached response so the next poll refetches it instead of
-          // revalidating it.
+          pollFailed = true;
           this._requestor.invalidateETagCache();
-          // We could not parse this JSON. Report the problem and fallthrough to
-          // start another poll.
           this._logger?.error('Response contained invalid data');
           this._logger?.debug(`${err} - Body follows: ${body}`);
 
-          // The fallback directive must be honored even when the body could not be parsed.
-          // Emit it BEFORE the generic Interrupted/LDPollingError status callback below --
-          // CompositeDataSource disables its callback handler on the first error status,
-          // so the LDFlagDeliveryFallbackError must be emitted first or the directive is
-          // silently dropped and the SDK retries FDv2 sources.
           if (fallbackToFDv1) {
             emitFallback();
             return;
@@ -321,10 +319,7 @@ export default class PollingProcessorFDv2
         emitFallback();
         return;
       } else if (status !== undefined && status !== 304) {
-        // A successful response with no body is malformed. It is not a
-        // successful poll and must not count toward a retry reset. Drop the
-        // cached response so the next poll refetches it instead of
-        // revalidating an empty body.
+        pollFailed = true;
         this._requestor.invalidateETagCache();
         if (this._orchestratorMode) {
           statusCallback(
@@ -349,7 +344,7 @@ export default class PollingProcessorFDv2
       // schedule poll
       this._timeoutHandle = setTimeout(() => {
         this._poll(dataCallback, statusCallback, selectorGetter);
-      }, nextPollDelay);
+      }, nextPollDelay());
     }, selectorAsQueryParams(selectorGetter?.()));
   }
 
