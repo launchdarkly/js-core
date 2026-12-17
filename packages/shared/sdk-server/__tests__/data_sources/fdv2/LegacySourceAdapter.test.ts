@@ -2,6 +2,7 @@ import {
   DataSourceErrorKind,
   LDFlagDeliveryFallbackError,
   LDPollingError,
+  LDStreamingError,
   subsystem,
 } from '@launchdarkly/js-sdk-common';
 import type { internal } from '@launchdarkly/js-sdk-common';
@@ -172,6 +173,87 @@ it('reports streaming recovery after an interruption', async () => {
   await expect(second).resolves.toMatchObject({ state: 'valid', retryReset: false });
   synchronizer.close();
 });
+
+it('forwards a server-directed delay from an interrupted synchronizer', async () => {
+  const source = legacySource();
+  const error = new LDStreamingError(
+    DataSourceErrorKind.ErrorResponse,
+    'slow down',
+    503,
+    true,
+    5000,
+  );
+  source.start.mockImplementation((_dataCallback, statusCallback) => {
+    statusCallback(subsystem.DataSourceState.Interrupted, error);
+  });
+  const synchronizer = createLegacySynchronizer(source, 'streaming');
+
+  await expect(synchronizer.next()).resolves.toMatchObject({
+    state: 'interrupted',
+    failureClass: 'normal',
+    serverDirectedDelay: 5000,
+  });
+});
+
+it('forwards a server-directed delay from a failed initializer', async () => {
+  const source = legacySource();
+  const error = new LDPollingError(
+    DataSourceErrorKind.ErrorResponse,
+    'slow down',
+    503,
+    true,
+    12000,
+  );
+  source.start.mockImplementation((_dataCallback, statusCallback) => {
+    statusCallback(subsystem.DataSourceState.Closed, error);
+  });
+  const initializer = createLegacyInitializer(source);
+
+  await expect(initializer.run()).resolves.toMatchObject({
+    state: 'terminal_error',
+    failureClass: 'normal',
+    serverDirectedDelay: 12000,
+  });
+});
+
+it('caps a server-directed delay from a source at one hour', async () => {
+  const source = legacySource();
+  source.start.mockImplementation((_dataCallback, statusCallback) => {
+    statusCallback(
+      subsystem.DataSourceState.Interrupted,
+      new LDPollingError(
+        DataSourceErrorKind.ErrorResponse,
+        'slow down',
+        429,
+        true,
+        2 * 60 * 60 * 1000,
+      ),
+    );
+  });
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+
+  await expect(synchronizer.next()).resolves.toMatchObject({
+    state: 'interrupted',
+    serverDirectedDelay: 60 * 60 * 1000,
+  });
+});
+
+it.each([-1, NaN, Infinity])(
+  'ignores an invalid server-directed delay %p from a source',
+  async (delay) => {
+    const source = legacySource();
+    source.start.mockImplementation((_dataCallback, statusCallback) => {
+      statusCallback(
+        subsystem.DataSourceState.Interrupted,
+        new LDPollingError(DataSourceErrorKind.ErrorResponse, 'slow down', 429, true, delay),
+      );
+    });
+    const synchronizer = createLegacySynchronizer(source, 'polling');
+
+    const result = await synchronizer.next();
+    expect(result).not.toHaveProperty('serverDirectedDelay');
+  },
+);
 
 it('reports a retry reset after two consecutive successful polling statuses', async () => {
   const source = legacySource();

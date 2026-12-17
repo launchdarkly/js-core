@@ -3,6 +3,7 @@ import {
   EventSourceInitDict,
   Headers,
   LDFlagDeliveryFallbackError,
+  LDPollingError,
   Options,
   Requests,
   Response,
@@ -284,6 +285,30 @@ describe('given a requestor', () => {
 
     expect(res.err).toBeInstanceOf(LDFlagDeliveryFallbackError);
     expect(res.fallbackToFDv1).toBe(true);
+  });
+
+  it('reads Retry-After into the polling error on an error response', async () => {
+    testStatus = 429;
+    testHeaders = { 'retry-after': '12' };
+
+    const res = await promisify<{ err: any }>((cb) => {
+      requestor.requestAllData((err) => cb({ err }));
+    });
+
+    expect(res.err).toBeInstanceOf(LDPollingError);
+    expect(res.err.serverDirectedDelay).toEqual(12000);
+  });
+
+  it('reads Retry-After into the fallback error on an error response with the directive', async () => {
+    testStatus = 503;
+    testHeaders = { 'x-ld-fd-fallback': 'true', 'retry-after': '30' };
+
+    const res = await promisify<{ err: any }>((cb) => {
+      requestor.requestAllData((err) => cb({ err }));
+    });
+
+    expect(res.err).toBeInstanceOf(LDFlagDeliveryFallbackError);
+    expect(res.err.serverDirectedDelay).toEqual(30000);
   });
 
   it('passes the configured timeout (converted to milliseconds) in the request options', async () => {

@@ -93,11 +93,15 @@ export default class PollingProcessorFDv2
         return;
       }
 
-      // Preserve the server-directed fallback TTL alongside the fallback flag.
       const fallbackTtlMs = fallbackToFDv1 ? readFallbackTtlMs(headers) : undefined;
+      const serverDirectedDelay = internal.readServerDirectedDelayMs(headers);
 
       const elapsed = monotonicNow() - startTime;
       const sleepFor = Math.max(this._pollInterval * 1000 - elapsed, 0);
+      const nextPollDelay =
+        serverDirectedDelay !== undefined
+          ? Math.max(serverDirectedDelay, this._pollInterval * 1000)
+          : sleepFor;
 
       // Helper to emit the terminal FDv1 fallback signal. Callers must `return` after
       // invoking this; no further poll is scheduled.
@@ -112,6 +116,7 @@ export default class PollingProcessorFDv2
                   : `Response header indicates to fallback to FDv1`,
                 err?.status,
                 fallbackTtlMs,
+                serverDirectedDelay,
               );
         this._logger?.warn(fallbackErr.message);
         statusCallback(subsystemCommon.DataSourceState.Closed, fallbackErr);
@@ -132,7 +137,13 @@ export default class PollingProcessorFDv2
           this._logger?.error(message);
           statusCallback(
             subsystemCommon.DataSourceState.Closed,
-            new LDPollingError(DataSourceErrorKind.ErrorResponse, message, status, false),
+            new LDPollingError(
+              DataSourceErrorKind.ErrorResponse,
+              message,
+              status,
+              false,
+              serverDirectedDelay,
+            ),
           );
           // It is not recoverable, return and do not trigger another poll.
           return;
@@ -147,7 +158,18 @@ export default class PollingProcessorFDv2
         // callback path must not receive it. The composite data source stops
         // this processor when an interruption carries an error.
         if (this._orchestratorMode) {
-          statusCallback(subsystemCommon.DataSourceState.Interrupted, asPollingError(err));
+          const pollingError = asPollingError(err);
+          const reportedError =
+            serverDirectedDelay !== undefined && pollingError.serverDirectedDelay === undefined
+              ? new LDPollingError(
+                  pollingError.kind,
+                  pollingError.message,
+                  pollingError.status,
+                  pollingError.recoverable,
+                  serverDirectedDelay,
+                )
+              : pollingError;
+          statusCallback(subsystemCommon.DataSourceState.Interrupted, reportedError);
         } else {
           statusCallback(subsystemCommon.DataSourceState.Interrupted);
         }
@@ -155,7 +177,7 @@ export default class PollingProcessorFDv2
         // schedule poll
         this._timeoutHandle = setTimeout(() => {
           this._poll(dataCallback, statusCallback, selectorGetter);
-        }, sleepFor);
+        }, nextPollDelay);
         return;
       }
 
@@ -191,7 +213,7 @@ export default class PollingProcessorFDv2
               }
               statusCallback(
                 subsystemCommon.DataSourceState.Interrupted,
-                new LDPollingError(errorKind, message),
+                new LDPollingError(errorKind, message, undefined, true, serverDirectedDelay),
               );
             },
             this._logger,
@@ -254,6 +276,9 @@ export default class PollingProcessorFDv2
                 new LDPollingError(
                   DataSourceErrorKind.InvalidData,
                   'Polling response contained no payload.',
+                  undefined,
+                  true,
+                  serverDirectedDelay,
                 ),
               );
             }
@@ -285,6 +310,9 @@ export default class PollingProcessorFDv2
             new LDPollingError(
               DataSourceErrorKind.InvalidData,
               'Malformed data in polling response',
+              undefined,
+              true,
+              serverDirectedDelay,
             ),
           );
         }
@@ -301,7 +329,13 @@ export default class PollingProcessorFDv2
         if (this._orchestratorMode) {
           statusCallback(
             subsystemCommon.DataSourceState.Interrupted,
-            new LDPollingError(DataSourceErrorKind.InvalidData, 'Polling response missing body.'),
+            new LDPollingError(
+              DataSourceErrorKind.InvalidData,
+              'Polling response missing body.',
+              undefined,
+              true,
+              serverDirectedDelay,
+            ),
           );
         }
       } else if (this._orchestratorMode) {
@@ -315,7 +349,7 @@ export default class PollingProcessorFDv2
       // schedule poll
       this._timeoutHandle = setTimeout(() => {
         this._poll(dataCallback, statusCallback, selectorGetter);
-      }, sleepFor);
+      }, nextPollDelay);
     }, selectorAsQueryParams(selectorGetter?.()));
   }
 

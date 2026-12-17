@@ -11,13 +11,21 @@ export class LDPollingError extends Error {
   public readonly kind: DataSourceErrorKind;
   public readonly status?: number;
   public readonly recoverable: boolean;
+  public readonly serverDirectedDelay?: number;
 
-  constructor(kind: DataSourceErrorKind, message: string, status?: number, recoverable = true) {
+  constructor(
+    kind: DataSourceErrorKind,
+    message: string,
+    status?: number,
+    recoverable = true,
+    serverDirectedDelay?: number,
+  ) {
     super(message);
     this.kind = kind;
     this.status = status;
     this.name = 'LaunchDarklyPollingError';
     this.recoverable = recoverable;
+    this.serverDirectedDelay = serverDirectedDelay;
   }
 }
 
@@ -25,13 +33,21 @@ export class LDStreamingError extends Error {
   public readonly kind: DataSourceErrorKind;
   public readonly code?: number;
   public readonly recoverable: boolean;
+  public readonly serverDirectedDelay?: number;
 
-  constructor(kind: DataSourceErrorKind, message: string, code?: number, recoverable = true) {
+  constructor(
+    kind: DataSourceErrorKind,
+    message: string,
+    code?: number,
+    recoverable = true,
+    serverDirectedDelay?: number,
+  ) {
     super(message);
     this.kind = kind;
     this.code = code;
     this.name = 'LaunchDarklyStreamingError';
     this.recoverable = recoverable;
+    this.serverDirectedDelay = serverDirectedDelay;
   }
 }
 
@@ -48,12 +64,14 @@ export class LDFlagDeliveryFallbackError extends Error {
    * jittered default before this error is constructed.
    */
   public readonly fdv1FallbackTtlMs?: number;
+  public readonly serverDirectedDelay?: number;
 
   constructor(
     kind: DataSourceErrorKind,
     message: string,
     code?: number,
     fdv1FallbackTtlMs?: number,
+    serverDirectedDelay?: number,
   ) {
     super(message);
     this.kind = kind;
@@ -61,6 +79,7 @@ export class LDFlagDeliveryFallbackError extends Error {
     this.name = 'LDFlagDeliveryFallbackError';
     this.recoverable = false;
     this.fdv1FallbackTtlMs = fdv1FallbackTtlMs;
+    this.serverDirectedDelay = serverDirectedDelay;
   }
 }
 

@@ -117,7 +117,8 @@ export interface RetryState {
 
   /**
    * Restarts the healthy interval the reset policy measures, without recording
-   * a failure. The next success begins a new interval, so healthy time already
+   * a failure. A reset that is already due is applied before the interval is
+   * restarted. The next success begins a new interval, so healthy time already
    * elapsed does not satisfy the reset condition. It is optional. An
    * implementation without it treats a restart as a no-op.
    */
@@ -214,6 +215,7 @@ export function createRetryState(config: RetryStateConfig): RetryState {
     },
 
     restartHealthyInterval(): void {
+      resetIfDue();
       resetPolicy.restartHealthyInterval?.();
     },
 

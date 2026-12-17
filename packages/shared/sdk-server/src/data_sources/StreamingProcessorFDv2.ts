@@ -1,7 +1,11 @@
 import {
+  classifyHttpStatus,
+  classifyTransportFailure,
   ClientContext,
   DataSourceErrorKind,
   EventSource,
+  EventSourceRetryDelayStrategy,
+  FailureKind,
   forStreaming,
   getStreamingUri,
   httpErrorMessage,
@@ -89,6 +93,10 @@ export default class StreamingProcessorFDv2
   // cancels the rest of that start.
   private _stopped = false;
 
+  // True while the source is started and not stopped. A repeated public start
+  // has no effect.
+  private _started = false;
+
   private _requests: Requests;
   private _connectionAttemptStartTime?: number;
 
@@ -152,6 +160,8 @@ export default class StreamingProcessorFDv2
     err: HttpErrorResponse,
     statusCallback: (status: subsystemCommon.DataSourceState, err?: any) => void,
   ) {
+    const serverDirectedDelay = internal.readServerDirectedDelayMs(err.headers);
+
     // this is a short term error and will be removed once FDv2 adoption is sufficient.
     if (err.headers?.[`x-ld-fd-fallback`] === `true`) {
       const fallbackErr = new LDFlagDeliveryFallbackError(
@@ -159,6 +169,7 @@ export default class StreamingProcessorFDv2
         `Response header indicates to fallback to FDv1`,
         err.status,
         readFallbackTtlMs(err.headers),
+        serverDirectedDelay,
       );
       // A re-entrant start must not report this terminal stream Closed again.
       if (this._streamStatusCallback === statusCallback) {
@@ -177,7 +188,13 @@ export default class StreamingProcessorFDv2
       }
       statusCallback(
         subsystemCommon.DataSourceState.Closed,
-        new LDStreamingError(DataSourceErrorKind.ErrorResponse, err.message, err.status, false),
+        new LDStreamingError(
+          DataSourceErrorKind.ErrorResponse,
+          err.message,
+          err.status,
+          false,
+          serverDirectedDelay,
+        ),
       );
       return false;
     }
@@ -185,10 +202,19 @@ export default class StreamingProcessorFDv2
     this._logger?.warn(httpErrorMessage(err, 'streaming request', 'will retry'));
     this._logConnectionResult(false);
     this._logConnectionAttempt();
+    const kind: FailureKind =
+      err.status !== undefined ? classifyHttpStatus(err.status) : classifyTransportFailure();
+    if (serverDirectedDelay !== undefined) {
+      this._retryState.applyServerDirectedRetry(serverDirectedDelay);
+    }
+    this._retryState.recordFailure(kind);
     // The orchestrator path needs the error detail to classify the failure. The
     // callback path must not receive it.
     if (this._orchestratorMode) {
-      statusCallback(subsystemCommon.DataSourceState.Interrupted, asStreamingError(err));
+      statusCallback(
+        subsystemCommon.DataSourceState.Interrupted,
+        asStreamingError(err, serverDirectedDelay),
+      );
     } else {
       statusCallback(subsystemCommon.DataSourceState.Interrupted);
     }
@@ -200,6 +226,9 @@ export default class StreamingProcessorFDv2
     statusCallback: (status: subsystemCommon.DataSourceState, err?: any) => void,
     selectorGetter?: () => string | undefined,
   ) {
+    if (this._started && !this._stopped) {
+      return;
+    }
     this._startStream(dataCallback, statusCallback, selectorGetter, true);
   }
 
@@ -212,6 +241,7 @@ export default class StreamingProcessorFDv2
     if (freshRetryState) {
       this._retryState = forStreaming(this._streamInitialReconnectDelayMillis, this._logger);
     }
+    this._started = true;
     this._stopped = false;
     // A start during the reconnect wait supersedes the timer. The callback
     // clears it before calling start, so this only fires for an outside start.
@@ -272,12 +302,19 @@ export default class StreamingProcessorFDv2
     let fallbackRequested = false;
     let fallbackTtlMs: number | undefined;
 
+    // The retry state owns all reconnect timing, so the transport defers to it
+    // and its built-in delay bookkeeping is not used.
+    const retryDelayStrategy: EventSourceRetryDelayStrategy = {
+      nextRetryDelay: () => Math.max(1, this._retryState.nextDelay),
+      setGoodSince: () => this._retryState.recordSuccess(),
+      setBaseDelay: (baseDelayMs: number) => this._retryState.applyServerDirectedRetry(baseDelayMs),
+    };
+
     const eventSource = this._requests.createEventSource(uri, {
       headers: this._headers,
       errorFilter: (error: HttpErrorResponse) => this._retryAndHandleError(error, statusCallback),
-      initialRetryDelayMillis: this._streamInitialReconnectDelayMillis,
       readTimeoutMillis: 5 * 60 * 1000,
-      retryResetIntervalMillis: 60 * 1000,
+      retryDelayStrategy,
       urlBuilder: buildStreamUri,
     });
     this._eventSource = eventSource;
@@ -309,7 +346,6 @@ export default class StreamingProcessorFDv2
       // is honored by the payload listener above once the next payload has been applied.
       if (e.headers?.[`x-ld-fd-fallback`] === `true`) {
         fallbackRequested = true;
-        // Preserve the server-directed fallback TTL alongside the flag.
         fallbackTtlMs = readFallbackTtlMs(e.headers);
       }
       statusCallback(subsystemCommon.DataSourceState.Valid);
@@ -341,7 +377,7 @@ export default class StreamingProcessorFDv2
         try {
           // If a parse error fires while the fallback directive is in flight, route it
           // through the LDFlagDeliveryFallbackError path so CompositeDataSource still engages
-          // FDv1. Otherwise the directive would be lost: the composite's status handler would
+          // FDv1. Otherwise the directive would be lost. The composite's status handler would
           // treat the LDStreamingError as an ordinary failure and fall through to the next
           // FDv2 source.
           if (fallbackRequested) {
@@ -447,6 +483,7 @@ export default class StreamingProcessorFDv2
   }
 
   stop() {
+    this._started = false;
     this._stopped = true;
     if (this._reconnectTimer !== undefined) {
       clearTimeout(this._reconnectTimer);

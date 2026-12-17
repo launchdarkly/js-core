@@ -163,7 +163,11 @@ describe('given a stream processor with mock event source', () => {
   let mockStatusCallback: jest.Mock;
   let simulateOpen: () => void;
   let simulateEvents: (e?: any) => void;
-  let simulateError: (e: { status: number; message: string }) => boolean;
+  let simulateError: (e: {
+    status: number;
+    message: string;
+    headers?: Record<string, string>;
+  }) => boolean;
 
   beforeAll(() => {
     jest.useFakeTimers();
@@ -194,8 +198,11 @@ describe('given a stream processor with mock event source', () => {
       mockEventSource.addEventListener.mock.calls[1][1](e['put-object']); // put listener
       mockEventSource.addEventListener.mock.calls[3][1](e['payload-transferred']); // payload transferred listener
     };
-    simulateError = (e: { status: number; message: string }): boolean =>
-      mockEventSource.options.errorFilter(e);
+    simulateError = (e: {
+      status: number;
+      message: string;
+      headers?: Record<string, string>;
+    }): boolean => mockEventSource.options.errorFilter(e);
 
     diagnosticsManager = new internal.DiagnosticsManager(sdkKey, basicPlatform, {});
     streamingProcessor = new StreamingProcessorFDv2(
@@ -231,9 +238,12 @@ describe('given a stream processor with mock event source', () => {
       {
         errorFilter: expect.any(Function),
         headers: defaultHeaders(sdkKey, info, undefined),
-        initialRetryDelayMillis: 1000,
         readTimeoutMillis: 300000,
-        retryResetIntervalMillis: 60000,
+        retryDelayStrategy: expect.objectContaining({
+          nextRetryDelay: expect.any(Function),
+          setGoodSince: expect.any(Function),
+          setBaseDelay: expect.any(Function),
+        }),
         urlBuilder: expect.any(Function),
       },
     );
@@ -304,39 +314,16 @@ describe('given a stream processor with mock event source', () => {
     );
   });
 
+  function firstRetryDelayAfterFailure(): number {
+    const calls = (basicPlatform.requests.createEventSource as jest.Mock).mock.calls;
+    const options = calls[calls.length - 1][1];
+    options.errorFilter({ status: 503, message: 'unavailable' });
+    return options.retryDelayStrategy.nextRetryDelay(0);
+  }
+
   it('sets streamInitialReconnectDelay correctly', () => {
-    streamingProcessor = new StreamingProcessorFDv2(
-      {
-        basicConfiguration: getBasicConfiguration(logger),
-        platform: basicPlatform,
-      },
-      '/all',
-      [],
-      {
-        authorization: 'my-sdk-key',
-        'user-agent': 'TestUserAgent/2.0.2',
-        'x-launchdarkly-wrapper': 'Rapper/1.2.3',
-      },
-      diagnosticsManager,
-      22,
-    );
-    streamingProcessor.start(jest.fn(), jest.fn());
-
-    expect(basicPlatform.requests.createEventSource).toHaveBeenLastCalledWith(
-      `${serviceEndpoints.streaming}/all`,
-      {
-        errorFilter: expect.any(Function),
-        headers: defaultHeaders(sdkKey, info, undefined),
-        initialRetryDelayMillis: 22000,
-        readTimeoutMillis: 300000,
-        retryResetIntervalMillis: 60000,
-        urlBuilder: expect.any(Function),
-      },
-    );
-  });
-
-  describe.each([0, -1, NaN])('given an invalid stream initial reconnect delay', (delay) => {
-    it(`reaches the transport as the one second default: ${delay}`, () => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
       streamingProcessor = new StreamingProcessorFDv2(
         {
           basicConfiguration: getBasicConfiguration(logger),
@@ -344,19 +331,60 @@ describe('given a stream processor with mock event source', () => {
         },
         '/all',
         [],
-        { authorization: 'my-sdk-key' },
+        {
+          authorization: 'my-sdk-key',
+          'user-agent': 'TestUserAgent/2.0.2',
+          'x-launchdarkly-wrapper': 'Rapper/1.2.3',
+        },
         diagnosticsManager,
-        delay,
+        22,
       );
       streamingProcessor.start(jest.fn(), jest.fn());
 
       expect(basicPlatform.requests.createEventSource).toHaveBeenLastCalledWith(
         `${serviceEndpoints.streaming}/all`,
-        expect.objectContaining({ initialRetryDelayMillis: 1000 }),
+        {
+          errorFilter: expect.any(Function),
+          headers: defaultHeaders(sdkKey, info, undefined),
+          readTimeoutMillis: 300000,
+          retryDelayStrategy: expect.objectContaining({
+            nextRetryDelay: expect.any(Function),
+            setGoodSince: expect.any(Function),
+            setBaseDelay: expect.any(Function),
+          }),
+          urlBuilder: expect.any(Function),
+        },
       );
-      expect(logger.warn).toBeCalledWith(
-        expect.stringMatching(/initialReconnectDelayMs must be a positive, finite number/),
-      );
+      expect(firstRetryDelayAfterFailure()).toBe(22000);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  describe.each([0, -1, NaN])('given an invalid stream initial reconnect delay', (delay) => {
+    it(`reaches the transport as the one second default: ${delay}`, () => {
+      const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+      try {
+        streamingProcessor = new StreamingProcessorFDv2(
+          {
+            basicConfiguration: getBasicConfiguration(logger),
+            platform: basicPlatform,
+          },
+          '/all',
+          [],
+          { authorization: 'my-sdk-key' },
+          diagnosticsManager,
+          delay,
+        );
+        streamingProcessor.start(jest.fn(), jest.fn());
+
+        expect(firstRetryDelayAfterFailure()).toBe(1000);
+        expect(logger.warn).toBeCalledWith(
+          expect.stringMatching(/initialReconnectDelayMs must be a positive, finite number/),
+        );
+      } finally {
+        random.mockRestore();
+      }
     });
   });
 
@@ -443,15 +471,22 @@ describe('given a stream processor with mock event source', () => {
     });
   });
 
-  it('closes the stream that a later start replaces', () => {
-    const replacedStream = mockEventSource;
+  it('ignores a repeated start while the source is active', () => {
+    const activeStream = mockEventSource;
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    createEventSource.mockClear();
+    mockStatusCallback.mockClear();
 
     streamingProcessor.start(mockDataCallback, mockStatusCallback);
 
-    expect(replacedStream.close).toHaveBeenCalled();
+    expect(activeStream.close).not.toHaveBeenCalled();
+    expect(createEventSource).not.toHaveBeenCalled();
+    expect(mockStatusCallback).not.toHaveBeenCalled();
   });
 
-  it('does not close a stream that a status callback starts during a parse error', () => {
+  it('ignores a start called from a status callback during a parse error', () => {
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    createEventSource.mockClear();
     mockStatusCallback.mockImplementation((state: subsystem.DataSourceState) => {
       if (state === subsystem.DataSourceState.Interrupted) {
         streamingProcessor.start(mockDataCallback, mockStatusCallback);
@@ -462,9 +497,8 @@ describe('given a stream processor with mock event source', () => {
       data: '{"payloads": [{"intent INTENTIONAL CORRUPTION MUWAHAHAHA',
     });
 
-    // The re-entrant start replaces the failed stream. The stale handler must
-    // leave the replacement open.
-    expect(mockEventSource.close).not.toHaveBeenCalled();
+    expect(createEventSource).not.toHaveBeenCalled();
+    expect(mockEventSource.close).toHaveBeenCalled();
   });
   it('attaches fallback marker to data callback when fallback header rides along on open', () => {
     mockEventSource.onopen({
@@ -897,49 +931,54 @@ describe('given a stream processor with mock event source', () => {
   });
 
   it('caps the reconnect delay at the largest delay a timer can honor', () => {
-    streamingProcessor.close();
-    streamingProcessor = new StreamingProcessorFDv2(
-      {
-        basicConfiguration: getBasicConfiguration(logger),
-        platform: basicPlatform,
-      },
-      '/all',
-      [],
-      { authorization: 'my-sdk-key' },
-      diagnosticsManager,
-      30_000_000,
-    );
-    streamingProcessor.start(mockDataCallback, mockStatusCallback);
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      streamingProcessor.close();
+      streamingProcessor = new StreamingProcessorFDv2(
+        {
+          basicConfiguration: getBasicConfiguration(logger),
+          platform: basicPlatform,
+        },
+        '/all',
+        [],
+        { authorization: 'my-sdk-key' },
+        diagnosticsManager,
+        30_000_000,
+      );
+      streamingProcessor.start(mockDataCallback, mockStatusCallback);
 
-    expect(basicPlatform.requests.createEventSource).toHaveBeenLastCalledWith(
-      expect.any(String),
-      expect.objectContaining({ initialRetryDelayMillis: 2 ** 31 - 1 }),
-    );
-    streamingProcessor.close();
+      // The retry state caps a normal failure at its 30 second ceiling.
+      expect(firstRetryDelayAfterFailure()).toBe(30000);
+      streamingProcessor.close();
+    } finally {
+      random.mockRestore();
+    }
   });
 
   it('caps a delay that overflows the conversion at the largest delay a timer can honor', () => {
-    streamingProcessor.close();
-    streamingProcessor = new StreamingProcessorFDv2(
-      {
-        basicConfiguration: getBasicConfiguration(logger),
-        platform: basicPlatform,
-      },
-      '/all',
-      [],
-      { authorization: 'my-sdk-key' },
-      diagnosticsManager,
-      Number.MAX_VALUE,
-    );
-    streamingProcessor.start(jest.fn(), jest.fn());
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      streamingProcessor.close();
+      streamingProcessor = new StreamingProcessorFDv2(
+        {
+          basicConfiguration: getBasicConfiguration(logger),
+          platform: basicPlatform,
+        },
+        '/all',
+        [],
+        { authorization: 'my-sdk-key' },
+        diagnosticsManager,
+        Number.MAX_VALUE,
+      );
+      streamingProcessor.start(jest.fn(), jest.fn());
 
-    expect(basicPlatform.requests.createEventSource).toHaveBeenLastCalledWith(
-      expect.any(String),
-      expect.objectContaining({ initialRetryDelayMillis: 2 ** 31 - 1 }),
-    );
-    // The seconds value itself is valid, so no warning fires.
-    expect(logger.warn).not.toBeCalled();
-    streamingProcessor.close();
+      // The seconds value itself is valid, so no warning fires at construction.
+      expect(logger.warn).not.toBeCalled();
+      expect(firstRetryDelayAfterFailure()).toBe(30000);
+      streamingProcessor.close();
+    } finally {
+      random.mockRestore();
+    }
   });
 
   it('resets the parse-failure backoff from monotonic healthy time', async () => {
@@ -1038,7 +1077,51 @@ describe('given a stream processor with mock event source', () => {
     }
   });
 
-  it('reports the replaced stream closed when a later start replaces it', async () => {
+  it('applies a due reset before restarting the healthy interval on reopen', async () => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      streamingProcessor.close();
+      streamingProcessor = new StreamingProcessorFDv2(
+        {
+          basicConfiguration: getBasicConfiguration(logger),
+          platform: basicPlatform,
+        },
+        '/all',
+        [],
+        { authorization: 'my-sdk-key' },
+        diagnosticsManager,
+      );
+      const first = streamingProcessor.next();
+      const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+      const before = createEventSource.mock.calls.length;
+      const corrupt = () => {
+        mockEventSource.addEventListener.mock.calls[0][1]({
+          data: '{"payloads": [{"intent INTENTIONAL CORRUPTION MUWAHAHAHA',
+        });
+      };
+
+      corrupt();
+      await expect(first).resolves.toMatchObject({ state: 'interrupted' });
+      jest.advanceTimersByTime(1000);
+      expect(createEventSource.mock.calls.length).toBe(before + 1);
+
+      simulateOpen();
+      jest.advanceTimersByTime(60000);
+      // A transport reconnect fires onopen again after the healthy interval is due.
+      simulateOpen();
+
+      corrupt();
+
+      // The due reset applies before the restart, so the failure waits the initial delay.
+      jest.advanceTimersByTime(1000);
+      expect(createEventSource.mock.calls.length).toBe(before + 2);
+      streamingProcessor.close();
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it('keeps the active stream when the orchestrator reader repeats start', async () => {
     streamingProcessor.close();
     streamingProcessor = new StreamingProcessorFDv2(
       {
@@ -1050,53 +1133,20 @@ describe('given a stream processor with mock event source', () => {
       { authorization: 'my-sdk-key' },
       diagnosticsManager,
     );
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    createEventSource.mockClear();
     const pending = streamingProcessor.next();
     simulateOpen();
     jest.advanceTimersByTime(30 * 1000);
 
-    // A direct start replaces the open stream with different callbacks.
     streamingProcessor.start(mockDataCallback, mockStatusCallback);
-    jest.advanceTimersByTime(60 * 1000);
+    jest.advanceTimersByTime(29 * 1000);
 
-    // The reader of the replaced stream gets a shutdown result instead of a
-    // reset report from the stream it replaced.
-    await expect(pending).resolves.toMatchObject({ state: 'shutdown' });
+    expect(createEventSource).toHaveBeenCalledTimes(1);
+    const marker = Symbol('pending');
+    const outcome = await Promise.race([pending, Promise.resolve(marker)]);
+    expect(outcome).toBe(marker);
     streamingProcessor.close();
-  });
-
-  it('keeps the stream a status callback starts when it replaces the old one', () => {
-    const firstStream = mockEventSource;
-    mockStatusCallback.mockImplementation((state: subsystem.DataSourceState) => {
-      if (state === subsystem.DataSourceState.Closed) {
-        streamingProcessor.start(mockDataCallback, mockStatusCallback);
-      }
-    });
-
-    streamingProcessor.start(mockDataCallback, mockStatusCallback);
-    const created = (basicPlatform.requests.createEventSource as jest.Mock).mock.results.map(
-      (result: any) => result.value,
-    );
-    expect(created.length).toBe(2);
-
-    streamingProcessor.stop();
-    expect(firstStream.close).toHaveBeenCalled();
-    created.forEach((stream: any) => expect(stream.close).toHaveBeenCalled());
-  });
-
-  it('closes the replaced stream when its status callback throws', () => {
-    const firstStream = mockEventSource;
-    mockStatusCallback.mockImplementation((state: subsystem.DataSourceState) => {
-      if (state === subsystem.DataSourceState.Closed) {
-        throw new Error('callback failed');
-      }
-    });
-
-    expect(() => streamingProcessor.start(mockDataCallback, mockStatusCallback)).toThrow(
-      'callback failed',
-    );
-    expect(firstStream.close).toHaveBeenCalled();
-    streamingProcessor.stop();
-    expect(firstStream.close).toHaveBeenCalledTimes(1);
   });
 
   it('reports the previous reader closed when a start follows a parse failure', async () => {
@@ -1159,8 +1209,8 @@ describe('given a stream processor with mock event source', () => {
     const created = (basicPlatform.requests.createEventSource as jest.Mock).mock.results.map(
       (result: any) => result.value,
     );
-    expect(created.length).toBe(2);
-    expect(created[1].close).not.toHaveBeenCalled();
+    expect(created.length).toBe(1);
+    expect(streamA.close).toHaveBeenCalled();
     streamingProcessor.stop();
   });
 
@@ -1183,36 +1233,12 @@ describe('given a stream processor with mock event source', () => {
     const streamA = mockEventSource;
     streamA.onopen({ headers: { ...openHeaders, 'x-ld-fd-fallback': 'true' } });
 
+    streamingProcessor.stop();
     streamingProcessor.start(mockDataCallback, secondStatusCallback);
     streamA.addEventListener.mock.calls[0][1]({ data: '{bad' });
-    streamingProcessor.start(mockDataCallback, jest.fn());
 
-    expect(secondStatusCallback).toHaveBeenCalledWith(subsystem.DataSourceState.Closed);
+    expect(secondStatusCallback).not.toHaveBeenCalledWith(subsystem.DataSourceState.Closed);
     streamingProcessor.stop();
-  });
-
-  it('notifies the replaced reader when closing the old stream throws', () => {
-    streamingProcessor.close();
-    streamingProcessor = new StreamingProcessorFDv2(
-      {
-        basicConfiguration: getBasicConfiguration(logger),
-        platform: basicPlatform,
-      },
-      '/all',
-      [],
-      { authorization: 'my-sdk-key' },
-      diagnosticsManager,
-    );
-    (basicPlatform.requests.createEventSource as jest.Mock).mockClear();
-    const firstStatusCallback = jest.fn();
-    streamingProcessor.start(mockDataCallback, firstStatusCallback);
-    const streamA = mockEventSource;
-    streamA.close.mockImplementation(() => {
-      throw new Error('close failed');
-    });
-
-    expect(() => streamingProcessor.start(mockDataCallback, jest.fn())).toThrow('close failed');
-    expect(firstStatusCallback).toHaveBeenCalledWith(subsystem.DataSourceState.Closed);
   });
 
   it('does not create a stream when a callback stops the start', () => {
@@ -1240,33 +1266,6 @@ describe('given a stream processor with mock event source', () => {
     expect(createEventSource).not.toHaveBeenCalled();
   });
 
-  it('does not create a stream when the replaced reader stops the start', () => {
-    streamingProcessor.close();
-    streamingProcessor = new StreamingProcessorFDv2(
-      {
-        basicConfiguration: getBasicConfiguration(logger),
-        platform: basicPlatform,
-      },
-      '/all',
-      [],
-      { authorization: 'my-sdk-key' },
-      diagnosticsManager,
-    );
-    (basicPlatform.requests.createEventSource as jest.Mock).mockClear();
-    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
-    const firstStatusCallback = jest.fn();
-    streamingProcessor.start(mockDataCallback, firstStatusCallback);
-    firstStatusCallback.mockImplementation((state: subsystem.DataSourceState) => {
-      if (state === subsystem.DataSourceState.Closed) {
-        streamingProcessor.stop();
-      }
-    });
-
-    streamingProcessor.start(mockDataCallback, jest.fn());
-
-    expect(createEventSource).toHaveBeenCalledTimes(1);
-  });
-
   it('reports a terminal HTTP failure once when its callback starts a replacement', () => {
     streamingProcessor.close();
     streamingProcessor = new StreamingProcessorFDv2(
@@ -1283,6 +1282,7 @@ describe('given a stream processor with mock event source', () => {
     const replacementStatusCallback = jest.fn();
     const statusCallback = jest.fn((state: subsystem.DataSourceState) => {
       if (state === subsystem.DataSourceState.Closed) {
+        streamingProcessor.stop();
         streamingProcessor.start(mockDataCallback, replacementStatusCallback);
       }
     });
@@ -1394,6 +1394,7 @@ describe('given a stream processor with mock event source', () => {
     const replacementStatusCallback = jest.fn();
     const statusCallback = jest.fn((state: subsystem.DataSourceState) => {
       if (state === subsystem.DataSourceState.Closed) {
+        streamingProcessor.stop();
         streamingProcessor.start(mockDataCallback, replacementStatusCallback);
       }
     });
@@ -1564,6 +1565,97 @@ describe('given a stream processor with mock event source', () => {
       fdv1FallbackTtlMs: 60000,
       // A recoverable status is a normal failure even though the run ended.
       failureClass: 'normal',
+    });
+    streamingProcessor.close();
+  });
+
+  it('forwards Retry-After and applies it to the reconnect delay', async () => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      streamingProcessor.close();
+      streamingProcessor = new StreamingProcessorFDv2(
+        {
+          basicConfiguration: getBasicConfiguration(logger),
+          platform: basicPlatform,
+        },
+        '/all',
+        [],
+        { authorization: 'my-sdk-key' },
+        diagnosticsManager,
+      );
+      const pending = streamingProcessor.next();
+
+      simulateError({
+        status: 503,
+        message: 'unavailable',
+        headers: { 'retry-after': '5' },
+      });
+
+      await expect(pending).resolves.toMatchObject({
+        state: 'interrupted',
+        failureClass: 'normal',
+        serverDirectedDelay: 5000,
+      });
+      expect(mockEventSource.options.retryDelayStrategy.nextRetryDelay(0)).toEqual(5000);
+      streamingProcessor.close();
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it('forwards Retry-After on a terminal streaming failure', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+
+    simulateError({
+      status: 401,
+      message: 'invalid key',
+      headers: { 'retry-after': '8' },
+    });
+
+    await expect(pending).resolves.toMatchObject({
+      state: 'terminal_error',
+      failureClass: 'unexpected',
+      serverDirectedDelay: 8000,
+    });
+    streamingProcessor.close();
+  });
+
+  it('forwards Retry-After on a fallback streaming failure', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+
+    simulateError({
+      status: 500,
+      message: 'server',
+      headers: { 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '60', 'retry-after': '6' },
+    });
+
+    await expect(pending).resolves.toMatchObject({
+      state: 'terminal_error',
+      fdv1Fallback: true,
+      fdv1FallbackTtlMs: 60000,
+      serverDirectedDelay: 6000,
     });
     streamingProcessor.close();
   });

@@ -124,17 +124,21 @@ export default class Requestor implements LDFeatureRequestor {
       const responseHeaders = Object.fromEntries(res.headers.entries());
 
       if (res.status !== 200 && res.status !== 304) {
+        const serverDirectedDelay = internal.readServerDirectedDelayMs(res.headers);
         const err = fallbackToFDv1
           ? new LDFlagDeliveryFallbackError(
               DataSourceErrorKind.ErrorResponse,
               `Response header indicates to fallback to FDv1.`,
               res.status,
               internal.readFallbackDirective(res.headers).fdv1FallbackTtlMs,
+              serverDirectedDelay,
             )
           : new LDPollingError(
               DataSourceErrorKind.ErrorResponse,
               `Unexpected status code: ${res.status}`,
               res.status,
+              true,
+              serverDirectedDelay,
             );
         return cb(err, undefined, responseHeaders, fallbackToFDv1, res.status);
       }
