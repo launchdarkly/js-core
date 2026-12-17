@@ -775,6 +775,24 @@ describe('given a polling processor with a short poll duration', () => {
       }, 300);
     },
   );
+
+  it('reports an interruption when polling error accessors throw', async () => {
+    const error = {
+      get status(): number {
+        throw new Error('hostile status');
+      },
+      get message(): string {
+        throw new Error('hostile message');
+      },
+    };
+    requestor.requestAllData = jest.fn((cb) => cb(error, undefined, undefined));
+
+    await expect(processor.next()).resolves.toMatchObject({
+      state: 'interrupted',
+      failureClass: 'normal',
+    });
+    processor.close();
+  });
 });
 
 describe('given a polling synchronizer in a composite data source', () => {
@@ -858,6 +876,55 @@ describe('given a polling synchronizer in a composite data source', () => {
     await jest.advanceTimersByTimeAsync(29000);
     expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
     await jest.advanceTimersByTimeAsync(1000);
+    expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+    processor.close();
+  });
+
+  it('uses the normal poll cadence after a successful response with Retry-After', async () => {
+    const body = JSON.stringify({
+      events: [
+        {
+          event: 'server-intent',
+          data: { payloads: [{ intentCode: 'xfer-full', id: 'mockId' }] },
+        },
+        {
+          event: 'payload-transferred',
+          data: { state: 'mockState', version: 1 },
+        },
+      ],
+    });
+    const requestor = {
+      requestAllData: jest.fn((cb) => cb(undefined, body, { 'retry-after': '120' }, false, 200)),
+    };
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+    );
+
+    await expect(processor.next()).resolves.toMatchObject({ type: 'changeSet' });
+    await jest.advanceTimersByTimeAsync(29999);
+    expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+    processor.close();
+  });
+
+  it('uses Retry-After after a malformed polling response', async () => {
+    const requestor = {
+      requestAllData: jest.fn((cb) => cb(undefined, '{bad', { 'retry-after': '120' }, false, 200)),
+      invalidateETagCache: jest.fn(),
+    };
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+    );
+
+    await expect(processor.next()).resolves.toMatchObject({ state: 'interrupted' });
+    await jest.advanceTimersByTimeAsync(30000);
+    expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(90000);
     expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
     processor.close();
   });

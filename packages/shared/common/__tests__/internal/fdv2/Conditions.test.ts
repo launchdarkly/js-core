@@ -1,8 +1,4 @@
-import {
-  CONDITION_CHECK_INTERVAL_MS,
-  createCancelableDelay,
-  createConditionTracker,
-} from '../../../src/internal/fdv2/Conditions';
+import { createConditionTracker } from '../../../src/internal/fdv2/Conditions';
 import {
   changeSet,
   goodbye,
@@ -12,10 +8,6 @@ import {
 
 const payload = { version: 1, state: 'selector', type: 'full' as const, updates: [] };
 const noFallback = { fdv1Fallback: false };
-
-it('uses a ten-second condition check interval', () => {
-  expect(CONDITION_CHECK_INTERVAL_MS).toBe(10000);
-});
 
 it('falls back after ten seconds without initialization data', () => {
   const tracker = createConditionTracker(0);
@@ -85,28 +77,46 @@ it('does not fall back when no other synchronizer is eligible', () => {
   expect(tracker.shouldFallback(1000000, true, 1)).toBe(false);
 });
 
-it('cancels a pending condition delay', async () => {
-  jest.useFakeTimers();
-  try {
-    const delay = createCancelableDelay(CONDITION_CHECK_INTERVAL_MS);
+it('returns the earliest enabled condition deadline', () => {
+  const tracker = createConditionTracker(100, {
+    initFallbackTimeoutMs: 50,
+    fallbackTimeoutMs: 200,
+    recoveryTimeoutMs: 300,
+    recoveryRequiresValid: false,
+  });
 
-    delay.cancel();
+  expect(tracker.nextDeadlineMs(false, 2, true)).toBe(150);
 
-    await expect(delay.promise).resolves.toBe('cancelled');
-  } finally {
-    jest.useRealTimers();
-  }
+  tracker.inform(interrupted(undefined, noFallback), 120);
+  expect(tracker.nextDeadlineMs(false, 2, true)).toBe(150);
+  expect(tracker.nextDeadlineMs(true, 2, true)).toBe(320);
 });
 
-it('resolves a condition delay when the tick elapses', async () => {
-  jest.useFakeTimers();
-  try {
-    const delay = createCancelableDelay(CONDITION_CHECK_INTERVAL_MS);
+it('returns no deadline when fallback and recovery guards are false', () => {
+  const tracker = createConditionTracker(100, {
+    initFallbackTimeoutMs: 50,
+    recoveryRequiresValid: false,
+  });
 
-    await jest.advanceTimersByTimeAsync(CONDITION_CHECK_INTERVAL_MS);
+  expect(tracker.nextDeadlineMs(false, 1, false)).toBeUndefined();
+  expect(tracker.nextDeadlineMs(true, 2, false)).toBeUndefined();
+});
 
-    await expect(delay.promise).resolves.toBe('elapsed');
-  } finally {
-    jest.useRealTimers();
-  }
+it('returns an interruption deadline only when another source is eligible', () => {
+  const tracker = createConditionTracker(0, { fallbackTimeoutMs: 200 });
+  tracker.inform(interrupted(undefined, noFallback), 100);
+
+  expect(tracker.nextDeadlineMs(true, 1, false)).toBeUndefined();
+  expect(tracker.nextDeadlineMs(true, 2, false)).toBe(300);
+});
+
+it('withholds valid-based recovery until a valid result starts the interval', () => {
+  const tracker = createConditionTracker(100, {
+    recoveryTimeoutMs: 300,
+    recoveryRequiresValid: true,
+  });
+
+  expect(tracker.nextDeadlineMs(true, 2, true)).toBeUndefined();
+  tracker.inform(valid(), 200);
+  expect(tracker.nextDeadlineMs(true, 2, true)).toBe(500);
 });

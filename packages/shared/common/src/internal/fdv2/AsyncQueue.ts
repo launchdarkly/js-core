@@ -8,10 +8,9 @@
  * Multiple concurrent {@link take} calls are supported. Each one receives
  * a distinct item in FIFO order.
  *
- * Consecutive buffered interrupted status results coalesce when they report
- * the same failure class and the later one carries neither an FDv1 fallback
- * directive nor a retry reset. The first result is retained, and results
- * delivered directly to waiting consumers are unchanged.
+ * Consecutive buffered interrupted status results coalesce only when neither
+ * carries information that must remain distinct. The first result is
+ * retained, and results delivered directly to waiting consumers are unchanged.
  *
  * {@link close} ends the queue with a terminal item. Buffered items drain
  * first, then pending and future takes resolve with that item, so a terminal
@@ -36,17 +35,24 @@ function isInterruptedResult(item: unknown): boolean {
 
 /**
  * Reports whether a buffered interrupted result may absorb a later one. A
- * result that carries an FDv1 fallback directive, reports a retry reset, or
- * reports a different failure class must stay distinct.
+ * result stays distinct when a fallback directive, retry reset, directed
+ * delay, or failure-class change needs separate delivery.
  */
 function canCoalesce(retained: unknown, later: unknown): boolean {
-  const retainedStatus = retained as { fdv1Fallback?: unknown; failureClass?: unknown };
+  const retainedStatus = retained as {
+    fdv1Fallback?: unknown;
+    failureClass?: unknown;
+    serverDirectedDelay?: unknown;
+  };
   const laterStatus = later as {
     fdv1Fallback?: unknown;
     failureClass?: unknown;
     retryReset?: unknown;
+    serverDirectedDelay?: unknown;
   };
   return (
+    retainedStatus.serverDirectedDelay === undefined &&
+    laterStatus.serverDirectedDelay === undefined &&
     laterStatus.fdv1Fallback !== true &&
     laterStatus.retryReset !== true &&
     laterStatus.failureClass === retainedStatus.failureClass

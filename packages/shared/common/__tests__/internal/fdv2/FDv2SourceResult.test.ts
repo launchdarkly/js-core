@@ -127,7 +127,7 @@ it('preserves failure metadata on shutdown and keeps the graceful result shape',
     failureClass: 'unexpected',
     retryReset: false,
   });
-  expect(shutdown()).toEqual({
+  expect(shutdown()).toStrictEqual({
     type: 'status',
     state: 'shutdown',
     fdv1Fallback: false,

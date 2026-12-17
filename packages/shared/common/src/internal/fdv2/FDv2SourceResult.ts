@@ -74,7 +74,7 @@ export interface StatusResult {
   failureClass?: FailureClass;
   /** True when this result met the source's retry reset threshold. */
   retryReset: boolean;
-  /** A server-directed retry time (Retry-After), capped at one hour. */
+  /** A one-shot server-directed retry delay from Retry-After or SSE retry, in milliseconds, capped at one hour. */
   serverDirectedDelay?: number;
 }
 

@@ -61,3 +61,26 @@ it('ignores a missing header or a throwing getter', () => {
     }),
   ).toBeUndefined();
 });
+
+it('ignores a revoked header container and non-string header values', () => {
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+
+  expect(readServerDirectedDelayMs(revoked.proxy)).toBeUndefined();
+  expect(
+    readServerDirectedDelayMs({
+      get: () => 5,
+    } as any),
+  ).toBeUndefined();
+  expect(readServerDirectedDelayMs({ 'retry-after': 5 } as any)).toBeUndefined();
+});
+
+it('ignores a throwing get-property accessor', () => {
+  const headers = Object.defineProperty({}, 'get', {
+    get() {
+      throw new Error('hostile headers');
+    },
+  });
+
+  expect(readServerDirectedDelayMs(headers)).toBeUndefined();
+});

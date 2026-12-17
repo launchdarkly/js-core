@@ -245,6 +245,39 @@ it('detaches the active source before a throwing close', () => {
   manager.close();
 });
 
+it('applies the FDv1 slot state before a throwing active close', () => {
+  const throwing: SynchronizerFactory = {
+    name: 'primary',
+    create: () => ({
+      next: jest.fn(),
+      close: jest.fn(() => {
+        throw new Error('close failed');
+      }),
+    }),
+  };
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: throwing, isFDv1Fallback: false, state: 'available' },
+      {
+        factory: synchronizerFactory('fdv1'),
+        isFDv1Fallback: true,
+        state: 'blocked',
+      },
+    ],
+    () => undefined,
+  );
+  manager.getNextSynchronizer();
+
+  expect(() => manager.fdv1Fallback()).toThrow('close failed');
+
+  expect(manager.eligibleCount).toBe(1);
+  expect(manager.getNextSynchronizer()).toBeDefined();
+  expect(manager.currentName).toBe('fdv1');
+  expect(manager.isCurrentFDv1Fallback).toBe(true);
+  manager.close();
+});
+
 it('clears the active reference even when close throws during shutdown', () => {
   const throwingClose = jest.fn(() => {
     throw new Error('close failed');
