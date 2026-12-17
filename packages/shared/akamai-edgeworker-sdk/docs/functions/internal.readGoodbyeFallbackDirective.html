@@ -19,11 +19,13 @@
 <div class="tsd-comment tsd-typography"><p>Reads the FDv1 fallback directive from an FDv2 <code>goodbye</code> event's data.</p>
 <p>SDKs that cannot read streaming response headers (e.g. browsers using the
 native <code>EventSource</code> API) receive the fallback directive in-band via the
-goodbye message's <code>protocolFallbackTTL</code> field.
-Presence of a finite numeric <code>protocolFallbackTTL</code> signals FDv1 fallback;
-the value carries the same semantics as the <code>x-ld-fd-fallback-ttl</code> header
-(<code>0</code> indicates indefinite fallback). A missing, non-numeric, or non-finite
-value is not a fallback signal and yields <code>{ fdv1Fallback: false }</code>.</p>
+goodbye message's <code>protocolFallbackTTL</code> field. Any non-null value in that
+field signals FDv1 fallback. The value carries the same semantics as the
+<code>x-ld-fd-fallback-ttl</code> header. An out-of-range value is replaced with the
+jittered default. The parser also uses the jittered default when the
+value is not a finite number of seconds (a string, <code>NaN</code>, or <code>Infinity</code>).
+An absent field or a <code>null</code> value is not a fallback signal and yields
+<code>{ fdv1Fallback: false }</code>.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
@@ -34,7 +36,7 @@ caller has not narrowed it).</p>
 </div></li></ul></div>
 <h4 class="tsd-returns-title">Returns <a href="../interfaces/internal.FallbackDirective.html" class="tsd-signature-type tsd-kind-interface">FallbackDirective</a></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in packages/shared/common/dist/cjs/internal/fdv2/fallbackDirective.d.ts:43</li></ul></aside></div></li></ul></section></div>
+<li>Defined in packages/shared/common/dist/cjs/internal/fdv2/fallbackDirective.d.ts:72</li></ul></aside></div></li></ul></section></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">
