@@ -92,6 +92,15 @@ export interface LDClient {
   /**
    * Determines the variation of a feature flag for a context.
    *
+   * If the value is an object or an array, the SDK can return the same object that it keeps in its
+   * flag data. Do not modify this object. A change to it also changes the stored flag value, so
+   * later evaluations and analytics events use the changed value. If you must change the value,
+   * make a copy first, for example with `structuredClone`.
+   *
+   * The SDK keeps a reference to the `defaultValue` object until it sends analytics events. Do not
+   * modify `defaultValue` after you call this method. If you modify it, the events contain the
+   * changed value.
+   *
    * @param key The unique key of the feature flag.
    * @param context The context requesting the flag. The client will generate an analytics event to
    *   register this context with LaunchDarkly if the context does not already exist.
@@ -119,6 +128,16 @@ export interface LDClient {
    *
    * For more information, see the [SDK reference
    * guide](https://docs.launchdarkly.com/sdk/features/evaluation-reasons#nodejs-server-side).
+   *
+   * If the `value` property is an object or an array, it can be the same object that the SDK keeps
+   * in its flag data. The `reason` object can also be shared with other evaluations. Do not modify
+   * either object. A change to the value also changes the stored flag value, so later evaluations
+   * and analytics events use the changed value. If you must change the value, make a copy first,
+   * for example with `structuredClone`.
+   *
+   * The SDK keeps a reference to the `defaultValue` object until it sends analytics events. Do not
+   * modify `defaultValue` after you call this method. If you modify it, the events contain the
+   * changed value.
    *
    * @param key The unique key of the feature flag.
    * @param context The context requesting the flag. The client will generate an analytics event to
@@ -210,6 +229,15 @@ export interface LDClient {
    * This version may be favored in TypeScript versus `variation` because it returns
    * an `unknown` type instead of `any`. `unknown` will require a cast before usage.
    *
+   * If the value is an object or an array, the SDK can return the same object that it keeps in its
+   * flag data. Do not modify this object. A change to it also changes the stored flag value, so
+   * later evaluations and analytics events use the changed value. If you must change the value,
+   * make a copy first, for example with `structuredClone`.
+   *
+   * The SDK keeps a reference to the `defaultValue` object until it sends analytics events. Do not
+   * modify `defaultValue` after you call this method. If you modify it, the events contain the
+   * changed value.
+   *
    * @param key The unique key of the feature flag.
    * @param context The context requesting the flag. The client will generate an analytics event to
    *   register this context with LaunchDarkly if the context does not already exist.
@@ -232,6 +260,8 @@ export interface LDClient {
    *
    * For more information, see the [SDK reference
    * guide](https://docs.launchdarkly.com/sdk/features/evaluation-reasons#nodejs-server-side).
+   *
+   * The `reason` object in the result can be shared with other evaluations. Do not modify it.
    *
    * @param key The unique key of the feature flag.
    * @param context The context requesting the flag. The client will generate an analytics event to
@@ -261,6 +291,8 @@ export interface LDClient {
    * For more information, see the [SDK reference
    * guide](https://docs.launchdarkly.com/sdk/features/evaluation-reasons#nodejs-server-side).
    *
+   * The `reason` object in the result can be shared with other evaluations. Do not modify it.
+   *
    * @param key The unique key of the feature flag.
    * @param context The context requesting the flag. The client will generate an analytics event to
    *   register this context with LaunchDarkly if the context does not already exist.
@@ -288,6 +320,8 @@ export interface LDClient {
    *
    * For more information, see the [SDK reference
    * guide](https://docs.launchdarkly.com/sdk/features/evaluation-reasons#nodejs-server-side).
+   *
+   * The `reason` object in the result can be shared with other evaluations. Do not modify it.
    *
    * @param key The unique key of the feature flag.
    * @param context The context requesting the flag. The client will generate an analytics event to
@@ -317,6 +351,16 @@ export interface LDClient {
    * For more information, see the [SDK reference
    * guide](https://docs.launchdarkly.com/sdk/features/evaluation-reasons#nodejs-server-side).
    *
+   * If the `value` property is an object or an array, it can be the same object that the SDK keeps
+   * in its flag data. The `reason` object can also be shared with other evaluations. Do not modify
+   * either object. A change to the value also changes the stored flag value, so later evaluations
+   * and analytics events use the changed value. If you must change the value, make a copy first,
+   * for example with `structuredClone`.
+   *
+   * The SDK keeps a reference to the `defaultValue` object until it sends analytics events. Do not
+   * modify `defaultValue` after you call this method. If you modify it, the events contain the
+   * changed value.
+   *
    * @param key The unique key of the feature flag.
    * @param context The context requesting the flag. The client will generate an analytics event to
    *   register this context with LaunchDarkly if the context does not already exist.
@@ -342,6 +386,10 @@ export interface LDClient {
    * The most common use case for this method is to bootstrap a set of client-side
    * feature flags from a back-end service. Call the `toJSON()` method of the returned object
    * to convert it to the data structure used by the client-side SDK.
+   *
+   * If a flag value or reason in the result is an object or an array, it can be the same object
+   * that the SDK keeps in its flag data or shares with other evaluations. Do not modify these
+   * objects. See {@link LDFlagsState}.
    *
    * @param context
    *   The context requesting the feature flags.
@@ -401,6 +449,9 @@ export interface LDClient {
    *
    * If the context is omitted or has no key, the client will log a warning and will not send an
    * event.
+   *
+   * The SDK keeps a reference to the `data` object until it sends the event. Do not modify `data`
+   * after you call this method. If you modify it, the event contains the changed data.
    *
    * @param key The name of the event, which may correspond to a metric in Experimentation.
    * @param context The context to track.
