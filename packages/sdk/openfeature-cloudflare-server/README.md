@@ -24,7 +24,7 @@ This matrix mirrors the [feature matrix of the OpenFeature SDK for JavaScript](h
 | ❌     | Eventing                        | This provider does not emit `ConfigurationChanged`, `Error`, or `Stale` events because the Cloudflare SDK reads flag data from a KV namespace on each evaluation and has no connection to LaunchDarkly to provide an underlying event to translate. This is a Cloudflare platform limitation, not an OpenFeature SDK or provider gap. See [ConfigurationChanged is not supported on this platform](#configurationchanged-is-not-supported-on-this-platform) and [#1886](https://github.com/launchdarkly/js-core/issues/1886). |
 | ✅     | Transaction Context Propagation | Provided by the OpenFeature SDK, which merges the transaction context into the evaluation context before the provider is called; no provider support is required.                                                                                                                                                                                                                                                                                                                                                             |
 | ✅     | Tracking                        | The common provider implementation translates tracking details and sends them through the Cloudflare LaunchDarkly client.                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ✅     | Initialization                  | `initialize` waits for the Cloudflare LaunchDarkly client with the `initTimeoutSeconds` constructor parameter, which defaults to 10 seconds. Zero does not wait, so readiness is reported through provider events, and `'forever'` waits indefinitely.                                                                                                                                                                                                                                                                        |
+| ✅     | Initialization                  | `initialize` waits for the Cloudflare LaunchDarkly client with the `initTimeoutSeconds` constructor parameter, which defaults to 10 seconds. See [Initialization](#initialization).                                                                                                                                                                                                                                                                                                                                           |
 | ✅     | Shutdown                        | The common provider implementation flushes and closes the Cloudflare LaunchDarkly client. A closed client cannot be restarted, so a new provider instance is required afterward.                                                                                                                                                                                                                                                                                                                                              |
 | ✅     | Extending                       | The underlying LaunchDarkly client is available through `getClient()` for functionality with no OpenFeature equivalent.                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ✅     | Multi-Provider                  | Provided by the OpenFeature SDK; no provider support is required.                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -92,6 +92,32 @@ export default {
 ```
 
 See the full [getting-started example](https://github.com/launchdarkly/js-core/tree/main/packages/sdk/openfeature-cloudflare-server/examples/getting-started).
+
+## Initialization
+
+### Wait with a timeout (recommended)
+
+Use `OpenFeature.setProviderAndWait` once per isolate, as shown in [Usage](#usage). The provider's optional fourth constructor argument, `initTimeoutSeconds`, limits that wait in seconds and defaults to 10. For example, to use a five-second timeout in `ensureProviderReady`:
+
+```typescript
+provider = new LaunchDarklyProvider(clientSideID, env.LD_KV, {}, 5);
+providerReady = OpenFeature.setProviderAndWait(provider);
+```
+
+If the timeout expires, `setProviderAndWait` rejects. Handle the rejection in your Worker so it can respond with application defaults or an error. Passing `0` is different: initialization succeeds only if the client is already ready.
+
+The Cloudflare SDK normally initializes without a connection to LaunchDarkly. It reads flag data from the configured Cloudflare KV namespace during evaluation, so provider readiness does not guarantee that flag data is available in KV. The initialization timeout does not apply to those reads.
+
+### Wait without a timeout (not recommended)
+
+Pass `'forever'` as the fourth constructor argument to remove the timeout:
+
+```typescript
+provider = new LaunchDarklyProvider(clientSideID, env.LD_KV, {}, 'forever');
+providerReady = OpenFeature.setProviderAndWait(provider);
+```
+
+Do not wait indefinitely. If initialization stalls, every request awaiting the shared readiness promise can stall too. An unbounded wait also won't make the provider wait for flag data to appear in KV. See the [LaunchDarkly SDK guidance on bounded initialization waits](https://launchdarkly.github.io/js-core/packages/sdk/server-node/docs/interfaces/LDClient.html#waitforinitialization).
 
 ## ConfigurationChanged is not supported on this platform
 
