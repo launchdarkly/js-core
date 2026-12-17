@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.36.0](https://github.com/launchdarkly/js-core/compare/js-client-sdk-common-v1.35.7...js-client-sdk-common-v1.36.0) (2026-12-17)
+
+
+### Features
+
+* Add a platform compression capability for event payloads ([#2289](https://github.com/launchdarkly/js-core/issues/2289)) ([df9a8f0](https://github.com/launchdarkly/js-core/commit/df9a8f093bcfe49a5d1a3ae1d3f055054b536620))
+* Parse the FDv1 fallback TTL in the shared directive parser ([#2273](https://github.com/launchdarkly/js-core/issues/2273)) ([84b50ab](https://github.com/launchdarkly/js-core/commit/84b50abae535d81e9a45b814de2a413bcba257fb))
+
+
+### Bug Fixes
+
+* Apply FDv2 connection mode overrides after a network-driven offline ([#2219](https://github.com/launchdarkly/js-core/issues/2219)) ([3bf209c](https://github.com/launchdarkly/js-core/commit/3bf209c24d0d78abc7a8d2808d070e1b9a302303))
+* Report the default value in feature events when a flag has no value ([#2301](https://github.com/launchdarkly/js-core/issues/2301)) ([6d372e4](https://github.com/launchdarkly/js-core/commit/6d372e4cf88ee389cf74ba782ed878efe3486180))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-sdk-common bumped from 2.33.0 to 2.34.0
+
 ## [1.35.7](https://github.com/launchdarkly/js-core/compare/js-client-sdk-common-v1.35.6...js-client-sdk-common-v1.35.7) (2026-12-11)
 
 
