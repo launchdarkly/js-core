@@ -114,11 +114,11 @@ export function createSourceManager(
     },
 
     fdv1Fallback(): void {
-      closeActive();
       slots.forEach((slot) => {
         slot.state = slot.isFDv1Fallback ? 'available' : 'blocked';
       });
       currentIndex = -1;
+      closeActive();
     },
 
     closeActive,

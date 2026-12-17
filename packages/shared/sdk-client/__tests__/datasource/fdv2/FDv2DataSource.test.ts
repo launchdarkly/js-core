@@ -486,6 +486,7 @@ it('continues on goodbye results from synchronizer', async () => {
 
   await ds.start();
 
+  expect(statusManager.reportError).not.toHaveBeenCalled();
   expect(dataCallback).toHaveBeenCalledWith(payload);
   ds.close();
 });
@@ -636,7 +637,7 @@ it('triggers fdv1 fallback on terminal error with fdv1Fallback flag', async () =
 
 // -- conditions --
 
-it('evaluates fallback on the shared condition tick', async () => {
+it('evaluates fallback at the condition deadline', async () => {
   jest.useFakeTimers();
   let ds: ReturnType<typeof createFDv2DataSource> | undefined;
   try {
@@ -676,7 +677,7 @@ it('evaluates fallback on the shared condition tick', async () => {
     });
 
     const starting = ds.start();
-    await jest.advanceTimersByTimeAsync(9999);
+    await jest.advanceTimersByTimeAsync(9);
     expect(fallbackCreate).not.toHaveBeenCalled();
 
     await jest.advanceTimersByTimeAsync(1);
@@ -690,7 +691,7 @@ it('evaluates fallback on the shared condition tick', async () => {
   }
 });
 
-it('recovers to the primary synchronizer on a shared condition tick', async () => {
+it('recovers to the primary synchronizer at the condition deadline', async () => {
   jest.useFakeTimers();
   let ds: ReturnType<typeof createFDv2DataSource> | undefined;
   try {
@@ -741,12 +742,18 @@ it('recovers to the primary synchronizer on a shared condition tick', async () =
       statusManager,
       selectorGetter: noSelector,
       logger,
-      fallbackTimeoutMs: 10,
-      recoveryTimeoutMs: 20,
+      fallbackTimeoutMs: 10_000,
+      recoveryTimeoutMs: 20_000,
     });
 
     const starting = ds.start();
-    await jest.advanceTimersByTimeAsync(20000);
+    await jest.advanceTimersByTimeAsync(10000);
+    expect(primaryCallCount).toBe(1);
+
+    await jest.advanceTimersByTimeAsync(19999);
+    expect(primaryCallCount).toBe(1);
+
+    await jest.advanceTimersByTimeAsync(1);
     await starting;
 
     expect(primaryCallCount).toBe(2);
@@ -939,6 +946,124 @@ it('shutdown result from synchronizer exits without moving to next', async () =>
   await statusManager.waitForState('VALID', 1);
   expect(dataCallback).toHaveBeenCalledTimes(1);
   expect(secondSyncFactory).not.toHaveBeenCalled();
+  ds.close();
+});
+
+it('continues after a failed initializer shutdown and reports a recoverable error', async () => {
+  const dataCallback = jest.fn();
+  const statusManager = makeStatusManager();
+  const payload = makePayload({ state: 'selector' });
+  const errorInfo = makeErrorInfo();
+  const ds = createFDv2DataSource({
+    initializerFactories: [
+      makeInitFactory(
+        makeMockInitializer(shutdown(errorInfo, { fdv1Fallback: false }, 'unexpected')),
+      ),
+      makeInitFactory(makeMockInitializer(changeSet(payload, { fdv1Fallback: false }))),
+    ],
+    synchronizerSlots: [],
+    dataCallback,
+    statusManager,
+    selectorGetter: noSelector,
+  });
+
+  await ds.start();
+
+  expect(statusManager.reportError).toHaveBeenCalledWith(
+    errorInfo.kind,
+    errorInfo.message,
+    undefined,
+    true,
+  );
+  expect(dataCallback).toHaveBeenCalledWith(payload);
+  ds.close();
+});
+
+it('handles fallback carried by a graceful initializer shutdown', async () => {
+  const dataCallback = jest.fn();
+  const statusManager = makeStatusManager();
+  const payload = makePayload({ state: 'fdv1-selector' });
+  const secondInit = makeMockInitializer(
+    changeSet(makePayload({ state: 'second-selector' }), { fdv1Fallback: false }),
+  );
+  const secondInitRun = jest.spyOn(secondInit, 'run');
+  const ds = createFDv2DataSource({
+    initializerFactories: [
+      makeInitFactory(makeMockInitializer(shutdown(undefined, { fdv1Fallback: true }))),
+      makeInitFactory(secondInit),
+    ],
+    synchronizerSlots: [
+      internal.createSynchronizerSlot(
+        { create: () => makeMockSynchronizer([changeSet(payload, { fdv1Fallback: false })]) },
+        { isFDv1Fallback: true },
+      ),
+    ],
+    dataCallback,
+    statusManager,
+    selectorGetter: noSelector,
+  });
+
+  await ds.start();
+
+  expect(secondInitRun).not.toHaveBeenCalled();
+  expect(dataCallback).toHaveBeenCalledWith(payload);
+  ds.close();
+});
+
+it('blocks a failed synchronizer shutdown and moves to the next source', async () => {
+  const dataCallback = jest.fn();
+  const statusManager = makeStatusManager();
+  const payload = makePayload({ state: 'selector' });
+  const errorInfo = makeErrorInfo();
+  const first = makeMockSynchronizer([shutdown(errorInfo, { fdv1Fallback: false }, 'normal')]);
+  const second = makeMockSynchronizer([changeSet(payload, { fdv1Fallback: false })]);
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [
+      internal.createSynchronizerSlot({ create: () => first }),
+      internal.createSynchronizerSlot({ create: () => second }),
+    ],
+    dataCallback,
+    statusManager,
+    selectorGetter: noSelector,
+  });
+
+  await ds.start();
+
+  expect(statusManager.reportError).toHaveBeenCalledWith(
+    errorInfo.kind,
+    errorInfo.message,
+    undefined,
+    true,
+  );
+  expect(dataCallback).toHaveBeenCalledWith(payload);
+  ds.close();
+});
+
+it('handles fallback carried by a failed synchronizer shutdown', async () => {
+  const dataCallback = jest.fn();
+  const statusManager = makeStatusManager();
+  const payload = makePayload({ state: 'fdv1-selector' });
+  const first = makeMockSynchronizer([
+    shutdown(makeErrorInfo(), { fdv1Fallback: true }, 'unexpected'),
+  ]);
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [
+      internal.createSynchronizerSlot({ create: () => first }),
+      internal.createSynchronizerSlot(
+        { create: () => makeMockSynchronizer([changeSet(payload, { fdv1Fallback: false })]) },
+        { isFDv1Fallback: true },
+      ),
+    ],
+    dataCallback,
+    statusManager,
+    selectorGetter: noSelector,
+  });
+
+  await ds.start();
+
+  expect(dataCallback).toHaveBeenCalledWith(payload);
   ds.close();
 });
 
@@ -1429,5 +1554,207 @@ it('does not re-trigger fallback when the fdv1 synchronizer itself yields a fall
   expect(dataCallback).toHaveBeenCalledWith(fdv1PayloadB);
   expect(fdv2Created).toBe(1);
 
+  ds.close();
+});
+
+it('clamps the condition timer and re-arms after its callback fires', async () => {
+  jest.useFakeTimers();
+  let ds: ReturnType<typeof createFDv2DataSource> | undefined;
+  let setTimeoutSpy: jest.SpyInstance | undefined;
+  try {
+    const maxTimerDelayMs = 2 ** 31 - 1;
+    setTimeoutSpy = jest.spyOn(global, 'setTimeout');
+    const dataCallback = jest.fn();
+    const statusManager = makeStatusManager();
+    let primaryResolve: ((r: FDv2SourceResult) => void) | undefined;
+    const primary: Synchronizer = {
+      next: jest
+        .fn<Promise<FDv2SourceResult>, []>()
+        .mockResolvedValueOnce(interrupted(makeErrorInfo(), { fdv1Fallback: false }))
+        .mockReturnValue(
+          new Promise<FDv2SourceResult>((resolve) => {
+            primaryResolve = resolve;
+          }),
+        ),
+      close() {
+        primaryResolve?.(shutdown());
+      },
+    };
+    const fallbackCreate = jest.fn(() => makeMockSynchronizer([]));
+    ds = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerSlots: [
+        internal.createSynchronizerSlot({ create: () => primary }),
+        internal.createSynchronizerSlot({ create: fallbackCreate }),
+      ],
+      dataCallback,
+      statusManager,
+      selectorGetter: noSelector,
+      fallbackTimeoutMs: maxTimerDelayMs + 1000,
+    });
+
+    const starting = ds.start().catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    const firstCall = setTimeoutSpy!.mock.calls.find(([, delay]) => delay === maxTimerDelayMs);
+    expect(firstCall).toBeDefined();
+    if (!firstCall) {
+      throw new Error('Expected a clamped timer call');
+    }
+
+    (firstCall[0] as () => void)();
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(setTimeoutSpy!.mock.calls.filter(([, delay]) => delay === maxTimerDelayMs)).toHaveLength(
+      2,
+    );
+    expect(fallbackCreate).not.toHaveBeenCalled();
+    ds.close();
+    await starting;
+  } finally {
+    ds?.close();
+    setTimeoutSpy?.mockRestore();
+    jest.useRealTimers();
+  }
+});
+
+it('handles an already-due condition without a zero-delay busy loop', async () => {
+  jest.useFakeTimers();
+  let ds: ReturnType<typeof createFDv2DataSource> | undefined;
+  try {
+    const dataCallback = jest.fn();
+    const statusManager = makeStatusManager();
+    const payload = makePayload({ state: 'selector' });
+    let primaryResolve: ((r: FDv2SourceResult) => void) | undefined;
+    const primary: Synchronizer = {
+      next: jest
+        .fn<Promise<FDv2SourceResult>, []>()
+        .mockResolvedValueOnce(interrupted(makeErrorInfo(), { fdv1Fallback: false }))
+        .mockReturnValue(
+          new Promise<FDv2SourceResult>((resolve) => {
+            primaryResolve = resolve;
+          }),
+        ),
+      close() {
+        primaryResolve?.(shutdown());
+      },
+    };
+    const fallbackCreate = jest.fn(() =>
+      makeMockSynchronizer([changeSet(payload, { fdv1Fallback: false })]),
+    );
+    ds = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerSlots: [
+        internal.createSynchronizerSlot({ create: () => primary }),
+        internal.createSynchronizerSlot({ create: fallbackCreate }),
+      ],
+      dataCallback,
+      statusManager,
+      selectorGetter: noSelector,
+      fallbackTimeoutMs: 0,
+    });
+
+    const starting = ds.start();
+    await jest.advanceTimersByTimeAsync(10000);
+    await starting;
+
+    expect(fallbackCreate).toHaveBeenCalledTimes(1);
+    expect(primary.next).toHaveBeenCalledTimes(2);
+  } finally {
+    ds?.close();
+    jest.useRealTimers();
+  }
+});
+
+it('clears the condition timer when close settles the pending read', async () => {
+  jest.useFakeTimers();
+  let ds: ReturnType<typeof createFDv2DataSource> | undefined;
+  try {
+    const dataCallback = jest.fn();
+    const statusManager = makeStatusManager();
+    let primaryResolve: ((r: FDv2SourceResult) => void) | undefined;
+    const primary: Synchronizer = {
+      next: jest
+        .fn<Promise<FDv2SourceResult>, []>()
+        .mockResolvedValueOnce(interrupted(makeErrorInfo(), { fdv1Fallback: false }))
+        .mockReturnValue(
+          new Promise<FDv2SourceResult>((resolve) => {
+            primaryResolve = resolve;
+          }),
+        ),
+      close() {
+        primaryResolve?.(shutdown());
+      },
+    };
+    ds = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerSlots: [
+        internal.createSynchronizerSlot({ create: () => primary }),
+        internal.createSynchronizerSlot({ create: () => makeMockSynchronizer([]) }),
+      ],
+      dataCallback,
+      statusManager,
+      selectorGetter: noSelector,
+      fallbackTimeoutMs: 60000,
+    });
+
+    const starting = ds.start().catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(jest.getTimerCount()).toBe(1);
+
+    ds.close();
+    await jest.advanceTimersByTimeAsync(0);
+    await starting;
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    ds?.close();
+    jest.useRealTimers();
+  }
+});
+
+it('rejects start when a direct synchronizer read rejects before initialization', async () => {
+  const sync: Synchronizer = {
+    next: jest.fn().mockRejectedValue(new Error('read failed')),
+    close: jest.fn(),
+  };
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [internal.createSynchronizerSlot({ create: () => sync })],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+  });
+
+  await expect(ds.start()).rejects.toThrow('read failed');
+  ds.close();
+});
+
+it('logs a direct synchronizer read rejection after initialization', async () => {
+  const logger = makeLogger();
+  let resolveLogged: (() => void) | undefined;
+  const logged = new Promise<void>((resolve) => {
+    resolveLogged = resolve;
+  });
+  logger.error.mockImplementation(() => resolveLogged?.());
+  const payload = makePayload({ state: 'selector' });
+  const sync: Synchronizer = {
+    next: jest
+      .fn<Promise<FDv2SourceResult>, []>()
+      .mockResolvedValueOnce(changeSet(payload, { fdv1Fallback: false }))
+      .mockRejectedValueOnce(new Error('read failed')),
+    close: jest.fn(),
+  };
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [internal.createSynchronizerSlot({ create: () => sync })],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    logger,
+  });
+
+  await ds.start();
+  await logged;
+
+  expect(logger.error).toHaveBeenCalledWith('Orchestration error: Error: read failed');
   ds.close();
 });

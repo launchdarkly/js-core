@@ -6,9 +6,8 @@ export interface Synchronizer {
 
   /**
    * Stops the source. Any pending `next()` must settle with a shutdown
-   * result. The orchestrator's loop wakes on that settlement, so a source
-   * that leaves the read pending delays shutdown until the next condition
-   * tick.
+   * result. A source that leaves the read pending delays shutdown until the read
+   * settles.
    */
   close(): void;
 }

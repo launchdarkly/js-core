@@ -1,14 +1,12 @@
 import { createAsyncQueue } from './AsyncQueue';
 import type { AsyncQueue } from './AsyncQueue';
 import {
-  CONDITION_CHECK_INTERVAL_MS,
   FALLBACK_TIMEOUT_MS,
   INIT_FALLBACK_TIMEOUT_MS,
   RECOVERY_TIMEOUT_MS,
-  createCancelableDelay,
   createConditionTracker,
 } from './Conditions';
-import type { CancelableDelay, ConditionConfig, ConditionTracker } from './Conditions';
+import type { ConditionConfig, ConditionTracker } from './Conditions';
 import {
   DEFAULT_FDV1_FALLBACK_TTL_MS,
   readFallbackDirective,
@@ -65,9 +63,7 @@ import type { SynchronizerSlot, SynchronizerSlotState } from './SynchronizerSlot
 
 export {
   changeSet,
-  CONDITION_CHECK_INTERVAL_MS,
   createAsyncQueue,
-  createCancelableDelay,
   createConditionTracker,
   createProtocolHandler,
   createSourceManager,
@@ -101,7 +97,6 @@ export { MAX_SERVER_DIRECTED_DELAY_MS, readServerDirectedDelayMs } from './serve
 
 export type {
   AsyncQueue,
-  CancelableDelay,
   ChangeSetMetadata,
   ChangeSetResult,
   ConditionConfig,

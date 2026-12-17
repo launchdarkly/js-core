@@ -82,8 +82,7 @@ export interface RetryStateConfig {
  * operating cadence. An unexpected failure moves the state to the extended
  * regime, which raises both bounds; a normal failure that follows cannot lower
  * them. The bounds stay raised until the reset policy is satisfied. A
- * server-directed retry time, once applied, replaces the regime's initial
- * delay as the base of the computation; the ceiling continues to apply.
+ * server-directed retry time overlays only the next failure delay and leaves the retry sequence unchanged.
  *
  * Recording a success sets the next wait back to the operating cadence, even
  * while the retry state is raised, because a backoff wait applies to a retry
@@ -125,15 +124,14 @@ export interface RetryState {
   restartHealthyInterval?(): void;
 
   /**
-   * Applies a server-directed retry time.
+   * Applies a server-directed retry time to the next recorded failure.
    *
-   * The value replaces the base of the delay computation and restarts the
-   * doubling sequence, taking precedence over the current regime's initial
-   * delay — including the extended regime's. The computed delay is still
-   * bounded by the regime's ceiling. The value stays in effect until another
-   * one arrives, including across a reset. Non-finite or negative values are
-   * ignored; callers are expected to have validated and capped the value at
-   * its point of entry.
+   * The next failure uses the greater of this value, the normal initial delay,
+   * and the operating cadence, without jitter or a regime ceiling. Applying the
+   * value does not change attempts, failure classification, regime bounds, or
+   * reset progress. The value clears once a failure consumes it. Non-finite or
+   * negative values are ignored; callers validate and cap accepted values at
+   * their point of entry.
    */
   applyServerDirectedRetry(delayMs: number): void;
 }
@@ -155,7 +153,7 @@ export function createRetryState(config: RetryStateConfig): RetryState {
   let extended = false;
   let minDelayMs = normalInitialDelayMs;
   let maxDelayMs = normalCeilingMs;
-  let serverDirectedBaseMs: number | undefined;
+  let pendingServerDirectedDelayMs: number | undefined;
   // Before any outcome is recorded, the next wait is the ordinary interval.
   let nextDelayMs = operatingCadenceMs;
 
@@ -175,15 +173,11 @@ export function createRetryState(config: RetryStateConfig): RetryState {
     },
 
     recordFailure(kind: FailureKind): void {
-      // A reset that fell due during healthy operation is applied before the
-      // new failure is counted, so the failure computes from a fresh sequence.
+      // A due reset applies before the failure advances the retry sequence.
       resetIfDue();
       resetPolicy.noteFailure();
 
       if (kind === 'unexpected' && !extended) {
-        // Moving to the extended regime raises both bounds and starts the delay
-        // sequence over. Only the move does this: a later unexpected failure
-        // keeps counting up rather than re-pinning the initial delay.
         extended = true;
         minDelayMs = extendedInitialDelayMs;
         maxDelayMs = Math.max(extendedCeilingMs, extendedInitialDelayMs);
@@ -192,25 +186,24 @@ export function createRetryState(config: RetryStateConfig): RetryState {
         attempts += 1;
       }
 
-      const base = serverDirectedBaseMs ?? minDelayMs;
-      // Compare against the ceiling scaled down rather than the base scaled up, so
-      // the computed value can never overflow the ceiling. A base of zero doubles
-      // to zero forever, so it short-circuits.
-      let target = 0;
-      if (base > 0) {
-        const exponent = attempts - 1;
-        target = base >= maxDelayMs / 2 ** exponent ? maxDelayMs : base * 2 ** exponent;
-      }
+      const directedDelayMs = pendingServerDirectedDelayMs;
+      pendingServerDirectedDelayMs = undefined;
+
+      const exponent = attempts - 1;
+      const target =
+        minDelayMs >= maxDelayMs / 2 ** exponent ? maxDelayMs : minDelayMs * 2 ** exponent;
       const jitter = (random() * target) / 2;
       nextDelayMs = Math.max(target - jitter, operatingCadenceMs);
+
+      if (directedDelayMs !== undefined) {
+        nextDelayMs = Math.max(directedDelayMs, normalInitialDelayMs, operatingCadenceMs);
+      }
     },
 
     recordSuccess(): void {
       resetPolicy.noteHealthy();
       resetIfDue();
-      // A backoff wait applies to a retry, not to every operation, so after a
-      // success the next wait is the ordinary interval even while the retry
-      // state is raised.
+      // A backoff wait applies to a retry, not to every operation.
       nextDelayMs = operatingCadenceMs;
     },
 
@@ -223,8 +216,7 @@ export function createRetryState(config: RetryStateConfig): RetryState {
       if (typeof delayMs !== 'number' || !Number.isFinite(delayMs) || delayMs < 0) {
         return;
       }
-      serverDirectedBaseMs = delayMs;
-      attempts = 0;
+      pendingServerDirectedDelayMs = delayMs;
     },
   };
 }
