@@ -726,10 +726,12 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
       }
     }
     if (hasContext) {
+      // The event describes the result that the application gets. When the flag value is
+      // null, the application gets the default value.
       this._eventProcessor?.sendEvent(
         eventFactory.evalEventClient(
           flagKey,
-          value,
+          successDetail.value,
           defaultValue,
           foundItem.flag,
           evalContext,

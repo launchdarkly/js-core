@@ -354,6 +354,30 @@ it('keeps override-affected evaluations in a separate counter that carries the m
   });
 });
 
+it('counts the default value when the flag value was null', () => {
+  const summarizer = new EventSummarizer();
+  const context = Context.fromLDContext({ key: 'key' });
+
+  // When a flag value is null, the client SDK sends the caller's default value
+  // in the feature event. The summary counter must carry that same value.
+  summarizer.summarizeEvent({
+    kind: 'feature',
+    creationDate: 1000,
+    key: 'null-value-flag',
+    version: 11,
+    context,
+    value: false,
+    default: false,
+  } as any);
+
+  const data = summarizer.getSummary();
+  expect(data.features['null-value-flag']).toEqual({
+    default: false,
+    counters: [{ value: false, count: 1, version: 11 }],
+    contextKinds: ['user'],
+  });
+});
+
 it('summarizes flags whose keys are names of built-in object members', () => {
   const summarizer = new EventSummarizer();
   const context = Context.fromLDContext({ key: 'key' });

@@ -241,6 +241,44 @@ describe('sdk-client object', () => {
     expect(event.variation).toBeUndefined();
   });
 
+  it('sends the default value when the flag value is null', async () => {
+    const bobContext: LDContext = { kind: 'user', key: 'bob' };
+    await ldc.identify(bobContext);
+
+    // The active context includes auto-environment attributes. The update must
+    // carry that context, or the flag manager rejects it as an inactive context.
+    // @ts-ignore
+    // eslint-disable-next-line no-underscore-dangle
+    const activeContext = ldc._activeContextTracker.getContext();
+    // @ts-ignore
+    // eslint-disable-next-line no-underscore-dangle
+    await ldc._flagManager.upsert(activeContext, 'dev-test-flag', {
+      version: 999,
+      flag: {
+        version: 999,
+        value: null,
+        trackEvents: true,
+      },
+    });
+
+    // The flag value is null, so the application gets the default value.
+    expect(ldc.variation('dev-test-flag', false)).toBe(false);
+    ldc.flush();
+
+    const event = mockedSendEvent.mock.calls[1][0];
+    expect(event).toEqual(
+      expect.objectContaining({
+        default: false,
+        key: 'dev-test-flag',
+        kind: 'feature',
+        trackEvents: true,
+        value: false,
+        version: 999,
+      }),
+    );
+    expect(event.variation).toBeUndefined();
+  });
+
   it('sends events for prerequisite flags', async () => {
     await ldc.identify({ kind: 'user', key: 'bob' });
     ldc.variation('has-prereq-depth-1', false);
