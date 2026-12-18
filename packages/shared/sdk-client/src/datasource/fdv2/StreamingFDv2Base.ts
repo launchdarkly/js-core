@@ -12,10 +12,10 @@ import {
 } from '@launchdarkly/js-sdk-common';
 
 import { processFlagEval } from '../flagEvalMapper';
-import { createAsyncQueue } from './AsyncQueue';
 
 const {
   changeSet,
+  createAsyncQueue,
   errorInfoFromHttpError,
   errorInfoFromInvalidData,
   errorInfoFromNetworkError,

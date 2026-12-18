@@ -1651,6 +1651,22 @@ describe('given a stream processor with mock event source', () => {
     }
   });
 
+  it('drops an SSE retry value once a healthy payload establishes the connection', async () => {
+    useOrchestratorProcessor();
+    const first = streamingProcessor.next();
+    mockEventSource.options.retryDelayStrategy.setBaseDelay(7000);
+    simulateEvents();
+    await expect(first).resolves.toMatchObject({ type: 'changeSet' });
+
+    const second = streamingProcessor.next();
+    simulateError({ status: 503, message: 'unavailable' });
+    const result = await second;
+
+    expect(result).toMatchObject({ state: 'interrupted' });
+    expect(result).not.toHaveProperty('serverDirectedDelay');
+    streamingProcessor.close();
+  });
+
   it('reports an SSE retry value on a parse failure and uses it for reconnect', async () => {
     const random = jest.spyOn(Math, 'random').mockReturnValue(0);
     try {

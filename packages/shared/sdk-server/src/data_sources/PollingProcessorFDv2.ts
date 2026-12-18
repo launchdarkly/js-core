@@ -2,6 +2,7 @@ import {
   DataSourceErrorKind,
   httpErrorMessage,
   internal,
+  readServerDirectedDelayMs,
   isHttpRecoverable,
   LDFlagDeliveryFallbackError,
   LDLogger,
@@ -103,7 +104,7 @@ export default class PollingProcessorFDv2
       }
 
       const fallbackTtlMs = fallbackToFDv1 ? readFallbackTtlMs(headers) : undefined;
-      const serverDirectedDelay = internal.readServerDirectedDelayMs(headers);
+      const serverDirectedDelay = readServerDirectedDelayMs(headers);
       const error = err ? snapshotHttpError(err) : undefined;
       const fallbackError = isFallbackError(err);
       let pollFailed = false;

@@ -135,6 +135,25 @@ it('preserves failure metadata on shutdown and keeps the graceful result shape',
   });
 });
 
+it('carries fallback metadata on a goodbye result, including a zero TTL', () => {
+  expect(goodbye('migrate', { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 })).toEqual({
+    type: 'status',
+    state: 'goodbye',
+    reason: 'migrate',
+    fdv1Fallback: true,
+    fdv1FallbackTtlMs: 60000,
+    retryReset: false,
+  });
+  expect(goodbye('migrate', { fdv1Fallback: true, fdv1FallbackTtlMs: 0 })).toEqual({
+    type: 'status',
+    state: 'goodbye',
+    reason: 'migrate',
+    fdv1Fallback: true,
+    fdv1FallbackTtlMs: 0,
+    retryReset: false,
+  });
+});
+
 it('builds an HTTP error info with the status code', () => {
   const info = errorInfoFromHttpError(503);
 

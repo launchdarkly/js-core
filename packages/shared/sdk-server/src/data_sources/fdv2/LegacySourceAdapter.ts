@@ -35,6 +35,7 @@ import {
   internal,
   isHttpRecoverable,
   LDFlagDeliveryFallbackError,
+  MAX_SERVER_DIRECTED_DELAY_MS,
   LDLogger,
   LDPollingError,
   LDStreamingError,
@@ -138,7 +139,7 @@ function serverDirectedDelayOf(error: Error | undefined): number | undefined {
     if (typeof delay !== 'number' || !Number.isFinite(delay) || delay < 0) {
       return undefined;
     }
-    return Math.min(delay, internal.MAX_SERVER_DIRECTED_DELAY_MS);
+    return Math.min(delay, MAX_SERVER_DIRECTED_DELAY_MS);
   } catch {
     return undefined;
   }

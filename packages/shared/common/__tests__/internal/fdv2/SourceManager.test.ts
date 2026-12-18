@@ -108,9 +108,19 @@ it('skips a blocked synchronizer and updates the eligible count', () => {
 });
 
 it('returns undefined when every synchronizer is blocked', () => {
+  const close = jest.fn();
   const manager = createSourceManager(
     [],
-    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    [
+      {
+        factory: {
+          name: 'primary',
+          create: () => ({ next: jest.fn(), close }),
+        },
+        isFDv1Fallback: false,
+        state: 'available',
+      },
+    ],
     () => undefined,
   );
 
@@ -120,6 +130,7 @@ it('returns undefined when every synchronizer is blocked', () => {
   expect(manager.getNextSynchronizer()).toBeUndefined();
   expect(manager.currentName).toBeUndefined();
   expect(manager.eligibleCount).toBe(0);
+  expect(close).toHaveBeenCalledTimes(1);
   manager.close();
 });
 
@@ -217,6 +228,12 @@ it('closes the active source once and prevents further selection', () => {
 });
 
 it('detaches the active source before a throwing close', () => {
+  const logger = {
+    error: jest.fn(),
+    warn: jest.fn(),
+    info: jest.fn(),
+    debug: jest.fn(),
+  };
   const throwing: SynchronizerFactory = {
     name: 'throwing',
     create: () => ({
@@ -233,19 +250,24 @@ it('detaches the active source before a throwing close', () => {
       { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
     ],
     () => undefined,
+    logger,
   );
   manager.getNextSynchronizer();
 
-  // The first transition throws from the faulty close, but the source is
-  // already detached, so the next selection succeeds instead of repeating
-  // the same throw.
-  expect(() => manager.getNextSynchronizer()).toThrow('close failed');
-  expect(manager.getNextSynchronizer()).toBeDefined();
+  // The transition logs the faulty close and continues to the next source.
+  expect(() => manager.getNextSynchronizer()).not.toThrow();
   expect(manager.currentName).toBe('fallback');
+  expect(logger.warn).toHaveBeenCalledWith('Failed to close the active source.');
   manager.close();
 });
 
 it('applies the FDv1 slot state before a throwing active close', () => {
+  const logger = {
+    error: jest.fn(),
+    warn: jest.fn(),
+    info: jest.fn(),
+    debug: jest.fn(),
+  };
   const throwing: SynchronizerFactory = {
     name: 'primary',
     create: () => ({
@@ -266,19 +288,27 @@ it('applies the FDv1 slot state before a throwing active close', () => {
       },
     ],
     () => undefined,
+    logger,
   );
   manager.getNextSynchronizer();
 
-  expect(() => manager.fdv1Fallback()).toThrow('close failed');
+  expect(() => manager.fdv1Fallback()).not.toThrow();
 
   expect(manager.eligibleCount).toBe(1);
   expect(manager.getNextSynchronizer()).toBeDefined();
   expect(manager.currentName).toBe('fdv1');
   expect(manager.isCurrentFDv1Fallback).toBe(true);
+  expect(logger.warn).toHaveBeenCalledWith('Failed to close the active source.');
   manager.close();
 });
 
 it('clears the active reference even when close throws during shutdown', () => {
+  const logger = {
+    error: jest.fn(),
+    warn: jest.fn(),
+    info: jest.fn(),
+    debug: jest.fn(),
+  };
   const throwingClose = jest.fn(() => {
     throw new Error('close failed');
   });
@@ -290,14 +320,60 @@ it('clears the active reference even when close throws during shutdown', () => {
     [],
     [{ factory, isFDv1Fallback: false, state: 'available' }],
     () => undefined,
+    logger,
   );
   manager.getNextSynchronizer();
 
-  expect(() => manager.close()).toThrow('close failed');
+  expect(() => manager.close()).not.toThrow();
 
-  // The reference is already detached, so a repeated close does not throw
+  // The reference is already detached, so a repeated close does not call it
   // again and no source remains selected.
   expect(() => manager.close()).not.toThrow();
   expect(throwingClose).toHaveBeenCalledTimes(1);
   expect(manager.currentName).toBeUndefined();
+  expect(logger.warn).toHaveBeenCalledWith('Failed to close the active source.');
+});
+
+it('handles empty source lists', () => {
+  const manager = createSourceManager([], [], () => undefined);
+
+  expect(manager.getNextInitializer()).toBeUndefined();
+  expect(manager.getNextSynchronizer()).toBeUndefined();
+  expect(manager.eligibleCount).toBe(0);
+  expect(manager.hasMorePreferredEligible()).toBe(false);
+  expect(manager.currentName).toBeUndefined();
+  manager.close();
+});
+
+it('closes the active initializer when the first synchronizer is selected', () => {
+  const initializerClose = jest.fn();
+  const initializer: InitializerFactory = {
+    name: 'initializer',
+    create: () => ({ run: jest.fn(), close: initializerClose }),
+  };
+  const manager = createSourceManager(
+    [initializer],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+  );
+
+  manager.getNextInitializer();
+  manager.getNextSynchronizer();
+
+  expect(initializerClose).toHaveBeenCalledTimes(1);
+  manager.close();
+});
+
+it('reports no more-preferred source before any selection', () => {
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
+    ],
+    () => undefined,
+  );
+
+  expect(manager.hasMorePreferredEligible()).toBe(false);
+  manager.close();
 });

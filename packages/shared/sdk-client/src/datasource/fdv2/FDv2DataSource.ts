@@ -115,6 +115,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       state: slot.state,
     })),
     selectorGetter,
+    logger,
   );
 
   function markInitialized() {
@@ -131,13 +132,16 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     statusManager.requestStateUpdate('VALID');
   }
 
-  function reportStatusError(result: StatusResult) {
+  function reportStatusError(
+    result: StatusResult,
+    recoverable = result.state === 'interrupted' || result.state === 'shutdown',
+  ) {
     if (result.errorInfo) {
       statusManager.reportError(
         result.errorInfo.kind,
         result.errorInfo.message,
         result.errorInfo.statusCode,
-        result.state === 'interrupted' || result.state === 'shutdown',
+        recoverable,
       );
     }
   }
@@ -377,8 +381,10 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
                   logger?.error(
                     `Synchronizer stopped after failure: ${syncResult.errorInfo.message}`,
                   );
-                  reportStatusError(syncResult);
-                  sourceManager.blockCurrentSynchronizer();
+                  reportStatusError(syncResult, sourceManager.eligibleCount > 1);
+                  if (syncResult.failureClass !== 'normal') {
+                    sourceManager.blockCurrentSynchronizer();
+                  }
                   synchronizerRunning = false;
                 }
                 break;
@@ -420,9 +426,14 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       return;
     }
 
-    await runInitializers();
-    if (!closed) {
-      await runSynchronizers();
+    try {
+      await runInitializers();
+      if (!closed) {
+        await runSynchronizers();
+      }
+    } catch (error) {
+      sourceManager.close();
+      throw error;
     }
   }
 

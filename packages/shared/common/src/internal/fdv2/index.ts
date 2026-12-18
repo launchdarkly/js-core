@@ -93,7 +93,6 @@ export {
 };
 
 export { monotonicNow } from '../../utils/time';
-export { MAX_SERVER_DIRECTED_DELAY_MS, readServerDirectedDelayMs } from './serverDirectedDelay';
 
 export type {
   AsyncQueue,
