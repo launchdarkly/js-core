@@ -309,6 +309,81 @@ it('applies new bootstrap data to the flag manager on re-identify', async () => 
   manager.close();
 });
 
+it.each([
+  ['null', null],
+  ['false', false],
+  ['zero', 0],
+  ['an empty string', ''],
+])('logs an error and runs a normal identify when bootstrap is %s', async (_label, bootstrap) => {
+  const logger = makeLogger();
+  const flagManager = makeFlagManager();
+  const manager = createFDv2DataManagerBase(
+    makeBaseConfig({ flagManager, config: makeConfig({ logger }) }),
+  );
+  const { resolve, reject } = await identifyManager(manager, { bootstrap });
+
+  expect(logger.error).toHaveBeenCalledWith(
+    expect.stringContaining('Failed to read bootstrap data'),
+    expect.any(TypeError),
+  );
+  expect(flagManager.setBootstrap).not.toHaveBeenCalled();
+  // The full pipeline runs, including the cache initializer.
+  expect(mockCreateFDv2DataSource).toHaveBeenCalledTimes(1);
+  expect(
+    capturedDataSourceConfigs[0].initializerFactories.some((factory: any) => factory.isCache),
+  ).toBe(true);
+  expect(resolve).toHaveBeenCalledTimes(1);
+  expect(reject).not.toHaveBeenCalled();
+
+  manager.close();
+});
+
+it('runs a normal identify without logging when bootstrap is undefined', async () => {
+  const logger = makeLogger();
+  const flagManager = makeFlagManager();
+  const manager = createFDv2DataManagerBase(
+    makeBaseConfig({ flagManager, config: makeConfig({ logger }) }),
+  );
+  const { resolve, reject } = await identifyManager(manager, {});
+
+  expect(logger.error).not.toHaveBeenCalled();
+  expect(flagManager.setBootstrap).not.toHaveBeenCalled();
+  // The full pipeline runs, including the cache initializer.
+  expect(mockCreateFDv2DataSource).toHaveBeenCalledTimes(1);
+  expect(
+    capturedDataSourceConfigs[0].initializerFactories.some((factory: any) => factory.isCache),
+  ).toBe(true);
+  expect(resolve).toHaveBeenCalledTimes(1);
+  expect(reject).not.toHaveBeenCalled();
+
+  manager.close();
+});
+
+it('logs an error and runs a normal identify when bootstrap is malformed', async () => {
+  const logger = makeLogger();
+  const flagManager = makeFlagManager();
+  const manager = createFDv2DataManagerBase(
+    makeBaseConfig({ flagManager, config: makeConfig({ logger }) }),
+  );
+  const { resolve, reject } = await identifyManager(manager, { bootstrap: 5 });
+
+  expect(logger.error).toHaveBeenCalledWith(
+    expect.stringContaining('Failed to read bootstrap data'),
+    expect.any(TypeError),
+  );
+  expect(flagManager.setBootstrap).not.toHaveBeenCalled();
+  expect(mockCreateFDv2DataSource).toHaveBeenCalledTimes(1);
+  // The fallback builds the same initializer set as a plain identify,
+  // including the cache initializer.
+  expect(
+    capturedDataSourceConfigs[0].initializerFactories.some((factory: any) => factory.isCache),
+  ).toBe(true);
+  expect(resolve).toHaveBeenCalledTimes(1);
+  expect(reject).not.toHaveBeenCalled();
+
+  manager.close();
+});
+
 it('does not create a data source when bootstrap is used with one-shot mode', async () => {
   const manager = createFDv2DataManagerBase(makeBaseConfig({ foregroundMode: 'one-shot' }));
   await identifyManager(manager, { bootstrap: {} });

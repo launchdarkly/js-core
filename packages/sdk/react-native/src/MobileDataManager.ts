@@ -100,11 +100,16 @@ export default class MobileDataManager extends BaseDataManager {
     this._pendingIdentify = pendingIdentify;
 
     // When bootstrap is provided, resolve identify immediately then fall through to connect.
-    if (identifyOptions?.bootstrap) {
-      this._finishIdentifyFromBootstrap(context, identifyOptions, pendingIdentify.resolve);
+    // The bootstrap path already called resolve, so this prevents duplicate resolve calls.
+    let resolvedFromBootstrap = false;
+    // Any supplied value must reach the parser, so malformed values are logged.
+    if (identifyOptions?.bootstrap !== undefined) {
+      resolvedFromBootstrap = this._finishIdentifyFromBootstrap(
+        context,
+        identifyOptions,
+        pendingIdentify.resolve,
+      );
     }
-    // Bootstrap path already called resolve so we use this to prevent duplicate resolve calls.
-    const resolvedFromBootstrap = !!identifyOptions?.bootstrap;
 
     const offline = this.connectionMode === 'offline';
     // In offline mode we do not support waiting for results.
@@ -143,15 +148,23 @@ export default class MobileDataManager extends BaseDataManager {
     context: Context,
     identifyOpts: LDIdentifyOptions,
     identifyResolve: () => void,
-  ): void {
+  ): boolean {
     let { bootstrapParsed } = identifyOpts;
     if (!bootstrapParsed) {
-      bootstrapParsed = readFlagsFromBootstrap(this.logger, identifyOpts.bootstrap);
+      try {
+        bootstrapParsed = readFlagsFromBootstrap(this.logger, identifyOpts.bootstrap);
+      } catch (error) {
+        // A malformed payload must not reject the identify. The caller
+        // continues as a normal identify.
+        this.logger.error('Failed to read bootstrap data.', error);
+        return false;
+      }
     }
     this.flagManager.setBootstrap(context, bootstrapParsed);
     this._debugLog('Identify - Initialization completed from bootstrap');
 
     identifyResolve();
+    return true;
   }
 
   private _setupConnection(
