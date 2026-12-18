@@ -1,5 +1,5 @@
-<!DOCTYPE html><html class="default" lang="en" data-base="../"><head><meta charset="utf-8"/><meta http-equiv="x-ua-compatible" content="IE=edge"/><title>LDClient | @launchdarkly/js-server-sdk-common-edge - v2.7.4</title><meta name="description" content="Documentation for @launchdarkly/js-server-sdk-common-edge"/><meta name="viewport" content="width=device-width, initial-scale=1"/><link rel="stylesheet" href="../assets/style.css"/><link rel="stylesheet" href="../assets/highlight.css"/><script defer src="../assets/main.js"></script><script async src="../assets/icons.js" id="tsd-icons-script"></script><script async src="../assets/search.js" id="tsd-search-script"></script><script async src="../assets/navigation.js" id="tsd-nav-script"></script><script async src="../assets/hierarchy.js" id="tsd-hierarchy-script"></script></head><body><script>document.documentElement.dataset.theme = localStorage.getItem("tsd-theme") || "os";document.body.style.display="none";setTimeout(() => window.app?app.showPage():document.body.style.removeProperty("display"),500)</script><header class="tsd-page-toolbar">
-<div class="tsd-toolbar-contents container"><a href="../index.html" class="title">@launchdarkly/js-server-sdk-common-edge - v2.7.4</a>
+<!DOCTYPE html><html class="default" lang="en" data-base="../"><head><meta charset="utf-8"/><meta http-equiv="x-ua-compatible" content="IE=edge"/><title>LDClient | @launchdarkly/js-server-sdk-common-edge - v2.7.5</title><meta name="description" content="Documentation for @launchdarkly/js-server-sdk-common-edge"/><meta name="viewport" content="width=device-width, initial-scale=1"/><link rel="stylesheet" href="../assets/style.css"/><link rel="stylesheet" href="../assets/highlight.css"/><script defer src="../assets/main.js"></script><script async src="../assets/icons.js" id="tsd-icons-script"></script><script async src="../assets/search.js" id="tsd-search-script"></script><script async src="../assets/navigation.js" id="tsd-nav-script"></script><script async src="../assets/hierarchy.js" id="tsd-hierarchy-script"></script></head><body><script>document.documentElement.dataset.theme = localStorage.getItem("tsd-theme") || "os";document.body.style.display="none";setTimeout(() => window.app?app.showPage():document.body.style.removeProperty("display"),500)</script><header class="tsd-page-toolbar">
+<div class="tsd-toolbar-contents container"><a href="../index.html" class="title">@launchdarkly/js-server-sdk-common-edge - v2.7.5</a>
 <div id="tsd-toolbar-links"></div><button id="tsd-search-trigger" class="tsd-widget" aria-label="Search"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-search"></use></svg></button><dialog id="tsd-search" aria-label="Search"><input role="combobox" id="tsd-search-input" aria-controls="tsd-search-results" aria-autocomplete="list" aria-expanded="true" autocapitalize="off" autocomplete="off" placeholder="Search the docs" maxLength="100"/>
 <ul role="listbox" id="tsd-search-results"></ul>
 <div id="tsd-search-status" aria-live="polite" aria-atomic="true">
@@ -15,7 +15,7 @@
 </div></section>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">LDClient</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#bigsegmentstatusproviderinternal">bigSegmentStatusProviderInternal</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">BigSegmentStoreStatusProviderImpl</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#emitter">emitter</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">EventEmitter</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#environmentmetadata">environmentMetadata</a><span class="tsd-signature-symbol">:</span> <a href="LDPluginEnvironmentMetadata.html" class="tsd-signature-type tsd-kind-interface">LDPluginEnvironmentMetadata</a><span class="tsd-signature-symbol">;</span><br/>    <span class="tsd-signature-keyword">get</span> <a class="tsd-kind-get-signature" href="#loggerlogger">logger</a><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <a href="LDLogger.html" class="tsd-signature-type tsd-kind-interface">LDLogger</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#addhook-1">addHook</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">hook</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Hook</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#allflagsstate-1">allFlagsState</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">context</span><span class="tsd-signature-symbol">:</span> <a href="../types/LDContext.html" class="tsd-signature-type tsd-kind-type-alias">LDContext</a><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">options</span><span class="tsd-signature-symbol">?:</span> <a href="LDFlagsStateOptions.html" class="tsd-signature-type tsd-kind-interface">LDFlagsStateOptions</a><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">callback</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">err</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Error</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">null</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">res</span><span class="tsd-signature-symbol">:</span> <a href="LDFlagsState.html" class="tsd-signature-type tsd-kind-interface">LDFlagsState</a><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="LDFlagsState.html" class="tsd-signature-type tsd-kind-interface">LDFlagsState</a><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#boolvariation-1">boolVariation</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">context</span><span class="tsd-signature-symbol">:</span> <a href="../types/LDContext.html" class="tsd-signature-type tsd-kind-type-alias">LDContext</a><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">defaultValue</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#boolvariationdetail-1">boolVariationDetail</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">context</span><span class="tsd-signature-symbol">:</span> <a href="../types/LDContext.html" class="tsd-signature-type tsd-kind-type-alias">LDContext</a><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">defaultValue</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="LDEvaluationDetailTyped.html" class="tsd-signature-type tsd-kind-interface">LDEvaluationDetailTyped</a><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#close-1">close</a><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#flush-1">flush</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">callback</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">err</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Error</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">null</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">res</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#identify-1">identify</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">context</span><span class="tsd-signature-symbol">:</span> <a href="../types/LDContext.html" class="tsd-signature-type tsd-kind-type-alias">LDContext</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#initialized-1">initialized</a><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#isoffline-1">isOffline</a><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#jsonvariation-1">jsonVariation</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">context</span><span class="tsd-signature-symbol">:</span> <a href="../types/LDContext.html" class="tsd-signature-type tsd-kind-type-alias">LDContext</a><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">defaultValue</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#jsonvariationdetail-1">jsonVariationDetail</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">context</span><span class="tsd-signature-symbol">:</span> <a href="../types/LDContext.html" class="tsd-signature-type tsd-kind-type-alias">LDContext</a><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">defaultValue</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="LDEvaluationDetailTyped.html" class="tsd-signature-type tsd-kind-interface">LDEvaluationDetailTyped</a><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#migrationvariation-1">migrationVariation</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">context</span><span class="tsd-signature-symbol">:</span> <a href="../types/LDContext.html" class="tsd-signature-type tsd-kind-type-alias">LDContext</a><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">defaultValue</span><span class="tsd-signature-symbol">:</span> <a href="../enums/LDMigrationStage.html" class="tsd-signature-type tsd-kind-enum">LDMigrationStage</a><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="LDMigrationVariation.html" class="tsd-signature-type tsd-kind-interface">LDMigrationVariation</a><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#numbervariation-1">numberVariation</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">context</span><span class="tsd-signature-symbol">:</span> <a href="../types/LDContext.html" class="tsd-signature-type tsd-kind-type-alias">LDContext</a><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">defaultValue</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#numbervariationdetail-1">numberVariationDetail</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">context</span><span class="tsd-signature-symbol">:</span> <a href="../types/LDContext.html" class="tsd-signature-type tsd-kind-type-alias">LDContext</a><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">defaultValue</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="LDEvaluationDetailTyped.html" class="tsd-signature-type tsd-kind-interface">LDEvaluationDetailTyped</a><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#securemodehash-1">secureModeHash</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">context</span><span class="tsd-signature-symbol">:</span> <a href="../types/LDContext.html" class="tsd-signature-type tsd-kind-type-alias">LDContext</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#stringvariation-1">stringVariation</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">context</span><span class="tsd-signature-symbol">:</span> <a href="../types/LDContext.html" class="tsd-signature-type tsd-kind-type-alias">LDContext</a><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">defaultValue</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#stringvariationdetail-1">stringVariationDetail</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">context</span><span class="tsd-signature-symbol">:</span> <a href="../types/LDContext.html" class="tsd-signature-type tsd-kind-type-alias">LDContext</a><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">defaultValue</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="LDEvaluationDetailTyped.html" class="tsd-signature-type tsd-kind-interface">LDEvaluationDetailTyped</a><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#track-1">track</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">context</span><span class="tsd-signature-symbol">:</span> <a href="../types/LDContext.html" class="tsd-signature-type tsd-kind-type-alias">LDContext</a><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">data</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">any</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">metricValue</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#trackmigration-1">trackMigration</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">event</span><span class="tsd-signature-symbol">:</span> <a href="LDMigrationOpEvent.html" class="tsd-signature-type tsd-kind-interface">LDMigrationOpEvent</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#variation-1">variation</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">context</span><span class="tsd-signature-symbol">:</span> <a href="../types/LDContext.html" class="tsd-signature-type tsd-kind-type-alias">LDContext</a><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">defaultValue</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">any</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">callback</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">err</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">any</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">res</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">any</span><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">any</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#variationdetail-1">variationDetail</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">context</span><span class="tsd-signature-symbol">:</span> <a href="../types/LDContext.html" class="tsd-signature-type tsd-kind-type-alias">LDContext</a><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">defaultValue</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">any</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">callback</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">err</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">any</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">res</span><span class="tsd-signature-symbol">:</span> <a href="LDEvaluationDetail.html" class="tsd-signature-type tsd-kind-interface">LDEvaluationDetail</a><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="LDEvaluationDetail.html" class="tsd-signature-type tsd-kind-interface">LDEvaluationDetail</a><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#waitforinitialization-1">waitForInitialization</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">options</span><span class="tsd-signature-symbol">?:</span> <a href="LDWaitForInitializationOptions.html" class="tsd-signature-type tsd-kind-interface">LDWaitForInitializationOptions</a><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">LDClient</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/558bb4df8de327c9e829dabb4a474dac65d10b31/packages/shared/sdk-server-edge/src/api/LDClient.ts#L13">packages/shared/sdk-server-edge/src/api/LDClient.ts:13</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/3827caff4b5007d82dcd9d21f3efe9d1094e583c/packages/shared/sdk-server-edge/src/api/LDClient.ts#L13">packages/shared/sdk-server-edge/src/api/LDClient.ts:13</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -69,12 +69,12 @@ platforms it would likely be an EventTarget.</p>
 </div><aside class="tsd-sources">
 <p>Inherited from LDClientImpl.bigSegmentStatusProviderInternal</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3234</li></ul></aside></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3307</li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="emitter"><span>emitter</span><a href="#emitter" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">emitter</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">EventEmitter</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/558bb4df8de327c9e829dabb4a474dac65d10b31/packages/shared/sdk-server-edge/src/api/LDClient.ts#L14">packages/shared/sdk-server-edge/src/api/LDClient.ts:14</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/launchdarkly/js-core/blob/3827caff4b5007d82dcd9d21f3efe9d1094e583c/packages/shared/sdk-server-edge/src/api/LDClient.ts#L14">packages/shared/sdk-server-edge/src/api/LDClient.ts:14</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-protected tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="environmentmetadata"><code class="tsd-tag">Protected</code><span>environment<wbr/>Metadata</span><a href="#environmentmetadata" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">environmentMetadata</span><span class="tsd-signature-symbol">:</span> <a href="LDPluginEnvironmentMetadata.html" class="tsd-signature-type tsd-kind-interface">LDPluginEnvironmentMetadata</a></div>
@@ -82,7 +82,7 @@ platforms it would likely be an EventTarget.</p>
 </div><aside class="tsd-sources">
 <p>Inherited from LDClientImpl.environmentMetadata</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3225</li></ul></aside></section></section></details>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3298</li></ul></aside></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Accessors"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="accessors-1">Accessors<a href="#accessors-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -98,7 +98,7 @@ platforms it would likely be an EventTarget.</p>
 <h4 class="tsd-returns-title">Returns <a href="LDLogger.html" class="tsd-signature-type tsd-kind-interface">LDLogger</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span></h4><aside class="tsd-sources">
 <p>Inherited from LDClientImpl.logger</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3226</li></ul></aside></div></li></ul></section></section></details>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3299</li></ul></aside></div></li></ul></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="methods-1">Methods<a href="#methods-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -119,7 +119,7 @@ starts, please use the <code>hooks</code> property of <a href="../types/LDOption
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <p>Inherited from LDClientImpl.addHook</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3269</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3342</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="allflagsstate"><span>all<wbr/>Flags<wbr/>State</span><a href="#allflagsstate" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -132,6 +132,9 @@ method does not send analytics events back to LaunchDarkly.</p>
 <p>The most common use case for this method is to bootstrap a set of client-side
 feature flags from a back-end service. Call the <code>toJSON()</code> method of the returned object
 to convert it to the data structure used by the client-side SDK.</p>
+<p>If a flag value or reason in the result is an object or an array, it can be the same object
+that the SDK keeps in its flag data or shares with other evaluations. Do not modify these
+objects. See <a href="LDFlagsState.html" class="tsd-kind-interface">LDFlagsState</a>.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
@@ -151,7 +154,7 @@ with the result as an <a href="LDFlagsState.html" class="tsd-kind-interface">LDF
 <aside class="tsd-sources">
 <p>Inherited from LDClientImpl.allFlagsState</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3261</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3334</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="boolvariation"><span>bool<wbr/>Variation</span><a href="#boolvariation" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -179,7 +182,7 @@ from LaunchDarkly.</p>
 <aside class="tsd-sources">
 <p>Inherited from LDClientImpl.boolVariation</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3251</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3324</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="boolvariationdetail"><span>bool<wbr/>Variation<wbr/>Detail</span><a href="#boolvariationdetail" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -194,6 +197,7 @@ capturing detailed event data for this flag.</p>
 indicate an error of the type <code>WRONG_KIND</code> in this case.</p>
 <p>For more information, see the <a href="https://docs.launchdarkly.com/sdk/features/evaluation-reasons#nodejs-server-side">SDK reference
 guide</a>.</p>
+<p>The <code>reason</code> object in the result can be shared with other evaluations. Do not modify it.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
@@ -214,7 +218,7 @@ from LaunchDarkly.</p>
 <aside class="tsd-sources">
 <p>Inherited from LDClientImpl.boolVariationDetail</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3255</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3328</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="close"><span>close</span><a href="#close" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -227,7 +231,7 @@ from LaunchDarkly.</p>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <p>Inherited from LDClientImpl.close</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3263</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3336</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="flush"><span>flush</span><a href="#flush" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -254,7 +258,7 @@ fails, so be sure to attach a rejection handler to it.</p>
 <aside class="tsd-sources">
 <p>Inherited from LDClientImpl.flush</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3268</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3341</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="identify"><span>identify</span><a href="#identify" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -277,7 +281,7 @@ and will not send an event.</p>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <p>Inherited from LDClientImpl.identify</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3267</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3340</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="initialized"><span>initialized</span><a href="#initialized" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -294,7 +298,7 @@ as an invalid SDK key) and given up.</p>
 <aside class="tsd-sources">
 <p>Inherited from LDClientImpl.initialized</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3236</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3309</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="isoffline"><span>is<wbr/>Offline</span><a href="#isoffline" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -307,7 +311,7 @@ as an invalid SDK key) and given up.</p>
 <aside class="tsd-sources">
 <p>Inherited from LDClientImpl.isOffline</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3264</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3337</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="jsonvariation"><span>json<wbr/>Variation</span><a href="#jsonvariation" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -317,6 +321,13 @@ as an invalid SDK key) and given up.</p>
 <div class="tsd-comment tsd-typography"><p>Determines the variation of a feature flag for a context.</p>
 <p>This version may be favored in TypeScript versus <code>variation</code> because it returns
 an <code>unknown</code> type instead of <code>any</code>. <code>unknown</code> will require a cast before usage.</p>
+<p>If the value is an object or an array, the SDK can return the same object that it keeps in its
+flag data. Do not modify this object. A change to it also changes the stored flag value, so
+later evaluations and analytics events use the changed value. If you must change the value,
+make a copy first, for example with <code>structuredClone</code>.</p>
+<p>The SDK keeps a reference to the <code>defaultValue</code> object until it sends analytics events. Do not
+modify <code>defaultValue</code> after you call this method. If you modify it, the events contain the
+changed value.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
@@ -336,7 +347,7 @@ from LaunchDarkly.</p>
 <aside class="tsd-sources">
 <p>Inherited from LDClientImpl.jsonVariation</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3254</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3327</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="jsonvariationdetail"><span>json<wbr/>Variation<wbr/>Detail</span><a href="#jsonvariationdetail" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -351,6 +362,14 @@ capturing detailed event data for this flag.</p>
 an <code>unknown</code> type instead of <code>any</code>. <code>unknown</code> will require a cast before usage.</p>
 <p>For more information, see the <a href="https://docs.launchdarkly.com/sdk/features/evaluation-reasons#nodejs-server-side">SDK reference
 guide</a>.</p>
+<p>If the <code>value</code> property is an object or an array, it can be the same object that the SDK keeps
+in its flag data. The <code>reason</code> object can also be shared with other evaluations. Do not modify
+either object. A change to the value also changes the stored flag value, so later evaluations
+and analytics events use the changed value. If you must change the value, make a copy first,
+for example with <code>structuredClone</code>.</p>
+<p>The SDK keeps a reference to the <code>defaultValue</code> object until it sends analytics events. Do not
+modify <code>defaultValue</code> after you call this method. If you modify it, the events contain the
+changed value.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
@@ -371,7 +390,7 @@ the result (as an<a href="LDEvaluationDetailTyped.html" class="tsd-kind-interfac
 <aside class="tsd-sources">
 <p>Inherited from LDClientImpl.jsonVariationDetail</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3258</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3331</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="migrationvariation"><span>migration<wbr/>Variation</span><a href="#migrationvariation" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -401,7 +420,7 @@ from LaunchDarkly.</p>
 <aside class="tsd-sources">
 <p>Inherited from LDClientImpl.migrationVariation</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3260</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3333</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="numbervariation"><span>number<wbr/>Variation</span><a href="#numbervariation" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -429,7 +448,7 @@ from LaunchDarkly.</p>
 <aside class="tsd-sources">
 <p>Inherited from LDClientImpl.numberVariation</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3252</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3325</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="numbervariationdetail"><span>number<wbr/>Variation<wbr/>Detail</span><a href="#numbervariationdetail" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -444,6 +463,7 @@ capturing detailed event data for this flag.</p>
 indicate an error of the type <code>WRONG_KIND</code> in this case.</p>
 <p>For more information, see the <a href="https://docs.launchdarkly.com/sdk/features/evaluation-reasons#nodejs-server-side">SDK reference
 guide</a>.</p>
+<p>The <code>reason</code> object in the result can be shared with other evaluations. Do not modify it.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
@@ -464,7 +484,7 @@ from LaunchDarkly.</p>
 <aside class="tsd-sources">
 <p>Inherited from LDClientImpl.numberVariationDetail</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3256</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3329</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="securemodehash"><span>secure<wbr/>Mode<wbr/>Hash</span><a href="#securemodehash" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -485,7 +505,7 @@ from LaunchDarkly.</p>
 <aside class="tsd-sources">
 <p>Inherited from LDClientImpl.secureModeHash</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3262</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3335</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="stringvariation"><span>string<wbr/>Variation</span><a href="#stringvariation" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -513,7 +533,7 @@ from LaunchDarkly.</p>
 <aside class="tsd-sources">
 <p>Inherited from LDClientImpl.stringVariation</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3253</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3326</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="stringvariationdetail"><span>string<wbr/>Variation<wbr/>Detail</span><a href="#stringvariationdetail" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -528,6 +548,7 @@ capturing detailed event data for this flag.</p>
 indicate an error of the type <code>WRONG_KIND</code> in this case.</p>
 <p>For more information, see the <a href="https://docs.launchdarkly.com/sdk/features/evaluation-reasons#nodejs-server-side">SDK reference
 guide</a>.</p>
+<p>The <code>reason</code> object in the result can be shared with other evaluations. Do not modify it.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
@@ -548,7 +569,7 @@ from LaunchDarkly.</p>
 <aside class="tsd-sources">
 <p>Inherited from LDClientImpl.stringVariationDetail</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3257</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3330</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="track"><span>track</span><a href="#track" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -563,6 +584,8 @@ have metrics.</p>
 see <a href="#flush" class="tsd-kind-method">flush</a>.</p>
 <p>If the context is omitted or has no key, the client will log a warning and will not send an
 event.</p>
+<p>The SDK keeps a reference to the <code>data</code> object until it sends the event. Do not modify <code>data</code>
+after you call this method. If you modify it, the event contains the changed data.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
@@ -584,7 +607,7 @@ will also be returned as part of the custom event for Data Export.</p>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <p>Inherited from LDClientImpl.track</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3265</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3338</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="trackmigration"><span>track<wbr/>Migration</span><a href="#trackmigration" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -602,7 +625,7 @@ will also be returned as part of the custom event for Data Export.</p>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <p>Inherited from LDClientImpl.trackMigration</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3266</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3339</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="variation"><span>variation</span><a href="#variation" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -610,6 +633,13 @@ will also be returned as part of the custom event for Data Export.</p>
 <div class="tsd-signature tsd-anchor-link" id="variation-1"><span class="tsd-kind-call-signature">variation</span><span class="tsd-signature-symbol">(</span><br/>    <span class="tsd-kind-parameter">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">context</span><span class="tsd-signature-symbol">:</span> <a href="../types/LDContext.html" class="tsd-signature-type tsd-kind-type-alias">LDContext</a><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">defaultValue</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">any</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">callback</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">err</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">any</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">res</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">any</span><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">,</span><br/><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">any</span><span class="tsd-signature-symbol">&gt;</span><a href="#variation-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
 <div class="tsd-description">
 <div class="tsd-comment tsd-typography"><p>Determines the variation of a feature flag for a context.</p>
+<p>If the value is an object or an array, the SDK can return the same object that it keeps in its
+flag data. Do not modify this object. A change to it also changes the stored flag value, so
+later evaluations and analytics events use the changed value. If you must change the value,
+make a copy first, for example with <code>structuredClone</code>.</p>
+<p>The SDK keeps a reference to the <code>defaultValue</code> object until it sends analytics events. Do not
+modify <code>defaultValue</code> after you call this method. If you modify it, the events contain the
+changed value.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
@@ -634,7 +664,7 @@ the result value.</p>
 <aside class="tsd-sources">
 <p>Inherited from LDClientImpl.variation</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3247</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3320</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="variationdetail"><span>variation<wbr/>Detail</span><a href="#variationdetail" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -647,6 +677,14 @@ was calculated.</p>
 capturing detailed event data for this flag.</p>
 <p>For more information, see the <a href="https://docs.launchdarkly.com/sdk/features/evaluation-reasons#nodejs-server-side">SDK reference
 guide</a>.</p>
+<p>If the <code>value</code> property is an object or an array, it can be the same object that the SDK keeps
+in its flag data. The <code>reason</code> object can also be shared with other evaluations. Do not modify
+either object. A change to the value also changes the stored flag value, so later evaluations
+and analytics events use the changed value. If you must change the value, make a copy first,
+for example with <code>structuredClone</code>.</p>
+<p>The SDK keeps a reference to the <code>defaultValue</code> object until it sends analytics events. Do not
+modify <code>defaultValue</code> after you call this method. If you modify it, the events contain the
+changed value.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
@@ -671,7 +709,7 @@ the result (as an<a href="LDEvaluationDetail.html" class="tsd-kind-interface">LD
 <aside class="tsd-sources">
 <p>Inherited from LDClientImpl.variationDetail</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3248</li></ul></aside></div></li></ul></section>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3321</li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="waitforinitialization"><span>wait<wbr/>For<wbr/>Initialization</span><a href="#waitforinitialization" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -721,7 +759,7 @@ returned client object. It will be removed in a future version.</p>
 </div></div><aside class="tsd-sources">
 <p>Inherited from LDClientImpl.waitForInitialization</p>
 <ul>
-<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3237</li></ul></aside></div></li></ul></section></section></details></div>
+<li>Defined in packages/shared/sdk-server/dist/index.d.ts:3310</li></ul></aside></div></li></ul></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">
@@ -744,7 +782,7 @@ returned client object. It will be removed in a future version.</p>
 <details open class="tsd-accordion tsd-page-navigation-section"><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>Methods</summary>
 <div><a href="#addhook" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>add<wbr/>Hook</span></a><a href="#allflagsstate" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>all<wbr/>Flags<wbr/>State</span></a><a href="#boolvariation" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>bool<wbr/>Variation</span></a><a href="#boolvariationdetail" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>bool<wbr/>Variation<wbr/>Detail</span></a><a href="#close" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>close</span></a><a href="#flush" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>flush</span></a><a href="#identify" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>identify</span></a><a href="#initialized" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>initialized</span></a><a href="#isoffline" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>is<wbr/>Offline</span></a><a href="#jsonvariation" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>json<wbr/>Variation</span></a><a href="#jsonvariationdetail" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>json<wbr/>Variation<wbr/>Detail</span></a><a href="#migrationvariation" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>migration<wbr/>Variation</span></a><a href="#numbervariation" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>number<wbr/>Variation</span></a><a href="#numbervariationdetail" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>number<wbr/>Variation<wbr/>Detail</span></a><a href="#securemodehash" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>secure<wbr/>Mode<wbr/>Hash</span></a><a href="#stringvariation" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>string<wbr/>Variation</span></a><a href="#stringvariationdetail" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>string<wbr/>Variation<wbr/>Detail</span></a><a href="#track" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>track</span></a><a href="#trackmigration" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>track<wbr/>Migration</span></a><a href="#variation" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>variation</span></a><a href="#variationdetail" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>variation<wbr/>Detail</span></a><a href="#waitforinitialization" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>wait<wbr/>For<wbr/>Initialization</span></a></div></details></div></details></div>
 <div class="site-menu">
-<nav class="tsd-navigation"><a href="../index.html">@launchdarkly/js-server-sdk-common-edge - v2.7.4</a>
+<nav class="tsd-navigation"><a href="../index.html">@launchdarkly/js-server-sdk-common-edge - v2.7.5</a>
 <ul class="tsd-small-nested-navigation" id="tsd-nav-container">
 <li>Loading...</li></ul></nav></div></div></div><footer>
 <p class="tsd-generator">Generated using <a href="https://typedoc.org/" target="_blank">TypeDoc</a></p></footer>
