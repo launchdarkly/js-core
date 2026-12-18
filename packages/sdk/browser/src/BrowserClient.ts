@@ -80,7 +80,13 @@ class BrowserClientImpl extends LDClientImpl {
       : undefined;
     const platform =
       overridePlatform ??
-      new BrowserPlatform(logger, options, safeStorage, validatedBrowserOptions.eventSource);
+      new BrowserPlatform(
+        logger,
+        options,
+        safeStorage,
+        validatedBrowserOptions.eventSource,
+        validatedBrowserOptions.enableEventCompression,
+      );
     // The base options are in baseOptionsWithDefaults.
     const baseOptionsWithDefaults = filterToBaseOptionsWithDefaults({ ...options, logger });
     const { eventUrlTransformer } = validatedBrowserOptions;
@@ -143,6 +149,8 @@ class BrowserClientImpl extends LDClientImpl {
       diagnosticEventPath: `/events/diagnostic/${clientSideId}`,
       includeAuthorizationHeader: false,
       highTimeoutThreshold: 5,
+      eventCompressionV2: validatedBrowserOptions.enableEventCompression,
+      retryWithoutCompression: true,
       userAgentHeaderName: 'x-launchdarkly-user-agent',
       dataSystemDefaults: BROWSER_DATA_SYSTEM_DEFAULTS,
       trackEventModifier: (event: internal.InputCustomEvent) =>
