@@ -31,16 +31,28 @@ export function createSourceManager(
   let activeName: string | undefined;
   let closed = false;
 
+  function safeErrorMessage(error: unknown): string {
+    try {
+      if (error instanceof Error && typeof error.message === 'string') {
+        return error.message;
+      }
+      return String(error);
+    } catch {
+      return 'Unknown error';
+    }
+  }
+
   function closeActive(): void {
     // Detach before calling into source code. A throwing close() must not
     // leave the source installed, or the next selection repeats the throw.
     const toClose = active;
+    const name = activeName;
     active = undefined;
     activeName = undefined;
     try {
       toClose?.close();
-    } catch {
-      logger?.warn('Failed to close the active source.');
+    } catch (error) {
+      logger?.warn(`Failed to close source ${name ?? 'unknown'}: ${safeErrorMessage(error)}`);
     }
   }
 

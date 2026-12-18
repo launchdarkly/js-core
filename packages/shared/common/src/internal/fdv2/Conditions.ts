@@ -71,6 +71,10 @@ export interface ConditionConfig {
  * Callers pass monotonic timestamps to `inform`, `shouldFallback`, and
  * `shouldRecover`, so wall-clock changes do not affect condition timing.
  */
+function validTimeoutOrDefault(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
 export function createConditionTracker(
   startedAtMs: number,
   config: ConditionConfig = {},
@@ -78,9 +82,9 @@ export function createConditionTracker(
   const initFallbackTimeoutMs =
     config.initFallbackTimeoutMs === false
       ? undefined
-      : (config.initFallbackTimeoutMs ?? INIT_FALLBACK_TIMEOUT_MS);
-  const fallbackTimeoutMs = config.fallbackTimeoutMs ?? FALLBACK_TIMEOUT_MS;
-  const recoveryTimeoutMs = config.recoveryTimeoutMs ?? RECOVERY_TIMEOUT_MS;
+      : validTimeoutOrDefault(config.initFallbackTimeoutMs, INIT_FALLBACK_TIMEOUT_MS);
+  const fallbackTimeoutMs = validTimeoutOrDefault(config.fallbackTimeoutMs, FALLBACK_TIMEOUT_MS);
+  const recoveryTimeoutMs = validTimeoutOrDefault(config.recoveryTimeoutMs, RECOVERY_TIMEOUT_MS);
   const recoveryRequiresValid = config.recoveryRequiresValid ?? true;
   let interruptedSinceMs: number | undefined;
   let validSinceMs: number | undefined;
@@ -124,7 +128,8 @@ export function createConditionTracker(
           deadlines.push(recoveryStartedMs + recoveryTimeoutMs);
         }
       }
-      return deadlines.length > 0 ? Math.min(...deadlines) : undefined;
+      const finiteDeadlines = deadlines.filter((deadline) => Number.isFinite(deadline));
+      return finiteDeadlines.length > 0 ? Math.min(...finiteDeadlines) : undefined;
     },
 
     shouldFallback(nowMs: number, initialized: boolean, eligibleCount: number): boolean {

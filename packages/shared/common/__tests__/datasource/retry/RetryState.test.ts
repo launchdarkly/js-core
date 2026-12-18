@@ -389,6 +389,15 @@ it('applies a persistent server-directed base to later failures', () => {
   expect(state.nextDelay).toEqual(30000);
 });
 
+it('restarts the attempt sequence when a new persistent base arrives', () => {
+  const state = streamingState();
+  state.recordFailure('normal');
+  state.recordFailure('normal');
+  state.setServerDirectedBase(7000);
+  state.recordFailure('normal');
+  expect(state.nextDelay).toEqual(7000);
+});
+
 it('keeps a persistent server-directed base across a success', () => {
   const state = streamingState();
   state.setServerDirectedBase(7000);
@@ -455,11 +464,11 @@ it('remains at the ceiling without overflowing after very many failures', () => 
   expect(Number.isFinite(state.nextDelay)).toEqual(true);
 });
 
-it('floors a zero server-directed retry time at the safe streaming initial delay', () => {
+it('applies a zero server-directed retry time without a floor for streaming', () => {
   const state = streamingState();
   state.applyServerDirectedRetry(0);
   state.recordFailure('normal');
-  expect(state.nextDelay).toEqual(1000);
+  expect(state.nextDelay).toEqual(0);
 
   state.recordFailure('normal');
   expect(state.nextDelay).toEqual(2000);
