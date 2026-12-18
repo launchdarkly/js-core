@@ -11,6 +11,7 @@ import {
   httpErrorMessage,
   HttpErrorResponse,
   internal,
+  readErrorServerDirectedDelayMs,
   readServerDirectedDelayMs,
   LDFlagDeliveryFallbackError,
   LDHeaders,
@@ -175,8 +176,10 @@ export default class StreamingProcessorFDv2
     statusCallback: (status: subsystemCommon.DataSourceState, err?: any) => void,
   ) {
     const error = snapshotHttpError(err);
-    const serverDirectedDelay = readServerDirectedDelayMs(error.headers) ?? this._sseRetryDelayMs;
-    this._sseRetryDelayMs = undefined;
+    const serverDirectedDelay =
+      readServerDirectedDelayMs(error.headers) ??
+      readErrorServerDirectedDelayMs(err) ??
+      this._sseRetryDelayMs;
 
     // This short-term error remains until FDv2 adoption is sufficient.
     if (hasFallbackHeader(error.headers)) {
@@ -325,8 +328,9 @@ export default class StreamingProcessorFDv2
       nextRetryDelay: () => Math.max(1, this._retryState.nextDelay),
       setGoodSince: () => this._retryState.recordSuccess(),
       setBaseDelay: (baseDelayMs: number) => {
-        this._sseRetryDelayMs = baseDelayMs;
-        this._retryState.applyServerDirectedRetry(baseDelayMs);
+        if (typeof baseDelayMs === 'number' && Number.isFinite(baseDelayMs) && baseDelayMs >= 0) {
+          this._sseRetryDelayMs = baseDelayMs;
+        }
       },
     };
 
@@ -395,7 +399,6 @@ export default class StreamingProcessorFDv2
         }
 
         const serverDirectedDelay = this._orchestratorMode ? this._sseRetryDelayMs : undefined;
-        this._sseRetryDelayMs = undefined;
         if (serverDirectedDelay !== undefined) {
           this._retryState.applyServerDirectedRetry(serverDirectedDelay);
         }

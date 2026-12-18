@@ -795,21 +795,54 @@ describe('given a polling processor with a short poll duration', () => {
   });
 
   it('keeps a typed polling error kind and directed delay without headers', async () => {
-    const error = new LDPollingError(
-      DataSourceErrorKind.InvalidData,
-      'bad data',
-      undefined,
-      true,
-      12000,
-    );
-    requestor.requestAllData = jest.fn((cb) => cb(error, undefined, undefined));
+    jest.useFakeTimers();
+    try {
+      const error = new LDPollingError(
+        DataSourceErrorKind.InvalidData,
+        'bad data',
+        undefined,
+        true,
+        12000,
+      );
+      requestor.requestAllData = jest.fn((cb) => cb(error, undefined, undefined));
+
+      const pending = processor.next();
+      await expect(pending).resolves.toMatchObject({
+        state: 'interrupted',
+        failureClass: 'normal',
+        errorInfo: {
+          kind: DataSourceErrorKind.InvalidData,
+          message: 'bad data',
+        },
+        serverDirectedDelay: 12000,
+      });
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(11999);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(1);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+    } finally {
+      processor.close();
+      jest.useRealTimers();
+    }
+  });
+
+  it('uses a header delay when a typed polling error delay accessor throws', async () => {
+    const error = new LDPollingError(DataSourceErrorKind.ErrorResponse, 'server error', 503, true);
+    Object.defineProperty(error, 'serverDirectedDelay', {
+      get() {
+        throw new Error('hostile delay');
+      },
+    });
+    requestor.requestAllData = jest.fn((cb) => cb(error, undefined, { 'retry-after': '12' }));
 
     await expect(processor.next()).resolves.toMatchObject({
       state: 'interrupted',
       failureClass: 'normal',
       errorInfo: {
-        kind: DataSourceErrorKind.InvalidData,
-        message: 'bad data',
+        kind: DataSourceErrorKind.ErrorResponse,
+        message: 'server error',
+        statusCode: 503,
       },
       serverDirectedDelay: 12000,
     });

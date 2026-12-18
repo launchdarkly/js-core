@@ -127,12 +127,10 @@ export interface RetryState {
    * Applies a server-directed retry time to the next recorded failure.
    *
    * The next failure uses the greater of this value and the operating cadence,
-   * without jitter or a regime ceiling. A zero value uses the safe floor of the
-   * normal initial delay and the operating cadence. Applying the value does not
-   * change attempts, failure classification, regime bounds, or reset progress.
-   * The value clears once a failure consumes it. Non-finite or negative values
-   * are ignored; callers validate and cap accepted values at their point of
-   * entry.
+   * without jitter or a regime ceiling. Applying the value does not change
+   * attempts, failure classification, regime bounds, or reset progress. The
+   * value clears once a failure consumes it. Non-finite or negative values are
+   * ignored; callers validate and cap accepted values at their point of entry.
    */
   applyServerDirectedRetry(delayMs: number): void;
 
@@ -141,9 +139,10 @@ export interface RetryState {
    *
    * Later failures compute their backoff from this base instead of the normal
    * initial delay. The delay still uses the active regime ceiling, jitter, and
-   * the operating cadence floor. The value stays in effect until it is replaced
-   * or reset. Setting the base does not change attempts, failure classification,
-   * regime bounds, or reset progress. Non-finite or negative values are ignored;
+   * the operating cadence floor. A new base restarts the attempt sequence, so
+   * the next failure uses the base itself. The value stays in effect across
+   * resets until it is replaced. Setting the base does not change failure
+   * classification or regime bounds. Non-finite or negative values are ignored;
    * callers validate and cap accepted values at their point of entry.
    */
   setServerDirectedBase(delayMs: number): void;
@@ -213,10 +212,7 @@ export function createRetryState(config: RetryStateConfig): RetryState {
       nextDelayMs = Math.max(target - jitter, operatingCadenceMs);
 
       if (directedDelayMs !== undefined) {
-        nextDelayMs =
-          directedDelayMs === 0
-            ? Math.max(normalInitialDelayMs, operatingCadenceMs)
-            : Math.max(directedDelayMs, operatingCadenceMs);
+        nextDelayMs = Math.max(directedDelayMs, operatingCadenceMs);
       }
     },
 
@@ -244,6 +240,7 @@ export function createRetryState(config: RetryStateConfig): RetryState {
         return;
       }
       serverDirectedBaseMs = delayMs;
+      attempts = 0;
     },
   };
 }

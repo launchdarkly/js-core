@@ -1,4 +1,4 @@
-import { internal } from '@launchdarkly/js-sdk-common';
+import { internal, type ChangeSetResult } from '@launchdarkly/js-sdk-common';
 
 import { createFDv2DataSource } from '../../../src/datasource/fdv2/FDv2DataSource';
 import {
@@ -21,7 +21,7 @@ type Synchronizer = internal.Synchronizer;
 function changeSet(
   payload: internal.Payload,
   fallback: internal.FallbackDirective,
-): internal.ChangeSetResult {
+): ChangeSetResult {
   return internal.changeSet(payload, undefined, fallback);
 }
 

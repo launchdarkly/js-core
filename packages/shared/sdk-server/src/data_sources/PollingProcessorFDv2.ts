@@ -104,7 +104,9 @@ export default class PollingProcessorFDv2
       }
 
       const fallbackTtlMs = fallbackToFDv1 ? readFallbackTtlMs(headers) : undefined;
-      const serverDirectedDelay = readServerDirectedDelayMs(headers);
+      const headerDelay = readServerDirectedDelayMs(headers);
+      const pollingError = err ? asPollingError(err, headerDelay) : undefined;
+      const serverDirectedDelay = pollingError?.serverDirectedDelay ?? headerDelay;
       const error = err ? snapshotHttpError(err) : undefined;
       const fallbackError = isFallbackError(err);
       let pollFailed = false;
@@ -166,18 +168,7 @@ export default class PollingProcessorFDv2
         // The callback path omits error detail because it retries on its own schedule.
         // The orchestrator path includes detail for classification and directed delays.
         if (this._orchestratorMode) {
-          const pollingError = asPollingError(err);
-          const reportedError =
-            serverDirectedDelay !== undefined && pollingError.serverDirectedDelay === undefined
-              ? new LDPollingError(
-                  pollingError.kind,
-                  pollingError.message,
-                  pollingError.status,
-                  pollingError.recoverable,
-                  serverDirectedDelay,
-                )
-              : pollingError;
-          statusCallback(subsystemCommon.DataSourceState.Interrupted, reportedError);
+          statusCallback(subsystemCommon.DataSourceState.Interrupted, pollingError);
         } else {
           statusCallback(subsystemCommon.DataSourceState.Interrupted);
         }

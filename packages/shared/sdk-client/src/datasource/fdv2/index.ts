@@ -9,10 +9,12 @@ export { createCacheInitializerFactory } from './CacheInitializer';
 export type { FDv2PollResponse, FDv2Requestor } from './FDv2Requestor';
 export { makeFDv2Requestor } from './FDv2Requestor';
 
-export type ChangeSetResult = internal.ChangeSetResult;
-export type FDv2SourceResult = internal.FDv2SourceResult;
-export type SourceState = internal.SourceState;
-export type StatusResult = internal.StatusResult;
+export type {
+  ChangeSetResult,
+  FDv2SourceResult,
+  SourceState,
+  StatusResult,
+} from '@launchdarkly/js-sdk-common';
 export type Initializer = internal.Initializer;
 export type Synchronizer = internal.Synchronizer;
 

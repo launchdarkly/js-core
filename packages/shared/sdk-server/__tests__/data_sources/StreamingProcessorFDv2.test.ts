@@ -1652,19 +1652,52 @@ describe('given a stream processor with mock event source', () => {
   });
 
   it('drops an SSE retry value once a healthy payload establishes the connection', async () => {
-    useOrchestratorProcessor();
-    const first = streamingProcessor.next();
-    mockEventSource.options.retryDelayStrategy.setBaseDelay(7000);
-    simulateEvents();
-    await expect(first).resolves.toMatchObject({ type: 'changeSet' });
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      useOrchestratorProcessor();
+      const first = streamingProcessor.next();
+      mockEventSource.options.retryDelayStrategy.setBaseDelay(7000);
+      simulateEvents();
+      await expect(first).resolves.toMatchObject({ type: 'changeSet' });
 
-    const second = streamingProcessor.next();
-    simulateError({ status: 503, message: 'unavailable' });
-    const result = await second;
+      const second = streamingProcessor.next();
+      simulateError({ status: 503, message: 'unavailable' });
+      const result = await second;
 
-    expect(result).toMatchObject({ state: 'interrupted' });
-    expect(result).not.toHaveProperty('serverDirectedDelay');
-    streamingProcessor.close();
+      expect(result).toMatchObject({ state: 'interrupted' });
+      expect(result).not.toHaveProperty('serverDirectedDelay');
+      expect(mockEventSource.options.retryDelayStrategy.nextRetryDelay(0)).toBe(1000);
+    } finally {
+      streamingProcessor.close();
+      random.mockRestore();
+    }
+  });
+
+  it('keeps an SSE retry value across failed reconnects', async () => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      useOrchestratorProcessor();
+      const first = streamingProcessor.next();
+      mockEventSource.options.retryDelayStrategy.setBaseDelay(7000);
+
+      simulateError({ status: 503, message: 'unavailable' });
+      await expect(first).resolves.toMatchObject({
+        state: 'interrupted',
+        serverDirectedDelay: 7000,
+      });
+      expect(mockEventSource.options.retryDelayStrategy.nextRetryDelay(0)).toBe(7000);
+
+      const second = streamingProcessor.next();
+      simulateError({ status: 503, message: 'unavailable' });
+      await expect(second).resolves.toMatchObject({
+        state: 'interrupted',
+        serverDirectedDelay: 7000,
+      });
+      expect(mockEventSource.options.retryDelayStrategy.nextRetryDelay(0)).toBe(7000);
+    } finally {
+      streamingProcessor.close();
+      random.mockRestore();
+    }
   });
 
   it('reports an SSE retry value on a parse failure and uses it for reconnect', async () => {
@@ -1716,26 +1749,83 @@ describe('given a stream processor with mock event source', () => {
   });
 
   it('keeps a typed streaming error status and directed delay without headers', async () => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      useOrchestratorProcessor();
+      const pending = streamingProcessor.next();
+      const error = new LDStreamingError(
+        DataSourceErrorKind.ErrorResponse,
+        'server error',
+        503,
+        true,
+        12000,
+      );
+
+      expect(() => simulateError(error as any)).not.toThrow();
+      await expect(pending).resolves.toMatchObject({
+        state: 'interrupted',
+        failureClass: 'normal',
+        errorInfo: {
+          kind: DataSourceErrorKind.ErrorResponse,
+          message: 'server error',
+          statusCode: 503,
+        },
+        serverDirectedDelay: 12000,
+      });
+      expect(mockEventSource.options.retryDelayStrategy.nextRetryDelay(0)).toBe(12000);
+    } finally {
+      streamingProcessor.close();
+      random.mockRestore();
+    }
+  });
+
+  it('forwards a header Retry-After on a typed streaming error', async () => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      useOrchestratorProcessor();
+      const pending = streamingProcessor.next();
+      const error = new LDStreamingError(
+        DataSourceErrorKind.ErrorResponse,
+        'server error',
+        503,
+        true,
+      );
+      Object.defineProperty(error, 'headers', {
+        value: { 'retry-after': '12' },
+      });
+
+      simulateError(error as any);
+      await expect(pending).resolves.toMatchObject({
+        state: 'interrupted',
+        failureClass: 'normal',
+        serverDirectedDelay: 12000,
+      });
+      expect(mockEventSource.options.retryDelayStrategy.nextRetryDelay(0)).toBe(12000);
+    } finally {
+      streamingProcessor.close();
+      random.mockRestore();
+    }
+  });
+
+  it('stops retrying after a typed streaming 401 error', async () => {
     useOrchestratorProcessor();
     const pending = streamingProcessor.next();
     const error = new LDStreamingError(
       DataSourceErrorKind.ErrorResponse,
-      'server error',
-      503,
-      true,
-      12000,
+      'invalid key',
+      401,
+      false,
     );
 
-    expect(() => simulateError(error as any)).not.toThrow();
+    const willRetry = simulateError(error as any);
+    expect(willRetry).toBe(false);
     await expect(pending).resolves.toMatchObject({
-      state: 'interrupted',
-      failureClass: 'normal',
-      errorInfo: {
+      state: 'terminal_error',
+      failureClass: 'unexpected',
+      errorInfo: expect.objectContaining({
         kind: DataSourceErrorKind.ErrorResponse,
-        message: 'server error',
-        statusCode: 503,
-      },
-      serverDirectedDelay: 12000,
+        statusCode: 401,
+      }),
     });
     streamingProcessor.close();
   });

@@ -147,3 +147,26 @@ it('withholds valid-based recovery until a valid result starts the interval', ()
   tracker.inform(valid(), 200);
   expect(tracker.nextDeadlineMs(true, 2, true)).toBe(500);
 });
+
+it.each([Number.NaN, Number.POSITIVE_INFINITY, -1])(
+  'uses the default timeouts for the invalid override %p',
+  (value) => {
+    const tracker = createConditionTracker(0, {
+      initFallbackTimeoutMs: value,
+      fallbackTimeoutMs: value,
+      recoveryTimeoutMs: value,
+    });
+    tracker.inform(interrupted(undefined, noFallback), 0);
+
+    expect(tracker.nextDeadlineMs(false, 2, true)).toEqual(10000);
+    expect(tracker.shouldFallback(120000, true, 2)).toBe(true);
+    expect(tracker.shouldRecover(300000, true)).toBe(false);
+  },
+);
+
+it('returns no deadline when the monotonic start time is not finite', () => {
+  const tracker = createConditionTracker(Number.NaN, { recoveryRequiresValid: false });
+  tracker.inform(interrupted(undefined, noFallback), Number.NaN);
+
+  expect(tracker.nextDeadlineMs(false, 2, true)).toBeUndefined();
+});
