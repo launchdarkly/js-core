@@ -1699,6 +1699,31 @@ describe('given a stream processor with mock event source', () => {
     streamingProcessor.close();
   });
 
+  it('keeps a typed streaming error status and directed delay without headers', async () => {
+    useOrchestratorProcessor();
+    const pending = streamingProcessor.next();
+    const error = new LDStreamingError(
+      DataSourceErrorKind.ErrorResponse,
+      'server error',
+      503,
+      true,
+      12000,
+    );
+
+    expect(() => simulateError(error as any)).not.toThrow();
+    await expect(pending).resolves.toMatchObject({
+      state: 'interrupted',
+      failureClass: 'normal',
+      errorInfo: {
+        kind: DataSourceErrorKind.ErrorResponse,
+        message: 'server error',
+        statusCode: 503,
+      },
+      serverDirectedDelay: 12000,
+    });
+    streamingProcessor.close();
+  });
+
   it('forwards Retry-After on a terminal streaming failure', async () => {
     streamingProcessor.close();
     streamingProcessor = new StreamingProcessorFDv2(

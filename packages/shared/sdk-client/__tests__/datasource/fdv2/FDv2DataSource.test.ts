@@ -1209,6 +1209,7 @@ it('keeps a single subscription on the pending read across condition ticks', asy
   try {
     const dataCallback = jest.fn();
     const statusManager = makeStatusManager();
+    const logger = makeLogger();
 
     // Repeated races against the orchestrator's derived wrapper would stack a
     // new reaction on the pending read per tick, so both links of the
@@ -1231,15 +1232,23 @@ it('keeps a single subscription on the pending read across condition ticks', asy
       return wrapper;
     }) as typeof stalled.then;
 
-    const next = jest.fn(() => stalled);
+    const next = jest
+      .fn<Promise<FDv2SourceResult>, []>()
+      .mockResolvedValueOnce(interrupted(makeErrorInfo(), { fdv1Fallback: false }))
+      .mockReturnValue(stalled);
     const sync: Synchronizer = {
       next,
       close() {
         resolveStalled?.(shutdown());
       },
     };
+    const fallback: Synchronizer = {
+      next: jest.fn(() => new Promise<FDv2SourceResult>(() => {})),
+      close: jest.fn(),
+    };
     const slots: internal.SynchronizerSlot[] = [
       internal.createSynchronizerSlot({ create: () => sync }),
+      internal.createSynchronizerSlot({ create: () => fallback }),
     ];
 
     ds = createFDv2DataSource({
@@ -1248,12 +1257,17 @@ it('keeps a single subscription on the pending read across condition ticks', asy
       dataCallback,
       statusManager,
       selectorGetter: noSelector,
+      fallbackTimeoutMs: 1000,
+      logger,
     });
 
     ds.start().catch(() => undefined);
-    await jest.advanceTimersByTimeAsync(30000);
+    await jest.advanceTimersByTimeAsync(1000);
 
-    expect(next).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Fallback condition fired, moving to next synchronizer.',
+    );
+    expect(next).toHaveBeenCalledTimes(2);
     expect(readSubscriptions + wrapperSubscriptions).toBe(1);
   } finally {
     ds?.close();
@@ -1757,4 +1771,51 @@ it('logs a direct synchronizer read rejection after initialization', async () =>
 
   expect(logger.error).toHaveBeenCalledWith('Orchestration error: Error: read failed');
   ds.close();
+});
+
+it('logs a direct synchronizer read rejection after a condition-driven fallback', async () => {
+  jest.useFakeTimers();
+  const logger = makeLogger();
+  let resolveLogged: (() => void) | undefined;
+  const logged = new Promise<void>((resolve) => {
+    resolveLogged = resolve;
+  });
+  logger.error.mockImplementation(() => resolveLogged?.());
+  const payload = makePayload({ state: 'selector' });
+  const primary: Synchronizer = {
+    next: jest
+      .fn<Promise<FDv2SourceResult>, []>()
+      .mockResolvedValueOnce(changeSet(payload, { fdv1Fallback: false }))
+      .mockResolvedValueOnce(interrupted(makeErrorInfo(), { fdv1Fallback: false }))
+      .mockReturnValue(new Promise<FDv2SourceResult>(() => {})),
+    close: jest.fn(),
+  };
+  const fallback: Synchronizer = {
+    next: jest.fn().mockRejectedValue(new Error('fallback read failed')),
+    close: jest.fn(),
+  };
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [
+      internal.createSynchronizerSlot({ create: () => primary }),
+      internal.createSynchronizerSlot({ create: () => fallback }),
+    ],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    fallbackTimeoutMs: 1000,
+    logger,
+  });
+
+  try {
+    const starting = ds.start();
+    await starting;
+    await jest.advanceTimersByTimeAsync(1000);
+    await logged;
+
+    expect(logger.error).toHaveBeenCalledWith('Orchestration error: Error: fallback read failed');
+  } finally {
+    ds.close();
+    jest.useRealTimers();
+  }
 });
