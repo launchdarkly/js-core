@@ -11,6 +11,7 @@ import {
   httpErrorMessage,
   HttpErrorResponse,
   internal,
+  readServerDirectedDelayMs,
   LDFlagDeliveryFallbackError,
   LDHeaders,
   LDLogger,
@@ -85,7 +86,8 @@ export default class StreamingProcessorFDv2
   private readonly _logger?: LDLogger;
   private _retryState: RetryState;
 
-  // The latest SSE retry value remains pending until a failure consumes it.
+  // The latest SSE retry value remains pending until a failure consumes it or
+  // a healthy payload establishes the connection.
   private _sseRetryDelayMs?: number;
 
   // The configured reconnect delay in milliseconds, substituted with the
@@ -173,8 +175,7 @@ export default class StreamingProcessorFDv2
     statusCallback: (status: subsystemCommon.DataSourceState, err?: any) => void,
   ) {
     const error = snapshotHttpError(err);
-    const serverDirectedDelay =
-      internal.readServerDirectedDelayMs(error.headers) ?? this._sseRetryDelayMs;
+    const serverDirectedDelay = readServerDirectedDelayMs(error.headers) ?? this._sseRetryDelayMs;
     this._sseRetryDelayMs = undefined;
 
     // This short-term error remains until FDv2 adoption is sufficient.
@@ -476,6 +477,7 @@ export default class StreamingProcessorFDv2
         return;
       }
       this._logConnectionResult(true);
+      this._sseRetryDelayMs = undefined;
 
       // The server may signal FDv1 fallback alongside a valid streaming payload via the
       // response headers on the initial connection. Attach a fallbackToFDv1 marker to the

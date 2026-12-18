@@ -1,7 +1,7 @@
 import { internal } from '@launchdarkly/js-sdk-common';
 
-export type { AsyncQueue } from './AsyncQueue';
-export { createAsyncQueue } from './AsyncQueue';
+export type AsyncQueue<T> = internal.AsyncQueue<T>;
+export const { createAsyncQueue } = internal;
 
 export type { CacheInitializerConfig } from './CacheInitializer';
 export { createCacheInitializerFactory } from './CacheInitializer';

@@ -1,4 +1,6 @@
-import { createAsyncQueue } from '../../../src/datasource/fdv2/AsyncQueue';
+import { internal } from '@launchdarkly/js-sdk-common';
+
+const { createAsyncQueue } = internal;
 
 it('returns a previously buffered item on take', async () => {
   const queue = createAsyncQueue<string>();

@@ -8,10 +8,10 @@ import {
 
 import { Flags } from '../../types';
 import { LDRequestError, Requestor } from '../Requestor';
-import { createAsyncQueue } from './AsyncQueue';
 
 const {
   changeSet,
+  createAsyncQueue,
   errorInfoFromHttpError,
   errorInfoFromInvalidData,
   errorInfoFromNetworkError,
