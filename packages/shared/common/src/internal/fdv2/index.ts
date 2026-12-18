@@ -69,10 +69,13 @@ import type { SourceManager } from './SourceManager';
 import type { Synchronizer, SynchronizerFactory } from './Synchronizer';
 import { createSynchronizerSlot } from './SynchronizerSlot';
 import type { SynchronizerSlot, SynchronizerSlotState } from './SynchronizerSlot';
+import { createCancelableDelay } from './timers';
+import type { CancelableDelay } from './timers';
 
 export {
   changeSet,
   createAsyncQueue,
+  createCancelableDelay,
   createConditionTracker,
   createFDv2RecoveryTimer,
   createProtocolHandler,
@@ -111,6 +114,7 @@ export { monotonicNow } from '../../utils/time';
 
 export type {
   AsyncQueue,
+  CancelableDelay,
   ChangeSetMetadata,
   ChangeSetResult,
   ConditionConfig,

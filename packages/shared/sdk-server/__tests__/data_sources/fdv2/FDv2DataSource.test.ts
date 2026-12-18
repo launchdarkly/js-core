@@ -4,7 +4,15 @@ import type { LDLogger } from '@launchdarkly/js-sdk-common';
 import { createFDv2DataSource } from '../../../src/data_sources/fdv2/FDv2DataSource';
 import waitFor from '../../waitFor';
 
-const { changeSet, errorInfoFromUnknown, goodbye, interrupted, shutdown, terminalError } = internal;
+const {
+  changeSet,
+  errorInfoFromHttpError,
+  errorInfoFromUnknown,
+  goodbye,
+  interrupted,
+  shutdown,
+  valid,
+} = internal;
 type FDv2SourceResult = internal.FDv2SourceResult;
 type InitializerFactory = internal.InitializerFactory;
 type SynchronizerFactory = internal.SynchronizerFactory;
@@ -1080,7 +1088,7 @@ it('blocks a terminal source and closes when every source is exhausted', async (
     create: () => ({
       next: jest
         .fn()
-        .mockResolvedValue(terminalError(errorInfoFromUnknown('rejected'), noFallback)),
+        .mockResolvedValue(shutdown(errorInfoFromUnknown('rejected'), noFallback, 'unexpected')),
       close: jest.fn(),
     }),
   };
@@ -2098,7 +2106,9 @@ it('reports a terminal initializer failure to onSourceError and continues', asyn
   const initializer: InitializerFactory = {
     name: 'cache',
     create: () => ({
-      run: jest.fn().mockResolvedValue(terminalError(errorInfoFromUnknown('rejected'), noFallback)),
+      run: jest
+        .fn()
+        .mockResolvedValue(shutdown(errorInfoFromUnknown('rejected'), noFallback, 'unexpected')),
       close: jest.fn(),
     }),
   };
