@@ -8,6 +8,13 @@ All notable changes to `@launchdarkly/js-server-sdk-common` will be documented i
   * dependencies
     * @launchdarkly/js-sdk-common bumped from 2.3.0 to 2.3.1
 
+## [2.28.1](https://github.com/launchdarkly/js-core/compare/js-server-sdk-common-v2.28.0...js-server-sdk-common-v2.28.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* update semver dependency to ^7.8.6 ([#2306](https://github.com/launchdarkly/js-core/issues/2306)) ([51a6e89](https://github.com/launchdarkly/js-core/commit/51a6e896d554915d391572fb94cd872cd279898d))
+
 ## [2.28.0](https://github.com/launchdarkly/js-core/compare/js-server-sdk-common-v2.27.1...js-server-sdk-common-v2.28.0) (2026-12-17)
 
 

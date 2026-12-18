@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.0.28](https://github.com/launchdarkly/js-core/compare/server-sdk-ai-v2.0.27...server-sdk-ai-v2.0.28) (2026-12-18)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @launchdarkly/js-server-sdk-common bumped from 2.28.0 to 2.28.1
+  * peerDependencies
+    * @launchdarkly/js-server-sdk-common bumped from ^2.0.0 to ^2.28.1
+
 ## [2.0.27](https://github.com/launchdarkly/js-core/compare/server-sdk-ai-v2.0.26...server-sdk-ai-v2.0.27) (2026-12-17)
 
 
