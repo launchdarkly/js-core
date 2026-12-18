@@ -702,6 +702,20 @@ describe('given a stream processor', () => {
         random.mockRestore();
       }
     });
+
+    it('restarts the backoff sequence when a new SSE base arrives after failures', () => {
+      const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+      try {
+        const strategy = startAndGetStrategy();
+        simulateError({ status: 500, message: 'transient' });
+        simulateError({ status: 500, message: 'transient again' });
+        strategy.setBaseDelay(2500);
+        simulateError({ status: 500, message: 'transient after base' });
+        expect(strategy.nextRetryDelay(Date.now())).toEqual(2500);
+      } finally {
+        random.mockRestore();
+      }
+    });
   });
 
   it('it uses ping stream and polling when use REPORT and eventsource lacks custom method support', async () => {

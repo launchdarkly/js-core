@@ -254,10 +254,9 @@ it('detaches the active source before a throwing close', () => {
   );
   manager.getNextSynchronizer();
 
-  // The transition logs the faulty close and continues to the next source.
   expect(() => manager.getNextSynchronizer()).not.toThrow();
   expect(manager.currentName).toBe('fallback');
-  expect(logger.warn).toHaveBeenCalledWith('Failed to close the active source.');
+  expect(logger.warn).toHaveBeenCalledWith('Failed to close source throwing: close failed');
   manager.close();
 });
 
@@ -298,7 +297,7 @@ it('applies the FDv1 slot state before a throwing active close', () => {
   expect(manager.getNextSynchronizer()).toBeDefined();
   expect(manager.currentName).toBe('fdv1');
   expect(manager.isCurrentFDv1Fallback).toBe(true);
-  expect(logger.warn).toHaveBeenCalledWith('Failed to close the active source.');
+  expect(logger.warn).toHaveBeenCalledWith('Failed to close source primary: close failed');
   manager.close();
 });
 
@@ -331,7 +330,7 @@ it('clears the active reference even when close throws during shutdown', () => {
   expect(() => manager.close()).not.toThrow();
   expect(throwingClose).toHaveBeenCalledTimes(1);
   expect(manager.currentName).toBeUndefined();
-  expect(logger.warn).toHaveBeenCalledWith('Failed to close the active source.');
+  expect(logger.warn).toHaveBeenCalledWith('Failed to close source primary: close failed');
 });
 
 it('handles empty source lists', () => {

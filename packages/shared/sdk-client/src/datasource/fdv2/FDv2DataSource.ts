@@ -1,4 +1,9 @@
-import { internal, LDLogger, monotonicNow } from '@launchdarkly/js-sdk-common';
+import {
+  internal,
+  LDLogger,
+  monotonicNow,
+  type ChangeSetResult,
+} from '@launchdarkly/js-sdk-common';
 
 import { DataSourceStatusManager } from '../DataSourceStatusManager';
 
@@ -9,7 +14,6 @@ const {
   createConditionTracker,
   createSourceManager,
 } = internal;
-type ChangeSetResult = internal.ChangeSetResult;
 type FDv2SourceResult = internal.FDv2SourceResult;
 type StatusResult = internal.StatusResult;
 
@@ -299,10 +303,13 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           sourceManager.eligibleCount,
           sourceManager.hasMorePreferredEligible(),
         );
-        if (deadline === undefined) {
+        if (deadline === undefined || !Number.isFinite(deadline)) {
           return;
         }
         const delay = Math.min(Math.max(deadline - monotonicNow(), 0), MAX_TIMER_DELAY_MS);
+        if (!Number.isFinite(delay)) {
+          return;
+        }
         conditionTimer = setTimeout(() => {
           conditionTimer = undefined;
           events.put({ type: 'tick' });
