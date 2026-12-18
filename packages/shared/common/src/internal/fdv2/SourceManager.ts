@@ -2,8 +2,7 @@ import type { LDLogger } from '../../api';
 import type { Initializer, InitializerFactory } from './Initializer';
 import { failoverDelayMs, parkDelayMs } from './Retry';
 import { MAX_SERVER_DIRECTED_DELAY_MS } from './serverDirectedDelay';
-import type { Synchronizer } from './Synchronizer';
-import type { SynchronizerFactory } from './Synchronizer';
+import type { Synchronizer, SynchronizerFactory } from './Synchronizer';
 import type { SynchronizerSlot } from './SynchronizerSlot';
 
 export interface SourceManagerOptions {

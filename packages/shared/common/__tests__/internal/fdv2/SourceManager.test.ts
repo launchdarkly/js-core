@@ -1,8 +1,8 @@
 import { shutdown } from '../../../src/internal/fdv2/FDv2SourceResult';
 import type { InitializerFactory } from '../../../src/internal/fdv2/Initializer';
 import { createSourceManager } from '../../../src/internal/fdv2/SourceManager';
-import { createSynchronizerSlot } from '../../../src/internal/fdv2/SynchronizerSlot';
 import type { SynchronizerFactory } from '../../../src/internal/fdv2/Synchronizer';
+import { createSynchronizerSlot } from '../../../src/internal/fdv2/SynchronizerSlot';
 
 function initializerFactory(name: string): InitializerFactory {
   return {
@@ -503,12 +503,10 @@ it('ignores a non-finite operating cadence', () => {
     ...synchronizerFactory('primary'),
     operatingCadenceMs: Number.NaN,
   };
-  const manager = createSourceManager(
-    [],
-    [createSynchronizerSlot(nanFactory)],
-    () => undefined,
-    { now: () => 0, random: () => 0 },
-  );
+  const manager = createSourceManager([], [createSynchronizerSlot(nanFactory)], () => undefined, {
+    now: () => 0,
+    random: () => 0,
+  });
   manager.getNextSynchronizer();
   expect(manager.parkCurrentSynchronizer()).toBe(300000);
   manager.close();
