@@ -165,7 +165,7 @@ export default class PollingProcessorFDv2
         // The callback path omits error detail because it retries on its own schedule.
         // The orchestrator path includes detail for classification and directed delays.
         if (this._orchestratorMode) {
-          const pollingError = asPollingError(error);
+          const pollingError = asPollingError(err);
           const reportedError =
             serverDirectedDelay !== undefined && pollingError.serverDirectedDelay === undefined
               ? new LDPollingError(

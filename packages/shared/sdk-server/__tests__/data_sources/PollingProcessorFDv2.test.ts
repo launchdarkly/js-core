@@ -793,6 +793,28 @@ describe('given a polling processor with a short poll duration', () => {
     });
     processor.close();
   });
+
+  it('keeps a typed polling error kind and directed delay without headers', async () => {
+    const error = new LDPollingError(
+      DataSourceErrorKind.InvalidData,
+      'bad data',
+      undefined,
+      true,
+      12000,
+    );
+    requestor.requestAllData = jest.fn((cb) => cb(error, undefined, undefined));
+
+    await expect(processor.next()).resolves.toMatchObject({
+      state: 'interrupted',
+      failureClass: 'normal',
+      errorInfo: {
+        kind: DataSourceErrorKind.InvalidData,
+        message: 'bad data',
+      },
+      serverDirectedDelay: 12000,
+    });
+    processor.close();
+  });
 });
 
 describe('given a polling synchronizer in a composite data source', () => {
