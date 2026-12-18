@@ -45,6 +45,9 @@ export class CompositeDataSource implements DataSource {
   // endpoint were to echo `x-ld-fd-fallback`) are ignored so the data source does not
   // loop replacing its synchronizer list with itself.
   private _fdv1FallbackEngaged: boolean = false;
+  // The FDv1 fallback replaces the FDv2 synchronizers. With no FDv2 synchronizer configured,
+  // there is nothing to replace, so the directive does not engage the fallback.
+  private readonly _hasFDv2Synchronizers: boolean;
 
   private _stopped: boolean = true;
   private _externalTransitionPromise: Promise<TransitionRequest>;
@@ -85,6 +88,7 @@ export class CompositeDataSource implements DataSource {
     this._initFactories = new DataSourceList(false, initializers);
     this._syncFactories = new DataSourceList(true, synchronizers);
     this._fdv1Synchronizers = new DataSourceList(true, fdv1Synchronizers);
+    this._hasFDv2Synchronizers = synchronizers.length > 0;
   }
 
   get initializing(): boolean {
@@ -156,7 +160,7 @@ export class CompositeDataSource implements DataSource {
               // The FDv1 fallback directive can ride along on the same data callback that
               // delivers a payload, so the swap to FDv1 is atomic with payload application.
               // Once engaged, the directive is one-way -- subsequent signals are ignored.
-              if (data?.fallbackToFDv1 && !this._fdv1FallbackEngaged) {
+              if (data?.fallbackToFDv1 && this._shouldEngageFDv1Fallback()) {
                 callbackHandler.disable();
                 engageFDv1Fallback(DataSourceState.Interrupted, undefined);
                 return;
@@ -188,7 +192,10 @@ export class CompositeDataSource implements DataSource {
                 // Status-callback path for the FDv1 Fallback Directive (used when the
                 // server-directed signal arrives without an accompanying payload, e.g. on
                 // an HTTP error or a malformed body).
-                if (err instanceof LDFlagDeliveryFallbackError && !this._fdv1FallbackEngaged) {
+                if (
+                  err instanceof LDFlagDeliveryFallbackError &&
+                  this._shouldEngageFDv1Fallback()
+                ) {
                   engageFDv1Fallback(state, err);
                   return;
                 }
@@ -298,6 +305,24 @@ export class CompositeDataSource implements DataSource {
     this._cancelTokens.forEach((cancel) => cancel());
     this._cancelTokens = [];
     this._externalTransitionResolve?.({ transition: 'stop' });
+  }
+
+  /**
+   * Returns true when an FDv1 Fallback Directive engages the FDv1 fallback. The directive
+   * engages one time only. It does not engage when no FDv2 synchronizer is configured. In
+   * that case, the source result goes through the usual path.
+   */
+  private _shouldEngageFDv1Fallback(): boolean {
+    if (this._fdv1FallbackEngaged) {
+      return false;
+    }
+    if (!this._hasFDv2Synchronizers) {
+      this._logger?.warn(
+        'Initializer requested FDv1 fallback, but no FDv2 synchronizer is configured; not falling back',
+      );
+      return false;
+    }
+    return true;
   }
 
   private _reset() {

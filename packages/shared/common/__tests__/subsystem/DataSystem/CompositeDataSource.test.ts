@@ -719,6 +719,144 @@ it('terminates when FDv1 fallback is requested but no FDv1 fallback synchronizer
   expect(lastCall[0]).toBe(DataSourceState.Closed);
 });
 
+function makeMockLogger() {
+  return { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() };
+}
+
+function makeUnusedFDv1Synchronizer(): DataSource {
+  return {
+    start: jest.fn().mockImplementation(() => {
+      throw new Error('FDv1 synchronizer should not be started without FDv2 synchronizers');
+    }),
+    stop: jest.fn(),
+  };
+}
+
+// The FDv1 fallback replaces the FDv2 synchronizers. With no FDv2 synchronizer configured,
+// a directive on an initializer payload must not engage FDv1. The payload is still applied.
+it('does not engage FDv1 when an initializer delivers fallbackToFDv1 and no FDv2 synchronizer is configured', async () => {
+  const mockInitData = { fallbackToFDv1: true, payload: { key: 'init-payload' } };
+  const mockInitializer = {
+    start: jest
+      .fn()
+      .mockImplementation(
+        (
+          _dataCallback: (basis: boolean, data: any) => void,
+          _statusCallback: (status: DataSourceState, err?: any) => void,
+        ) => {
+          _statusCallback(DataSourceState.Initializing);
+          _statusCallback(DataSourceState.Valid);
+          _dataCallback(true, mockInitData);
+        },
+      ),
+    stop: jest.fn(),
+  };
+  const mockFDv1Synchronizer = makeUnusedFDv1Synchronizer();
+  const logger = makeMockLogger();
+
+  const underTest = new CompositeDataSource(
+    [makeDataSourceFactory(mockInitializer)],
+    [], // no FDv2 synchronizer
+    [makeDataSourceFactory(mockFDv1Synchronizer)],
+    logger,
+    makeTestTransitionConditions(),
+    makeZeroBackoff(),
+  );
+
+  const dataCallback = jest.fn();
+  const statusCallback = jest.fn();
+  await new Promise<void>((resolve) => {
+    statusCallback.mockImplementation((state: DataSourceState) => {
+      if (state === DataSourceState.Closed) {
+        resolve();
+      }
+    });
+    underTest.start(dataCallback, statusCallback);
+  });
+
+  expect(mockInitializer.start).toHaveBeenCalledTimes(1);
+  expect(mockFDv1Synchronizer.start).not.toHaveBeenCalled();
+  expect(dataCallback).toHaveBeenCalledTimes(1);
+  expect(dataCallback).toHaveBeenCalledWith(true, mockInitData);
+  expect(logger.warn).toHaveBeenCalledWith(
+    'Initializer requested FDv1 fallback, but no FDv2 synchronizer is configured; not falling back',
+  );
+});
+
+// A directive on an initializer error must not engage FDv1 when no FDv2 synchronizer is
+// configured. The error goes through the usual path, so the next initializer still runs.
+it('does not engage FDv1 when an initializer reports a fallback error and no FDv2 synchronizer is configured', async () => {
+  const mockInitializer1 = {
+    start: jest
+      .fn()
+      .mockImplementation(
+        (
+          _dataCallback: (basis: boolean, data: any) => void,
+          _statusCallback: (status: DataSourceState, err?: any) => void,
+        ) => {
+          _statusCallback(DataSourceState.Initializing);
+          _statusCallback(
+            DataSourceState.Closed,
+            new LDFlagDeliveryFallbackError(
+              DataSourceErrorKind.ErrorResponse,
+              `Response header indicates to fallback to FDv1`,
+              500,
+            ),
+          );
+        },
+      ),
+    stop: jest.fn(),
+  };
+
+  const mockInit2Data = { key: 'init2-payload' };
+  const mockInitializer2 = {
+    start: jest
+      .fn()
+      .mockImplementation(
+        (
+          _dataCallback: (basis: boolean, data: any) => void,
+          _statusCallback: (status: DataSourceState, err?: any) => void,
+        ) => {
+          _statusCallback(DataSourceState.Initializing);
+          _statusCallback(DataSourceState.Valid);
+          _dataCallback(true, mockInit2Data);
+        },
+      ),
+    stop: jest.fn(),
+  };
+  const mockFDv1Synchronizer = makeUnusedFDv1Synchronizer();
+  const logger = makeMockLogger();
+
+  const underTest = new CompositeDataSource(
+    [makeDataSourceFactory(mockInitializer1), makeDataSourceFactory(mockInitializer2)],
+    [], // no FDv2 synchronizer
+    [makeDataSourceFactory(mockFDv1Synchronizer)],
+    logger,
+    makeTestTransitionConditions(),
+    makeZeroBackoff(),
+  );
+
+  const dataCallback = jest.fn();
+  const statusCallback = jest.fn();
+  await new Promise<void>((resolve) => {
+    statusCallback.mockImplementation((state: DataSourceState) => {
+      if (state === DataSourceState.Closed) {
+        resolve();
+      }
+    });
+    underTest.start(dataCallback, statusCallback);
+  });
+
+  expect(mockInitializer1.start).toHaveBeenCalledTimes(1);
+  expect(mockInitializer2.start).toHaveBeenCalledTimes(1);
+  expect(mockFDv1Synchronizer.start).not.toHaveBeenCalled();
+  expect(dataCallback).toHaveBeenCalledTimes(1);
+  expect(dataCallback).toHaveBeenCalledWith(true, mockInit2Data);
+  expect(logger.warn).toHaveBeenCalledWith(
+    'Initializer requested FDv1 fallback, but no FDv2 synchronizer is configured; not falling back',
+  );
+});
+
 // When an initializer delivers basis with `data.fallbackToFDv1`, the composite must apply
 // the payload AND swap to the FDv1 synchronizer atomically -- without starting any FDv2
 // synchronizer.
