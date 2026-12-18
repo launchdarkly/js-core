@@ -44,11 +44,6 @@ function safeErrorMessage(error: unknown): string {
 const DEFAULT_STREAM_INITIAL_RECONNECT_DELAY_S = 1;
 const DEFAULT_STREAM_INITIAL_RECONNECT_DELAY_MS = DEFAULT_STREAM_INITIAL_RECONNECT_DELAY_S * 1000;
 
-// A timer delay beyond 2 ** 31 - 1 milliseconds overflows Node's timer, which
-// clamps it to 1. The cap keeps a large configured delay backing off instead
-// of reconnecting immediately.
-const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
-
 // The configured delay is in seconds. It is validated before the conversion so
 // a value that overflows the product still converts and caps rather than
 // falling to the default.
@@ -125,7 +120,7 @@ export default class StreamingProcessorFDv2
     this._logger = logger;
     this._streamInitialReconnectDelayMillis = Math.min(
       positiveFiniteSecondsOrDefault(this._streamInitialReconnectDelay, this._logger) * 1000,
-      MAX_TIMER_DELAY_MS,
+      internal.MAX_TIMER_DELAY_MS,
     );
     this._retryState = forStreaming(this._streamInitialReconnectDelayMillis, this._logger);
     this._requests = requests;
