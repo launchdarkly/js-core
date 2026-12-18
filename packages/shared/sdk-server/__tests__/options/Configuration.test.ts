@@ -819,6 +819,84 @@ it('does not affect baseUri inside a custom mode data source entry', () => {
   expect(logger(opts).getCount()).toEqual(0);
 });
 
+type CustomList = 'initializers' | 'synchronizers';
+
+function customPollingEntry(list: CustomList, pollInterval?: unknown): LDOptions {
+  const polling =
+    pollInterval === undefined ? { type: 'polling' } : { type: 'polling', pollInterval };
+  const other = list === 'initializers' ? { type: 'file', paths: [] } : { type: 'streaming' };
+  return withLogger({
+    dataSystem: {
+      dataSource: {
+        dataSourceOptionsType: 'custom',
+        initializers: list === 'initializers' ? [other, polling] : [],
+        synchronizers: list === 'synchronizers' ? [other, polling] : [],
+      } as unknown as DataSourceOptions,
+    },
+  });
+}
+
+function customEntries(config: Configuration, list: CustomList) {
+  return (config.dataSystem!.dataSource as CustomDataSourceOptions)[list] as unknown[];
+}
+
+// Custom mode skips the per-field validation the other dataSource shapes get. A polling
+// entry below the minimum must still be clamped, as the pollingOnly form is.
+it.each<CustomList>(['initializers', 'synchronizers'])(
+  'clamps a custom polling %s entry pollInterval below the minimum and warns',
+  (list) => {
+    const opts = customPollingEntry(list, 15);
+    const config = new Configuration(opts);
+    expect(customEntries(config, list)[1]).toEqual({ type: 'polling', pollInterval: 30 });
+    expect(logger(opts).getCount()).toEqual(1);
+    logger(opts).expectMessages([
+      {
+        level: LogLevel.Warn,
+        matches: new RegExp(
+          `Config option "dataSystem\\.dataSource\\.${list}\\[1\\]\\.pollInterval" had invalid value of 15, using minimum of 30 instead`,
+        ),
+      },
+    ]);
+  },
+);
+
+it.each<CustomList>(['initializers', 'synchronizers'])(
+  'keeps a custom polling %s entry pollInterval at or above the minimum',
+  (list) => {
+    const opts = customPollingEntry(list, 45);
+    const config = new Configuration(opts);
+    expect(customEntries(config, list)[1]).toEqual({ type: 'polling', pollInterval: 45 });
+    expect(logger(opts).getCount()).toEqual(0);
+  },
+);
+
+it.each<CustomList>(['initializers', 'synchronizers'])(
+  'leaves a custom polling %s entry without a pollInterval unchanged',
+  (list) => {
+    const opts = customPollingEntry(list);
+    const config = new Configuration(opts);
+    expect(customEntries(config, list)[1]).toEqual({ type: 'polling' });
+    expect(logger(opts).getCount()).toEqual(0);
+  },
+);
+
+it.each<CustomList>(['initializers', 'synchronizers'])(
+  'drops a custom polling %s entry pollInterval of the wrong type and warns',
+  (list) => {
+    const opts = customPollingEntry(list, '60');
+    const config = new Configuration(opts);
+    expect(customEntries(config, list)[1]).toEqual({ type: 'polling' });
+    logger(opts).expectMessages([
+      {
+        level: LogLevel.Warn,
+        matches: new RegExp(
+          `Config option "dataSystem\\.dataSource\\.${list}\\[1\\]\\.pollInterval" should be`,
+        ),
+      },
+    ]);
+  },
+);
+
 it('does not affect the top-level baseUri option', () => {
   const opts = withLogger({
     baseUri: 'https://example.com',

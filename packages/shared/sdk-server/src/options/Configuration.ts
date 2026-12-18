@@ -15,6 +15,7 @@ import {
 import { LDBigSegmentsOptions, LDOptions, LDProxyOptions, LDTLSOptions } from '../api';
 import { Hook } from '../api/integrations';
 import {
+  CustomDataSourceOptions,
   DataSourceOptions,
   FDv1FallbackConfiguration,
   isCustomOptions,
@@ -23,6 +24,7 @@ import {
   isStreamingOnlyOptions,
   LDDataSystemOptions,
   LDOverrideSourceOptions,
+  PollingDataSourceConfiguration,
   PollingDataSourceOptions,
   StandardDataSourceOptions,
   StreamingDataSourceOptions,
@@ -271,6 +273,54 @@ function rejectDataSourceBaseUri(dataSource: Options, validatedDataSource: Optio
   return [OptionMessages.unknownOption('dataSystem.dataSource.baseUri')];
 }
 
+function validatePollingEntries<T extends { type: string }>(
+  entries: T[],
+  listName: string,
+  errors: string[],
+): T[] {
+  const validator = validations.pollInterval as NumberWithMinimum;
+  return entries.map((entry, index) => {
+    if (entry?.type !== 'polling') {
+      return entry;
+    }
+    const { pollInterval } = entry as PollingDataSourceConfiguration;
+    if (pollInterval === undefined || validator.is(pollInterval)) {
+      return entry;
+    }
+    const name = `dataSystem.dataSource.${listName}[${index}].pollInterval`;
+    if (TypeValidators.Number.is(pollInterval)) {
+      errors.push(OptionMessages.optionBelowMinimum(name, pollInterval, validator.min));
+      return { ...entry, pollInterval: validator.min };
+    }
+    errors.push(OptionMessages.wrongOptionType(name, validator.getType(), typeof pollInterval));
+    const { pollInterval: _dropped, ...rest } = entry as PollingDataSourceConfiguration;
+    return rest as unknown as T;
+  });
+}
+
+function validateCustomOptions(options: CustomDataSourceOptions): {
+  errors: string[];
+  validatedOptions: CustomDataSourceOptions;
+} {
+  const errors: string[] = [];
+  const validatedOptions = { ...options };
+  if (Array.isArray(options.initializers)) {
+    validatedOptions.initializers = validatePollingEntries(
+      options.initializers,
+      'initializers',
+      errors,
+    );
+  }
+  if (Array.isArray(options.synchronizers)) {
+    validatedOptions.synchronizers = validatePollingEntries(
+      options.synchronizers,
+      'synchronizers',
+      errors,
+    );
+  }
+  return { errors, validatedOptions };
+}
+
 function validateDataSystemOptions(options: Options): {
   errors: string[];
   validatedOptions: Options;
@@ -354,8 +404,9 @@ function validateDataSystemOptions(options: Options): {
       ));
       errors.push(...rejectDataSourceBaseUri(options.dataSource, validatedDataSourceOptions));
     } else if (isCustomOptions(options.dataSource)) {
-      validatedDataSourceOptions = options.dataSource;
-      errors = [];
+      ({ errors, validatedOptions: validatedDataSourceOptions } = validateCustomOptions(
+        options.dataSource,
+      ));
     } else {
       // provided datasource options don't fit any expected form, drop them and use defaults
       validatedDataSourceOptions = defaultStandardDataSourceOptions;
