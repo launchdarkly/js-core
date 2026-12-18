@@ -17,6 +17,7 @@ import {
   ResetPolicy,
   RetryState,
   RetryStateConfig,
+  STREAMING_RESET_INTERVAL_MS,
   StreamingErrorHandler,
 } from './datasource';
 import {
@@ -57,6 +58,7 @@ export {
   MAX_SERVER_DIRECTED_DELAY_MS,
   readErrorServerDirectedDelayMs,
   readServerDirectedDelayMs,
+  STREAMING_RESET_INTERVAL_MS,
 };
 
 export type {

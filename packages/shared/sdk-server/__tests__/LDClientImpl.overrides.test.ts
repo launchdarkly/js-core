@@ -498,17 +498,19 @@ describe('given an uninitialized client over a store that holds flags but is not
   });
 });
 
-describe('given a client whose initialization fails and an override source with an asynchronous initial load', () => {
+describe('given a client whose data source fails unexpectedly and an override source with an asynchronous initial load', () => {
   let source: TestOverrideSource;
   let client: LDClientImpl;
+  let logger: MockLogger;
   let callbacks: ReturnType<typeof makeCallbacks>;
 
   beforeEach(() => {
     source = new TestOverrideSource(undefined, true);
+    logger = makeMockLogger();
     callbacks = makeCallbacks();
     client = makeFDv2Client(
       unauthorizedPlatform() as any,
-      { logger: makeMockLogger(), dataSystem: { overrides: source } },
+      { logger, dataSystem: { overrides: source } },
       callbacks,
     );
   });
@@ -522,11 +524,11 @@ describe('given a client whose initialization fails and an override source with 
     source.completeStart();
   };
 
-  it('reports the failed start only after the initial load', async () => {
-    // A failed start is still the completion of the start operation, so it waits for the load.
-    // An application that handles the failure and evaluates anyway sees the overrides.
+  it('reports interrupted and keeps waiting instead of failing the start', async () => {
+    // An unexpected failure parks the source, so the start failure is not fatal. The client
+    // reports interrupted and initialization keeps waiting for a recovery that a retry may bring.
     let outcome: string | undefined;
-    const pending = client.waitForInitialization({ timeout: 5 }).then(
+    const pending = client.waitForInitialization({ timeout: 1 }).then(
       () => {
         outcome = 'resolved';
       },
@@ -534,22 +536,25 @@ describe('given a client whose initialization fails and an override source with 
         outcome = 'rejected';
       },
     );
-    await waitFor(() => (callbacks.onFailed as jest.Mock).mock.calls.length > 0);
-    await sleep(10);
+    await waitFor(() => warningsMatching(logger, /is backing off .* unexpected error/) > 0);
+
     expect(outcome).toBeUndefined();
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
+    expect(warningsMatching(logger, /is backing off .* unexpected error/)).toEqual(1);
 
     completeLoad();
     await pending;
 
     expect(outcome).toEqual('rejected');
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
     expect(await client.boolVariation('overridden-flag', user, false)).toBe(true);
   });
 
-  it('waits for the initial load when the start had already failed', async () => {
-    await waitFor(() => (callbacks.onFailed as jest.Mock).mock.calls.length > 0);
+  it('waits for initialization when called after the source has started failing', async () => {
+    await waitFor(() => warningsMatching(logger, /is backing off .* unexpected error/) > 0);
 
     let outcome: string | undefined;
-    const pending = client.waitForInitialization({ timeout: 5 }).then(
+    const pending = client.waitForInitialization({ timeout: 1 }).then(
       () => {
         outcome = 'resolved';
       },
@@ -559,6 +564,7 @@ describe('given a client whose initialization fails and an override source with 
     );
     await sleep(10);
     expect(outcome).toBeUndefined();
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
 
     completeLoad();
     await pending;

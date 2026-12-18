@@ -119,7 +119,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       state: slot.state,
     })),
     selectorGetter,
-    logger,
+    { logger },
   );
 
   function markInitialized() {

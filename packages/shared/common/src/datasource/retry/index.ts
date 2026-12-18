@@ -5,6 +5,7 @@ import {
   forStreaming,
   RetryState,
   RetryStateConfig,
+  STREAMING_RESET_INTERVAL_MS,
 } from './RetryState';
 
 export {
@@ -16,4 +17,5 @@ export {
   ResetPolicy,
   RetryState,
   RetryStateConfig,
+  STREAMING_RESET_INTERVAL_MS,
 };

@@ -74,7 +74,8 @@ export interface LDDataSystemOptions {
    * of the FDv2 initializer/synchronizer chain configured via {@link dataSource}.
    *
    * If omitted, the SDK uses sensible defaults derived from the rest of the configuration.
-   * If explicitly set to `null`, no FDv1 fallback synchronizer is configured.
+   * If explicitly set to `null`, no FDv1 fallback synchronizer is configured. A directive
+   * interrupts synchronization for its fallback TTL, then the SDK attempts FDv2 recovery.
    */
   fdv1Fallback?: FDv1FallbackConfiguration | null;
 
@@ -403,9 +404,9 @@ export interface CustomDataSourceOptions {
   initializers: Array<InitializerDataSource>;
 
   /**
-   * Order list of {@link SynchronizerDataSource} in priority order. Datasources will
-   * failover to the next datasource in this array until there are no datasources left
-   * to run.
+   * Ordered list of {@link SynchronizerDataSource} in priority order. Datasources will
+   * fail over to the next datasource in this array. An unexpected failure parks a
+   * datasource for a bounded backoff instead of retiring it permanently.
    */
   synchronizers: Array<SynchronizerDataSource>;
 }
