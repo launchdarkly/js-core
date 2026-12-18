@@ -3,11 +3,11 @@ import {
   classifyTransportFailure,
   internal,
   LDLogger,
+  readServerDirectedDelayMs,
 } from '@launchdarkly/js-sdk-common';
 
 import { processFlagEval } from '../flagEvalMapper';
 import { FDv2Requestor } from './FDv2Requestor';
-import { readServerDirectedDelayMs } from './serverDirectedDelay';
 
 const {
   changeSet,

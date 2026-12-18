@@ -12,9 +12,11 @@ import { DataSourceStatusManager } from '../DataSourceStatusManager';
 const {
   DEFAULT_FDV1_FALLBACK_TTL_MS,
   FALLBACK_TIMEOUT_MS,
+  MAX_TIMER_DELAY_MS,
   NO_FALLBACK,
   RECOVERY_TIMEOUT_MS,
   createAsyncQueue,
+  createCancelableDelay,
   createConditionTracker,
   createFDv2RecoveryTimer,
   createSourceManager,
@@ -23,37 +25,6 @@ const {
   interrupted,
   resolveFallbackTtlMs,
 } = internal;
-
-const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
-
-/** A delay promise that settles as elapsed or cancelled. */
-interface CancelableDelay {
-  readonly promise: Promise<'elapsed' | 'cancelled'>;
-  cancel(): void;
-}
-
-function createCancelableDelay(delayMs: number): CancelableDelay {
-  let handle: ReturnType<typeof setTimeout> | undefined;
-  let resolvePromise: ((value: 'elapsed' | 'cancelled') => void) | undefined;
-  const promise = new Promise<'elapsed' | 'cancelled'>((resolve) => {
-    resolvePromise = resolve;
-    handle = setTimeout(() => {
-      handle = undefined;
-      resolve('elapsed');
-    }, delayMs);
-  });
-  return {
-    promise,
-    cancel() {
-      if (handle !== undefined) {
-        clearTimeout(handle);
-        handle = undefined;
-      }
-      resolvePromise?.('cancelled');
-      resolvePromise = undefined;
-    },
-  };
-}
 
 type Initializer = internal.Initializer;
 type Synchronizer = internal.Synchronizer;
@@ -139,7 +110,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   } = config;
 
   const random = config.random ?? Math.random;
-  let currentDelay: CancelableDelay | undefined;
+  let currentDelay: internal.CancelableDelay | undefined;
 
   let initialized = false;
   let closed = false;

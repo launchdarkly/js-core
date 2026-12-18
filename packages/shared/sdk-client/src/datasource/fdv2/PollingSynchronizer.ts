@@ -1,8 +1,12 @@
-import { createAfterConsecutiveSuccesses, internal, LDLogger } from '@launchdarkly/js-sdk-common';
+import {
+  createAfterConsecutiveSuccesses,
+  internal,
+  LDLogger,
+  MAX_SERVER_DIRECTED_DELAY_MS,
+} from '@launchdarkly/js-sdk-common';
 
 import { FDv2Requestor } from './FDv2Requestor';
 import { poll } from './PollingBase';
-import { MAX_SERVER_DIRECTED_DELAY_MS } from './serverDirectedDelay';
 
 const { createAsyncQueue, shutdown } = internal;
 type FDv2SourceResult = internal.FDv2SourceResult;
