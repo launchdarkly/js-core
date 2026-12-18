@@ -24,10 +24,10 @@ import {
   isStreamingOnlyOptions,
   LDDataSystemOptions,
   LDOverrideSourceOptions,
-  PollingDataSourceConfiguration,
   PollingDataSourceOptions,
   StandardDataSourceOptions,
   StreamingDataSourceOptions,
+  SynchronizerDataSource,
 } from '../api/options/LDDataSystemOptions';
 import {
   LDDataSourceUpdates,
@@ -273,28 +273,27 @@ function rejectDataSourceBaseUri(dataSource: Options, validatedDataSource: Optio
   return [OptionMessages.unknownOption('dataSystem.dataSource.baseUri')];
 }
 
-function validatePollingEntries<T extends { type: string }>(
-  entries: T[],
-  listName: string,
+function validateSynchronizers(
+  synchronizers: SynchronizerDataSource[],
   errors: string[],
-): T[] {
+): SynchronizerDataSource[] {
   const validator = validations.pollInterval as NumberWithMinimum;
-  return entries.map((entry, index) => {
-    if (entry?.type !== 'polling') {
-      return entry;
+  return synchronizers.map((synchronizer, index) => {
+    if (synchronizer?.type !== 'polling') {
+      return synchronizer;
     }
-    const { pollInterval } = entry as PollingDataSourceConfiguration;
+    const { pollInterval } = synchronizer;
     if (pollInterval === undefined || validator.is(pollInterval)) {
-      return entry;
+      return synchronizer;
     }
-    const name = `dataSystem.dataSource.${listName}[${index}].pollInterval`;
+    const name = `dataSystem.dataSource.synchronizers[${index}].pollInterval`;
     if (TypeValidators.Number.is(pollInterval)) {
       errors.push(OptionMessages.optionBelowMinimum(name, pollInterval, validator.min));
-      return { ...entry, pollInterval: validator.min };
+      return { ...synchronizer, pollInterval: validator.min };
     }
     errors.push(OptionMessages.wrongOptionType(name, validator.getType(), typeof pollInterval));
-    const { pollInterval: _dropped, ...rest } = entry as PollingDataSourceConfiguration;
-    return rest as unknown as T;
+    const { pollInterval: _dropped, ...rest } = synchronizer;
+    return rest;
   });
 }
 
@@ -303,22 +302,11 @@ function validateCustomOptions(options: CustomDataSourceOptions): {
   validatedOptions: CustomDataSourceOptions;
 } {
   const errors: string[] = [];
-  const validatedOptions = { ...options };
-  if (Array.isArray(options.initializers)) {
-    validatedOptions.initializers = validatePollingEntries(
-      options.initializers,
-      'initializers',
-      errors,
-    );
+  if (!Array.isArray(options.synchronizers)) {
+    return { errors, validatedOptions: options };
   }
-  if (Array.isArray(options.synchronizers)) {
-    validatedOptions.synchronizers = validatePollingEntries(
-      options.synchronizers,
-      'synchronizers',
-      errors,
-    );
-  }
-  return { errors, validatedOptions };
+  const synchronizers = validateSynchronizers(options.synchronizers, errors);
+  return { errors, validatedOptions: { ...options, synchronizers } };
 }
 
 function validateDataSystemOptions(options: Options): {
