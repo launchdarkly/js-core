@@ -6,11 +6,12 @@ import {
   HttpErrorResponse,
   internal,
   LDLogger,
+  MAX_SERVER_DIRECTED_DELAY_MS,
+  readServerDirectedDelayMs,
 } from '@launchdarkly/js-sdk-common';
 
 import { Flags } from '../../types';
 import { LDRequestError, Requestor } from '../Requestor';
-import { MAX_SERVER_DIRECTED_DELAY_MS, readServerDirectedDelayMs } from './serverDirectedDelay';
 
 const {
   changeSet,

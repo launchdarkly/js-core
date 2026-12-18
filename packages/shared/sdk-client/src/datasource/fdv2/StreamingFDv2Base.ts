@@ -9,12 +9,12 @@ import {
   internal,
   LDHeaders,
   LDLogger,
+  readServerDirectedDelayMs,
   Requests,
   ServiceEndpoints,
 } from '@launchdarkly/js-sdk-common';
 
 import { processFlagEval } from '../flagEvalMapper';
-import { readServerDirectedDelayMs } from './serverDirectedDelay';
 
 const {
   changeSet,
