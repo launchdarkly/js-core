@@ -1,0 +1,51 @@
+export interface FDv2RecoveryTimer {
+  readonly promise: Promise<void> | undefined;
+  schedule(ttlMs: number): void;
+  clear(): void;
+  close(): void;
+}
+
+export function createFDv2RecoveryTimer(): FDv2RecoveryTimer {
+  let handle: ReturnType<typeof setTimeout> | undefined;
+  let pending: Promise<void> | undefined;
+  let closed = false;
+
+  function cancel(): void {
+    if (handle !== undefined) {
+      clearTimeout(handle);
+      handle = undefined;
+    }
+    pending = undefined;
+  }
+
+  return {
+    get promise(): Promise<void> | undefined {
+      return pending;
+    },
+
+    // Scheduling replaces any pending deadline. Each schedule creates a new
+    // promise, so consumers can detect a replaced timer by identity.
+    schedule(ttlMs: number): void {
+      if (closed) {
+        return;
+      }
+      cancel();
+      pending = new Promise<void>((resolve) => {
+        handle = setTimeout(() => {
+          handle = undefined;
+          resolve();
+        }, ttlMs);
+      });
+    },
+
+    clear(): void {
+      cancel();
+    },
+
+    // close() is permanent; a closed timer ignores later schedule calls.
+    close(): void {
+      closed = true;
+      cancel();
+    },
+  };
+}

@@ -564,6 +564,7 @@ function constructFDv2(
               : undefined;
             synchronizers.push({
               name: 'PollingDataSourceV2',
+              operatingCadenceMs: pollInterval * 1000,
               create: (selectorGetter) =>
                 new PollingProcessorFDv2(
                   new Requestor(
@@ -629,6 +630,7 @@ function constructFDv2(
         const pollingInterval = dataSystem.dataSource.pollInterval ?? DEFAULT_POLL_INTERVAL;
         synchronizers.push({
           name: 'PollingDataSourceV2',
+          operatingCadenceMs: pollingInterval * 1000,
           create: (selectorGetter) =>
             new PollingProcessorFDv2(
               new Requestor(config, platform.requests, baseHeaders, '/sdk/poll', logger),
@@ -652,6 +654,7 @@ function constructFDv2(
         : undefined;
       fdv1FallbackSynchronizer = {
         name: 'FDv1 Polling',
+        operatingCadenceMs: pollInterval * 1000,
         create: (selectorGetter) =>
           new PollingProcessorFDv2(
             new Requestor(
