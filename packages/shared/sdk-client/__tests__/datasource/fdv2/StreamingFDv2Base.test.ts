@@ -588,13 +588,13 @@ it('reads x-ld-fd-fallback-ttl on the error path', async () => {
   base.close();
 });
 
-it('emits interrupted-normal, not terminal_error, for a directive on a normal HTTP error', async () => {
+it('emits interrupted-normal, not shutdown, for a directive on a normal HTTP error', async () => {
   const mockEventSource = createMockEventSource();
   const mockRequests = createMockRequests(mockEventSource);
   const base = createBase(mockRequests, logger);
   base.start();
 
-  // 503 is a normal failure; the extra park a terminal_error result causes is
+  // 503 is a normal failure; the extra park a shutdown result causes is
   // only allowed for unexpected failures, so the directive must surface on an
   // interrupted result with the TTL intact.
   const willRetry = simulateErrorFilter(mockRequests, {

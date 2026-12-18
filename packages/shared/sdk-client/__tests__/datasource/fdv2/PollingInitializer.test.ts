@@ -84,7 +84,7 @@ it('returns unexpected shutdown on unrecoverable HTTP error without retrying', a
 
   expect(result.type).toBe('status');
   if (result.type === 'status') {
-    expect(result.state).toBe('terminal_error');
+    expect(result.state).toBe('shutdown');
     expect(result.failureClass).toBe('unexpected');
   }
   expect(requestor.poll).toHaveBeenCalledTimes(1);
@@ -287,7 +287,7 @@ it('does not retry a fallback-carrying goodbye', async () => {
 
   expect(result.type).toBe('status');
   if (result.type === 'status') {
-    expect(result.state).toBe('terminal_error');
+    expect(result.state).toBe('shutdown');
     expect(result.fdv1Fallback).toBe(true);
   }
   expect(requestor.poll).toHaveBeenCalledTimes(1);

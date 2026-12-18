@@ -579,7 +579,7 @@ it('classifies an unexpected HTTP failure and caps its server-directed delay', a
 
   expect(result).toMatchObject({
     type: 'status',
-    state: 'terminal_error',
+    state: 'shutdown',
     failureClass: 'unexpected',
     serverDirectedDelay: 3600000,
   });
@@ -598,7 +598,7 @@ it('emits an unexpected failure for a polling goodbye with protocolFallbackTTL',
 
   expect(result).toMatchObject({
     type: 'status',
-    state: 'terminal_error',
+    state: 'shutdown',
     failureClass: 'unexpected',
     fdv1Fallback: true,
     fdv1FallbackTtlMs: 60000,

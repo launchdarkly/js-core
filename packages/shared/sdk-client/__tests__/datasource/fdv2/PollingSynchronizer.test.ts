@@ -214,7 +214,7 @@ it('does not schedule another poll after an unexpected failure', async () => {
   await jest.advanceTimersByTimeAsync(0);
   const result = await synchronizer.next();
   expect(result).toMatchObject({
-    state: 'terminal_error',
+    state: 'shutdown',
     failureClass: 'unexpected',
   });
 

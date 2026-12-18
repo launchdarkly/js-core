@@ -26,7 +26,6 @@ const {
   goodbye,
   interrupted,
   shutdown,
-  terminalError,
   valid,
 } = internal;
 type FDv2SourceResult = internal.FDv2SourceResult;
@@ -282,11 +281,11 @@ export function createStreamingBase(config: {
       nextServerDirectedDelayMs = undefined;
       logConnectionResult(false);
       // The directed-fallback transition needs no park; the extra park a
-      // terminal_error result causes is only allowed for unexpected failures.
+      // failed shutdown result causes is only allowed for unexpected failures.
       putWithFallback(
         (fallback) =>
           failureClass === 'unexpected'
-            ? terminalError(errorInfo, fallback, 'unexpected', serverDirectedDelay)
+            ? shutdown(errorInfo, fallback, 'unexpected', serverDirectedDelay)
             : interrupted(errorInfo, fallback, 'normal', false, serverDirectedDelay),
         directive,
       );
@@ -297,7 +296,7 @@ export function createStreamingBase(config: {
       config.logger?.error(httpErrorMessage(err, 'streaming request'));
       logConnectionResult(false);
       putWithFallback((fallback) =>
-        terminalError(errorInfo, fallback, 'unexpected', serverDirectedDelay),
+        shutdown(errorInfo, fallback, 'unexpected', serverDirectedDelay),
       );
       return false;
     }

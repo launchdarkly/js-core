@@ -15,7 +15,7 @@ jest.mock('@launchdarkly/js-sdk-common', () => ({
   monotonicNow: jest.fn(),
 }));
 
-const { interrupted, terminalError, valid } = internal;
+const { interrupted, shutdown, valid } = internal;
 const { createSynchronizerSlot } = internal;
 type FDv2SourceResult = internal.FDv2SourceResult;
 const mockMonotonicNow = monotonicNow as jest.MockedFunction<typeof monotonicNow>;
@@ -77,7 +77,7 @@ it('reports all-parked as interrupted and restarts at the earliest unpark', asyn
   const factory = jest.fn(() => {
     creations += 1;
     return creations === 1
-      ? makeMockSynchronizer([terminalError(makeErrorInfo(), { fdv1Fallback: false })])
+      ? makeMockSynchronizer([shutdown(makeErrorInfo(), { fdv1Fallback: false }, 'unexpected')])
       : makeMockSynchronizer([changeSet(payload, { fdv1Fallback: false })]);
   });
   const statusManager = makeStatusManager();

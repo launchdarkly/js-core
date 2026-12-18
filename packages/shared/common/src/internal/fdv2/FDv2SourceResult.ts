@@ -73,8 +73,8 @@ export interface ChangeSetResult {
   acknowledge?: () => void;
 }
 
-/** A state-transition result (valid, interrupted, shutdown, or
- * goodbye) with no payload.
+/** A state-transition result (valid, interrupted, shutdown, or goodbye) with no
+ * payload.
  */
 export interface StatusResult {
   type: 'status';
@@ -172,8 +172,8 @@ export function interrupted(
   };
 }
 
-/** Signals a server-initiated disconnect. The synchronizer will reconnect;
- * the orchestrator does not block this source.
+/** Signals a server-initiated disconnect. The synchronizer will reconnect; the
+ * orchestrator does not block this source.
  *
  * @param reason Human-readable description of why the server closed the stream.
  * @param fallback The FDv1 fallback directive, if one was observed.

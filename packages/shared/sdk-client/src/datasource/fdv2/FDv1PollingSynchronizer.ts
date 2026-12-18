@@ -164,7 +164,7 @@ export function createFDv1PollingSynchronizer(
       if (failureClass === 'unexpected') {
         logger?.error(httpErrorMessage(err as HttpErrorResponse, 'FDv1 polling request'));
         stopped = true;
-        shutdownResolve?.(terminalError(errorInfo, directive, 'unexpected', serverDirectedDelay));
+        shutdownResolve?.(shutdown(errorInfo, directive, 'unexpected', serverDirectedDelay));
         shutdownResolve = undefined;
         return;
       }

@@ -20,7 +20,7 @@ jest.mock('@launchdarkly/js-sdk-common', () => ({
   monotonicNow: jest.fn(),
 }));
 
-const { interrupted, terminalError } = internal;
+const { interrupted, shutdown } = internal;
 const { createSynchronizerSlot } = internal;
 const mockMonotonicNow = monotonicNow as jest.MockedFunction<typeof monotonicNow>;
 
@@ -473,7 +473,7 @@ it('keeps an unexpectedly failed FDv2 source parked after the fallback TTL', asy
     creations += 1;
     return creations === 1
       ? makeMockSynchronizer([
-          terminalError(makeErrorInfo(), { fdv1Fallback: true, fdv1FallbackTtlMs: 1000 }),
+          shutdown(makeErrorInfo(), { fdv1Fallback: true, fdv1FallbackTtlMs: 1000 }, 'unexpected'),
         ])
       : makeMockSynchronizer([
           changeSet(makePayload({ state: 'recovered' }), { fdv1Fallback: false }),
@@ -515,7 +515,7 @@ it('restarts parked FDv1 at its unpark time without starting FDv2 early', async 
   const fdv1Factory = jest.fn(() => {
     fdv1Creations += 1;
     return fdv1Creations === 1
-      ? makeMockSynchronizer([terminalError(makeErrorInfo(), { fdv1Fallback: false })])
+      ? makeMockSynchronizer([shutdown(makeErrorInfo(), { fdv1Fallback: false }, 'unexpected')])
       : makeMockSynchronizer([]);
   });
   const ds = createFDv2DataSource({
