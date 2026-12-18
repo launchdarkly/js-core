@@ -189,7 +189,7 @@ it('produces terminal error on an unrecoverable HTTP error and stops polling', a
 
   expect(result.type).toBe('status');
   if (result.type === 'status') {
-    expect(result.state).toBe('terminal_error');
+    expect(result.state).toBe('shutdown');
     expect(result.fdv1Fallback).toBe(false);
   }
 
@@ -360,7 +360,7 @@ it('stops after an unexpected FDv1 failure', async () => {
 
   const pending = synchronizer.next();
   await jest.advanceTimersByTimeAsync(0);
-  expect(await pending).toMatchObject({ state: 'terminal_error', failureClass: 'unexpected' });
+  expect(await pending).toMatchObject({ state: 'shutdown', failureClass: 'unexpected' });
   await jest.advanceTimersByTimeAsync(60000);
   expect(requestor.requestPayload).toHaveBeenCalledTimes(1);
   synchronizer.close();

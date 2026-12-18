@@ -21,7 +21,6 @@ const {
   interrupted,
   NO_FALLBACK,
   shutdown,
-  terminalError,
 } = internal;
 type FDv2SourceResult = internal.FDv2SourceResult;
 type Synchronizer = internal.Synchronizer;
@@ -165,7 +164,7 @@ export function createFDv1PollingSynchronizer(
       if (failureClass === 'unexpected') {
         logger?.error(httpErrorMessage(err as HttpErrorResponse, 'FDv1 polling request'));
         stopped = true;
-        shutdownResolve?.(terminalError(errorInfo, directive, 'unexpected', serverDirectedDelay));
+        shutdownResolve?.(shutdown(errorInfo, directive, 'unexpected', serverDirectedDelay));
         shutdownResolve = undefined;
         return;
       }

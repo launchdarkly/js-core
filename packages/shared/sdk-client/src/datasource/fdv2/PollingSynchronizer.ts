@@ -86,9 +86,7 @@ export function createPollingSynchronizer(
 
       const shouldPark =
         result.type === 'status' &&
-        (result.state === 'terminal_error' ||
-          result.state === 'shutdown' ||
-          result.failureClass === 'unexpected');
+        (result.state === 'shutdown' || result.failureClass === 'unexpected');
       if (shouldPark) {
         stopped = true;
         shutdownResolve?.(result);
