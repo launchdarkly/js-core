@@ -14,7 +14,6 @@ const {
   goodbye,
   interrupted,
   shutdown,
-  terminalError,
   valid,
 } = internal;
 type FDv2SourceResult = internal.FDv2SourceResult;
@@ -1060,7 +1059,7 @@ it('reports INTERRUPTED and restarts a single source at its unpark time', async 
     const create = jest.fn(() => ({
       next: jest
         .fn()
-        .mockResolvedValue(terminalError(errorInfoFromUnknown('rejected'), noFallback)),
+        .mockResolvedValue(shutdown(errorInfoFromUnknown('rejected'), noFallback, 'unexpected')),
       close: jest.fn(),
     }));
     const source = createFDv2DataSource({
@@ -2520,7 +2519,9 @@ it('reports a terminal initializer failure to onSourceError and continues', asyn
   const initializer: InitializerFactory = {
     name: 'cache',
     create: () => ({
-      run: jest.fn().mockResolvedValue(terminalError(errorInfoFromUnknown('rejected'), noFallback)),
+      run: jest
+        .fn()
+        .mockResolvedValue(shutdown(errorInfoFromUnknown('rejected'), noFallback, 'unexpected')),
       close: jest.fn(),
     }),
   };
@@ -3800,7 +3801,7 @@ it('does not park a normal terminal error with a directive and recovers at the T
       .mockImplementationOnce(() => ({
         next: jest
           .fn()
-          .mockResolvedValue(terminalError(errorInfoFromUnknown('HTTP 500'), directive, 'normal')),
+          .mockResolvedValue(shutdown(errorInfoFromUnknown('HTTP 500'), directive, 'normal')),
         close: jest.fn(),
       }))
       .mockImplementation(() => ({
@@ -3967,7 +3968,7 @@ it('reports a normal terminal error to onSourceError', async () => {
       next: jest
         .fn()
         .mockResolvedValue(
-          terminalError(errorInfoFromUnknown('bad terminal response'), noFallback, 'normal'),
+          shutdown(errorInfoFromUnknown('bad terminal response'), noFallback, 'normal'),
         ),
       close: jest.fn(),
     }));

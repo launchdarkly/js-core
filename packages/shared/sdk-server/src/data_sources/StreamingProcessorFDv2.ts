@@ -155,7 +155,7 @@ export default class StreamingProcessorFDv2
     this._logger = logger;
     this._streamInitialReconnectDelayMillis = Math.min(
       positiveFiniteSecondsOrDefault(this._streamInitialReconnectDelay, this._logger) * 1000,
-      internal.MAX_TIMER_DELAY_MS,
+      MAX_TIMER_DELAY_MS,
     );
     this._retryState = forStreaming(this._streamInitialReconnectDelayMillis, this._logger);
     this._requests = requests;

@@ -1,4 +1,4 @@
-import { internal, monotonicNow, subsystem } from '@launchdarkly/js-sdk-common';
+import { internal, MAX_TIMER_DELAY_MS, monotonicNow, subsystem } from '@launchdarkly/js-sdk-common';
 import type {
   ConditionConfig,
   DataSourceStatusErrorInfo,
@@ -15,6 +15,7 @@ import type { DataCallbackContainer } from '../createPayloadListenerFDv2';
 
 const {
   createAsyncQueue,
+  createCancelableDelay,
   createConditionTracker,
   createFDv2RecoveryTimer,
   createSourceManager,
@@ -25,40 +26,6 @@ const {
   interrupted,
   NO_FALLBACK,
 } = internal;
-
-// A delay above the timer range fires early in Node. Cap each wait so the
-// caller recomputes the remaining time from the absolute deadline.
-const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
-
-/** A delay promise that settles as elapsed or cancelled. */
-interface CancelableDelay {
-  readonly promise: Promise<'elapsed' | 'cancelled'>;
-  cancel(): void;
-}
-
-function createCancelableDelay(delayMs: number): CancelableDelay {
-  let handle: ReturnType<typeof setTimeout> | undefined;
-  let resolvePromise: ((value: 'elapsed' | 'cancelled') => void) | undefined;
-  const cappedDelayMs = Math.min(Math.max(delayMs, 0), MAX_TIMER_DELAY_MS);
-  const promise = new Promise<'elapsed' | 'cancelled'>((resolve) => {
-    resolvePromise = resolve;
-    handle = setTimeout(() => {
-      handle = undefined;
-      resolve('elapsed');
-    }, cappedDelayMs);
-  });
-  return {
-    promise,
-    cancel() {
-      if (handle !== undefined) {
-        clearTimeout(handle);
-        handle = undefined;
-      }
-      resolvePromise?.('cancelled');
-      resolvePromise = undefined;
-    },
-  };
-}
 
 export interface FDv2DataSourceConfig {
   initializerFactories: InitializerFactory[];
@@ -155,7 +122,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   let recoveryTimer = createFDv2RecoveryTimer();
   let sourceManager: SourceManager | undefined;
   let running: Promise<void> | undefined;
-  let currentDelay: CancelableDelay | undefined;
+  let currentDelay: internal.CancelableDelay | undefined;
   let closed = false;
   let initializing = true;
   let dataReceived = false;
@@ -363,7 +330,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     }
     if (
       result.state === 'interrupted' ||
-      result.state === 'terminal_error' ||
       (result.state === 'shutdown' && result.errorInfo !== undefined)
     ) {
       report(statusCallback, subsystem.DataSourceState.Interrupted, result.errorInfo);
@@ -442,7 +408,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         if (
           result.type === 'status' &&
           (result.state === 'interrupted' ||
-            result.state === 'terminal_error' ||
             (result.state === 'shutdown' && result.errorInfo !== undefined))
         ) {
           logger?.warn(
@@ -452,9 +417,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         if (
           result.type === 'status' &&
           result.errorInfo !== undefined &&
-          (result.state === 'terminal_error' ||
-            result.state === 'shutdown' ||
-            result.failureClass === 'unexpected') &&
+          (result.state === 'shutdown' || result.failureClass === 'unexpected') &&
           (!result.fdv1Fallback || manager.hasFDv1Fallback)
         ) {
           invokeErrorCallback(config.onSourceError, statusErrorFromInfo(result.errorInfo));
@@ -582,8 +545,8 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         if (isStopped(manager)) {
           return;
         }
-        let unparkDelay: CancelableDelay | undefined;
-        let recoveryDelay: CancelableDelay | undefined;
+        let unparkDelay: internal.CancelableDelay | undefined;
+        let recoveryDelay: internal.CancelableDelay | undefined;
         const waiters: Promise<SyncEvent>[] = [];
         if (earliestUnpark !== undefined) {
           const delayMs = Math.max(earliestUnpark - now(), 0);
@@ -784,9 +747,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
               (result.state === 'shutdown' && result.errorInfo === undefined));
           // A terminal result always ends this source instance, whatever its
           // failure class. The error callback contract includes it.
-          const terminal =
-            result.type === 'status' &&
-            (result.state === 'shutdown' || result.state === 'terminal_error');
+          const terminal = result.type === 'status' && result.state === 'shutdown';
           const serverDirectedDelay =
             result.type === 'status' ? result.serverDirectedDelay : undefined;
 

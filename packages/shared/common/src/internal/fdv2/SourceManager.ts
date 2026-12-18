@@ -255,6 +255,9 @@ export function createSourceManager(
         slot.state = slot.isFDv1Fallback ? 'blocked' : 'available';
       });
       currentIndex = -1;
+      // An initializer-only configuration reruns its initializers after the
+      // directed fallback TTL, so the chain starts from the beginning.
+      initializerIndex = -1;
     },
 
     resetInitializers(): void {
