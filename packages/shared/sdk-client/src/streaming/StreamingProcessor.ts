@@ -171,7 +171,7 @@ class StreamingProcessor implements subsystem.LDStreamProcessor {
     const retryDelayStrategy: EventSourceRetryDelayStrategy = {
       nextRetryDelay: () => this._retryState.nextDelay,
       setGoodSince: () => this._retryState.recordSuccess(),
-      setBaseDelay: (baseDelayMs: number) => this._retryState.applyServerDirectedRetry(baseDelayMs),
+      setBaseDelay: (baseDelayMs: number) => this._retryState.setServerDirectedBase(baseDelayMs),
     };
 
     // TLS is handled by the platform implementation.

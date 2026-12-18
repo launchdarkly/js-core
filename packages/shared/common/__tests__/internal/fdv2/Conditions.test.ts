@@ -50,12 +50,14 @@ it('recovers only after five minutes valid with a preferred eligible source', ()
   expect(tracker.shouldRecover(301000, true)).toBe(true);
 });
 
-it('ends the valid interval on a goodbye', () => {
+it('ends the valid interval on a goodbye without starting an interruption', () => {
   const tracker = createConditionTracker(0);
   tracker.inform(valid(), 1000);
   tracker.inform(goodbye('migrate'), 2000);
 
   expect(tracker.shouldRecover(301000, true)).toBe(false);
+  expect(tracker.shouldFallback(1000000, true, 2)).toBe(false);
+  expect(tracker.nextDeadlineMs(true, 2, false)).toBeUndefined();
 
   tracker.inform(valid(), 3000);
   expect(tracker.shouldRecover(302999, true)).toBe(false);

@@ -39,7 +39,18 @@ export interface DataSourceStatusErrorInfo {
 export type SourceState = 'valid' | 'interrupted' | 'shutdown' | 'terminal_error' | 'goodbye';
 
 export interface ChangeSetMetadata {
+  /**
+   * Environment identifier from the `x-ld-envid` response header. It is
+   * present only when the transport reports the header for the response that
+   * produced the payload.
+   */
   environmentId?: string;
+
+  /**
+   * Time in milliseconds since the Unix epoch when the payload data was last
+   * received. Cache initializers read it from persistent storage. Consumers
+   * use it to schedule the first poll after cached data.
+   */
   freshness?: number;
 }
 

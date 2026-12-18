@@ -113,6 +113,7 @@ it('accepts a custom implementation without restartHealthyInterval', () => {
     recordFailure(): void {},
     recordSuccess(): void {},
     applyServerDirectedRetry(): void {},
+    setServerDirectedBase(): void {},
   };
 
   // The streaming source invokes the method only when it is present.
@@ -327,6 +328,20 @@ it('applies a server-directed retry time verbatim without jitter or the normal c
   expect(state.nextDelay).toEqual(45000);
 });
 
+it('applies a positive server-directed retry time below the streaming initial delay', () => {
+  const state = streamingState({ normalInitialDelayMs: 10000 });
+  state.applyServerDirectedRetry(1000);
+  state.recordFailure('normal');
+  expect(state.nextDelay).toEqual(1000);
+});
+
+it('applies the operating cadence floor to a positive server-directed retry time', () => {
+  const state = pollingState(30 * 1000);
+  state.applyServerDirectedRetry(1000);
+  state.recordFailure('normal');
+  expect(state.nextDelay).toEqual(30 * 1000);
+});
+
 it('keeps a pending server-directed retry time across a success', () => {
   const state = streamingState();
   state.applyServerDirectedRetry(45000);
@@ -357,6 +372,43 @@ it('consumes a pending server-directed retry time once and falls back to backoff
   state.recordFailure('normal');
   expect(state.nextDelay).toEqual(2000);
 });
+
+it('applies a persistent server-directed base to later failures', () => {
+  const state = streamingState();
+  state.setServerDirectedBase(7000);
+  state.recordFailure('normal');
+  expect(state.nextDelay).toEqual(7000);
+
+  state.recordFailure('normal');
+  expect(state.nextDelay).toEqual(14000);
+
+  state.recordFailure('normal');
+  expect(state.nextDelay).toEqual(28000);
+
+  state.recordFailure('normal');
+  expect(state.nextDelay).toEqual(30000);
+});
+
+it('keeps a persistent server-directed base across a success', () => {
+  const state = streamingState();
+  state.setServerDirectedBase(7000);
+  state.recordFailure('normal');
+  expect(state.nextDelay).toEqual(7000);
+
+  state.recordSuccess();
+  state.recordFailure('normal');
+  expect(state.nextDelay).toEqual(14000);
+});
+
+it.each([Number.NaN, -1, Number.POSITIVE_INFINITY])(
+  'ignores the invalid persistent server-directed base %p',
+  (value) => {
+    const state = streamingState();
+    state.setServerDirectedBase(value);
+    state.recordFailure('normal');
+    expect(state.nextDelay).toEqual(1000);
+  },
+);
 
 it('preserves the extended transition while applying a server-directed retry time', () => {
   const state = streamingState();

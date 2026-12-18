@@ -224,7 +224,7 @@ export default class StreamingProcessorFDv2
     if (this._orchestratorMode) {
       statusCallback(
         subsystemCommon.DataSourceState.Interrupted,
-        asStreamingError(error, serverDirectedDelay),
+        asStreamingError(err, serverDirectedDelay),
       );
     } else {
       statusCallback(subsystemCommon.DataSourceState.Interrupted);
