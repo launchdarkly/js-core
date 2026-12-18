@@ -8,7 +8,7 @@ import fastDeepEqual from './fast-deep-equal';
 import { base64UrlEncode, defaultHeaders, httpErrorMessage, LDHeaders, shouldRetry } from './http';
 import noop from './noop';
 import sleep from './sleep';
-import { monotonicNow } from './time';
+import { MAX_TIMER_DELAY_MS, monotonicNow } from './time';
 import timedPromise from './timedPromise';
 import { VoidFunction } from './VoidFunction';
 
@@ -21,6 +21,7 @@ export {
   errorMessage,
   fastDeepEqual,
   httpErrorMessage,
+  MAX_TIMER_DELAY_MS,
   monotonicNow,
   noop,
   LDHeaders,

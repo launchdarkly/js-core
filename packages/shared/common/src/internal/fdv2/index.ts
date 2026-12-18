@@ -48,7 +48,6 @@ import type {
   Update,
 } from './protocolHandler';
 import type { Synchronizer, SynchronizerFactory } from './Synchronizer';
-import { MAX_TIMER_DELAY_MS } from './timers';
 
 export {
   changeSet,
@@ -64,7 +63,6 @@ export {
   goodbye,
   hasPayloadData,
   interrupted,
-  MAX_TIMER_DELAY_MS,
   NO_FALLBACK,
   PayloadProcessor,
   PayloadStreamReader,
