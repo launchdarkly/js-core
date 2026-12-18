@@ -24,6 +24,7 @@ import {
   isStreamingOnlyOptions,
   LDDataSystemOptions,
   LDOverrideSourceOptions,
+  PollingDataSourceConfiguration,
   PollingDataSourceOptions,
   StandardDataSourceOptions,
   StreamingDataSourceOptions,
@@ -272,40 +273,52 @@ function rejectDataSourceBaseUri(dataSource: Options, validatedDataSource: Optio
   return [OptionMessages.unknownOption('dataSystem.dataSource.baseUri')];
 }
 
-// Custom mode skips validateTypesAndNames, so a polling synchronizer's pollInterval would
-// otherwise reach the polling processor unchecked. Hold it to the same minimum as the
-// pollingOnly form and the top-level pollInterval option. Initializers are not checked:
-// a polling initializer polls once and never reads pollInterval.
+function validatePollingEntries<T extends { type: string }>(
+  entries: T[],
+  listName: string,
+  errors: string[],
+): T[] {
+  const validator = validations.pollInterval as NumberWithMinimum;
+  return entries.map((entry, index) => {
+    if (entry?.type !== 'polling') {
+      return entry;
+    }
+    const { pollInterval } = entry as PollingDataSourceConfiguration;
+    if (pollInterval === undefined || validator.is(pollInterval)) {
+      return entry;
+    }
+    const name = `dataSystem.dataSource.${listName}[${index}].pollInterval`;
+    if (TypeValidators.Number.is(pollInterval)) {
+      errors.push(OptionMessages.optionBelowMinimum(name, pollInterval, validator.min));
+      return { ...entry, pollInterval: validator.min };
+    }
+    errors.push(OptionMessages.wrongOptionType(name, validator.getType(), typeof pollInterval));
+    const { pollInterval: _dropped, ...rest } = entry as PollingDataSourceConfiguration;
+    return rest as unknown as T;
+  });
+}
+
 function validateCustomOptions(options: CustomDataSourceOptions): {
   errors: string[];
   validatedOptions: CustomDataSourceOptions;
 } {
   const errors: string[] = [];
-  const validator = validations.pollInterval as NumberWithMinimum;
-  if (!Array.isArray(options.synchronizers)) {
-    return { errors, validatedOptions: options };
+  const validatedOptions = { ...options };
+  if (Array.isArray(options.initializers)) {
+    validatedOptions.initializers = validatePollingEntries(
+      options.initializers,
+      'initializers',
+      errors,
+    );
   }
-
-  const synchronizers = options.synchronizers.map((synchronizer, index) => {
-    if (synchronizer?.type !== 'polling' || synchronizer.pollInterval === undefined) {
-      return synchronizer;
-    }
-    const { pollInterval } = synchronizer;
-    if (validator.is(pollInterval)) {
-      return synchronizer;
-    }
-    const name = `dataSystem.dataSource.synchronizers[${index}].pollInterval`;
-    if (TypeValidators.Number.is(pollInterval)) {
-      errors.push(OptionMessages.optionBelowMinimum(name, pollInterval, validator.min));
-      return { ...synchronizer, pollInterval: validator.min };
-    }
-    // Drop a value of the wrong type so the synchronizer uses the default interval.
-    errors.push(OptionMessages.wrongOptionType(name, validator.getType(), typeof pollInterval));
-    const { pollInterval: _dropped, ...rest } = synchronizer;
-    return rest;
-  });
-
-  return { errors, validatedOptions: { ...options, synchronizers } };
+  if (Array.isArray(options.synchronizers)) {
+    validatedOptions.synchronizers = validatePollingEntries(
+      options.synchronizers,
+      'synchronizers',
+      errors,
+    );
+  }
+  return { errors, validatedOptions };
 }
 
 function validateDataSystemOptions(options: Options): {
