@@ -87,8 +87,8 @@ export default class StreamingProcessorFDv2
   private readonly _logger?: LDLogger;
   private _retryState: RetryState;
 
-  // The latest SSE retry value remains pending until a failure consumes it or
-  // a healthy payload establishes the connection.
+  // The latest SSE retry value applies to reconnect failures until a healthy
+  // payload establishes the connection. A zero value applies once.
   private _sseRetryDelayMs?: number;
 
   // The configured reconnect delay in milliseconds, substituted with the
@@ -180,6 +180,11 @@ export default class StreamingProcessorFDv2
       readServerDirectedDelayMs(error.headers) ??
       readErrorServerDirectedDelayMs(err) ??
       this._sseRetryDelayMs;
+    // A zero SSE base applies to one reconnect. Keeping it would disable
+    // backoff for every later failure until a healthy payload arrives.
+    if (serverDirectedDelay === 0 && this._sseRetryDelayMs === 0) {
+      this._sseRetryDelayMs = undefined;
+    }
 
     // This short-term error remains until FDv2 adoption is sufficient.
     if (hasFallbackHeader(error.headers)) {
@@ -399,6 +404,9 @@ export default class StreamingProcessorFDv2
         }
 
         const serverDirectedDelay = this._orchestratorMode ? this._sseRetryDelayMs : undefined;
+        if (this._sseRetryDelayMs === 0) {
+          this._sseRetryDelayMs = undefined;
+        }
         if (serverDirectedDelay !== undefined) {
           this._retryState.applyServerDirectedRetry(serverDirectedDelay);
         }
