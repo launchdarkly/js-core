@@ -18,6 +18,10 @@ beforeEach(() => {
   logger = createMockLogger();
 });
 
+afterEach(() => {
+  jest.useRealTimers();
+});
+
 it('creates EventSource with correct URI and options', () => {
   const mockEventSource = createMockEventSource();
   const mockRequests = createMockRequests(mockEventSource);
@@ -264,6 +268,7 @@ describe.each([408, 429, 500, 503])('given recoverable HTTP error %d', (status) 
     expect(result.state).toBe('interrupted');
     expect(result.errorInfo?.kind).toBe('ERROR_RESPONSE');
     expect(result.errorInfo?.statusCode).toBe(status);
+    expect(result.failureClass).toBe('normal');
 
     base.close();
   });
@@ -289,6 +294,7 @@ describe.each([401, 403])('given irrecoverable HTTP error %d', (status) => {
 
     expect(result.state).toBe('terminal_error');
     expect(result.errorInfo?.statusCode).toBe(status);
+    expect(result.failureClass).toBe('unexpected');
 
     base.close();
   });
@@ -312,7 +318,11 @@ it('detects x-ld-fd-fallback header and sets fdv1Fallback', async () => {
   expect(result.type).toBe('status');
   if (result.type !== 'status') return;
 
-  expect(result.state).toBe('terminal_error');
+  // A 200 classifies as a normal failure, so the directive must surface on an
+  // interrupted result, not a terminal one (the orchestrator performs the
+  // directed fallback transition either way).
+  expect(result.state).toBe('interrupted');
+  expect(result.failureClass).toBe('normal');
   expect(result.fdv1Fallback).toBe(true);
 
   base.close();
@@ -570,9 +580,40 @@ it('reads x-ld-fd-fallback-ttl on the error path', async () => {
   const result = await base.takeResult();
   expect(result.type).toBe('status');
   if (result.type !== 'status') return;
-  expect(result.state).toBe('terminal_error');
+  expect(result.state).toBe('interrupted');
+  expect(result.failureClass).toBe('normal');
   expect(result.fdv1Fallback).toBe(true);
   expect((result as any).fdv1FallbackTtlMs).toBe(60000);
+
+  base.close();
+});
+
+it('emits interrupted-normal, not terminal_error, for a directive on a normal HTTP error', async () => {
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+
+  // 503 is a normal failure; the extra park a terminal_error result causes is
+  // only allowed for unexpected failures, so the directive must surface on an
+  // interrupted result with the TTL intact.
+  const willRetry = simulateErrorFilter(mockRequests, {
+    status: 503,
+    message: 'Service Unavailable',
+    headers: { 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '30' },
+  });
+
+  expect(willRetry).toBe(false);
+
+  const result = await base.takeResult();
+  expect(result.type).toBe('status');
+  if (result.type !== 'status') return;
+
+  expect(result.state).toBe('interrupted');
+  expect(result.failureClass).toBe('normal');
+  expect(result.fdv1Fallback).toBe(true);
+  expect((result as any).fdv1FallbackTtlMs).toBe(30000);
+  expect(result.errorInfo?.statusCode).toBe(503);
 
   base.close();
 });
@@ -1183,6 +1224,134 @@ it('maps an empty transport failure message to IO Error', async () => {
   if (second.type !== 'status') return;
   expect(second.state).toBe('interrupted');
   expect(second.errorInfo?.message).toBe('IO Error');
+
+  base.close();
+});
+
+it('forwards a normal Retry-After and returns it from the retry strategy', async () => {
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+
+  expect(
+    simulateErrorFilter(mockRequests, {
+      status: 429,
+      message: 'limited',
+      headers: { 'retry-after': '5' },
+    }),
+  ).toBe(true);
+  expect(await base.takeResult()).toMatchObject({
+    state: 'interrupted',
+    failureClass: 'normal',
+    serverDirectedDelay: 5000,
+  });
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+  expect(options.retryDelayStrategy.nextRetryDelay(0)).toBe(5000);
+  base.close();
+});
+
+it('emits a payload-free retryReset after 60 seconds of valid stream health', async () => {
+  jest.useFakeTimers();
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+  sendFullTransfer(mockEventSource, [{ key: 'flag', version: 1, value: true }]);
+  expect((await base.takeResult()).type).toBe('changeSet');
+
+  const pending = base.takeResult();
+  const observer = jest.fn();
+  pending.then(observer);
+  await jest.advanceTimersByTimeAsync(59999);
+  expect(observer).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(1);
+  expect(await pending).toMatchObject({
+    type: 'status',
+    state: 'valid',
+    retryReset: true,
+  });
+  base.close();
+});
+
+it('does not anchor stream health on a heartbeat', async () => {
+  jest.useFakeTimers();
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+  simulateEvent(mockEventSource, 'heart-beat', {});
+  await jest.advanceTimersByTimeAsync(60000);
+
+  sendFullTransfer(mockEventSource, [{ key: 'flag', version: 1, value: true }]);
+  expect((await base.takeResult()).type).toBe('changeSet');
+  base.close();
+});
+
+it('records an RN HTTP failure once when onerror with xhrStatus precedes the filter', async () => {
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+
+  // The React Native transport dispatches a distinct error object carrying
+  // xhrStatus to onerror BEFORE running the filter with the real HTTP status.
+  mockEventSource.onerror({ type: 'error', message: 'Error 500', xhrStatus: 500, xhrState: 4 });
+
+  expect(simulateErrorFilter(mockRequests, { status: 500, message: 'Error 500' })).toBe(true);
+
+  // The filter's result is the only one queued for the failure.
+  const result = await base.takeResult();
+  expect(result.type).toBe('status');
+  if (result.type !== 'status') return;
+  expect(result.state).toBe('interrupted');
+  expect(result.errorInfo?.kind).toBe('ERROR_RESPONSE');
+  expect(result.errorInfo?.statusCode).toBe(500);
+
+  const raced = await Promise.race([
+    base.takeResult().then(() => 'second-result'),
+    new Promise((resolve) => setTimeout(() => resolve('no-second-result'), 50)),
+  ]);
+  expect(raced).toBe('no-second-result');
+
+  // One recording means the first retry uses the first backoff target (initial
+  // delay 1000, halved by jitter). A second recording would exceed it.
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+  const delay = options.retryDelayStrategy.nextRetryDelay(0);
+  expect(delay).toBeGreaterThan(500);
+  expect(delay).toBeLessThanOrEqual(1000);
+
+  base.close();
+});
+
+it('records an RN status-less failure once when onerror with xhrStatus 0 precedes the filter', async () => {
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+
+  // A React Native network failure dispatches xhrStatus 0 to onerror and is
+  // then followed by a filter call with status 0.
+  mockEventSource.onerror({ type: 'error', message: '', xhrStatus: 0, xhrState: 4 });
+
+  expect(simulateErrorFilter(mockRequests, { status: 0, message: '' })).toBe(true);
+
+  const result = await base.takeResult();
+  expect(result.type).toBe('status');
+  if (result.type !== 'status') return;
+  expect(result.state).toBe('interrupted');
+  expect(result.errorInfo?.kind).toBe('NETWORK_ERROR');
+
+  const raced = await Promise.race([
+    base.takeResult().then(() => 'second-result'),
+    new Promise((resolve) => setTimeout(() => resolve('no-second-result'), 50)),
+  ]);
+  expect(raced).toBe('no-second-result');
+
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+  const delay = options.retryDelayStrategy.nextRetryDelay(0);
+  expect(delay).toBeGreaterThan(500);
+  expect(delay).toBeLessThanOrEqual(1000);
 
   base.close();
 });

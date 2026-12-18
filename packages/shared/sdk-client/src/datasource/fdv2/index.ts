@@ -11,6 +11,7 @@ export { makeFDv2Requestor } from './FDv2Requestor';
 
 export type {
   ChangeSetResult,
+  FailureClass,
   FDv2SourceResult,
   SourceState,
   StatusResult,
@@ -20,14 +21,18 @@ export type Synchronizer = internal.Synchronizer;
 
 export const {
   changeSet,
+  errorInfoFromError,
   errorInfoFromHttpError,
   errorInfoFromInvalidData,
   errorInfoFromNetworkError,
   errorInfoFromUnknown,
   goodbye,
+  hasPayloadData,
   interrupted,
+  NO_FALLBACK,
   shutdown,
   terminalError,
+  valid,
 } = internal;
 
 export { calculatePollDelay } from './calculatePollDelay';

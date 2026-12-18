@@ -281,6 +281,7 @@ it('rejects when a cache initializer is followed by a non-cache initializer and 
 });
 
 it('rejects when a cache initializer returns transfer-none but synchronizers exist', async () => {
+  jest.useFakeTimers();
   const dataCallback = jest.fn();
   const statusManager = makeStatusManager();
   const nonePayload = makePayload({ type: 'none' });
@@ -300,10 +301,18 @@ it('rejects when a cache initializer returns transfer-none but synchronizers exi
     dataCallback,
     statusManager,
     selectorGetter: noSelector,
+    random: () => 0,
   });
 
-  await expect(ds.start()).rejects.toThrow('All data sources exhausted');
-  ds.close();
+  try {
+    const start = ds.start();
+    start.catch(() => {});
+    await jest.advanceTimersByTimeAsync(1000);
+    await expect(start).rejects.toThrow('All data sources exhausted');
+  } finally {
+    ds.close();
+    jest.useRealTimers();
+  }
 });
 
 it('continues past initializer errors', async () => {
@@ -404,7 +413,8 @@ it('delivers changeSet from synchronizer to callback', async () => {
   ds.close();
 });
 
-it('blocks synchronizer on terminal error and moves to next', async () => {
+it('parks a terminal synchronizer and moves to next', async () => {
+  jest.useFakeTimers();
   const dataCallback = jest.fn();
   const statusManager = makeStatusManager();
   const logger = makeLogger();
@@ -425,14 +435,21 @@ it('blocks synchronizer on terminal error and moves to next', async () => {
     statusManager,
     selectorGetter: noSelector,
     logger,
+    random: () => 0,
   });
 
-  await ds.start();
+  try {
+    const start = ds.start();
+    await jest.advanceTimersByTimeAsync(1000);
+    await start;
 
-  expect(logger.error).toHaveBeenCalled();
-  expect(statusManager.reportError).toHaveBeenCalled();
-  expect(dataCallback).toHaveBeenCalledWith(payload);
-  ds.close();
+    expect(logger.error).toHaveBeenCalled();
+    expect(statusManager.reportError).toHaveBeenCalled();
+    expect(dataCallback).toHaveBeenCalledWith(payload);
+  } finally {
+    ds.close();
+    jest.useRealTimers();
+  }
 });
 
 it('continues on interrupted results from synchronizer', async () => {
@@ -492,6 +509,7 @@ it('continues on goodbye results from synchronizer', async () => {
 });
 
 it('rejects start() when all synchronizers are exhausted without data', async () => {
+  jest.useFakeTimers();
   const dataCallback = jest.fn();
   const statusManager = makeStatusManager();
 
@@ -506,18 +524,27 @@ it('rejects start() when all synchronizers are exhausted without data', async ()
     dataCallback,
     statusManager,
     selectorGetter: noSelector,
+    random: () => 0,
   });
 
-  await expect(ds.start()).rejects.toThrow('All data sources exhausted');
-  ds.close();
+  try {
+    const start = ds.start();
+    start.catch(() => {});
+    await jest.advanceTimersByTimeAsync(1000);
+    await expect(start).rejects.toThrow('All data sources exhausted');
+  } finally {
+    ds.close();
+    jest.useRealTimers();
+  }
 });
 
 it('reports VALID when a synchronizer emits a valid status', async () => {
+  jest.useFakeTimers();
   const dataCallback = jest.fn();
   const statusManager = makeStatusManager();
 
-  // A valid status carries no payload; start() ends when the following
-  // shutdown exhausts the source without initialization data.
+  // A valid status carries no payload; the following shutdown parks the
+  // source and the orchestrator exhausts without initialization data.
   const sync = makeMockSynchronizer([valid(), shutdown()]);
   const slots: internal.SynchronizerSlot[] = [
     internal.createSynchronizerSlot({ create: () => sync }),
@@ -529,12 +556,21 @@ it('reports VALID when a synchronizer emits a valid status', async () => {
     dataCallback,
     statusManager,
     selectorGetter: noSelector,
+    random: () => 0,
   });
 
-  await expect(ds.start()).rejects.toThrow('closed before initialization');
+  try {
+    const start = ds.start();
+    start.catch(() => {});
+    await jest.advanceTimersByTimeAsync(1000);
+    await expect(start).rejects.toThrow('All data sources exhausted');
 
-  expect(statusManager.requestStateUpdate).toHaveBeenCalledWith('VALID');
-  expect(dataCallback).not.toHaveBeenCalled();
+    expect(statusManager.requestStateUpdate).toHaveBeenCalledWith('VALID');
+    expect(dataCallback).not.toHaveBeenCalled();
+  } finally {
+    ds.close();
+    jest.useRealTimers();
+  }
 });
 
 // -- fdv1 fallback --
@@ -764,6 +800,79 @@ it('recovers to the primary synchronizer at the condition deadline', async () =>
   }
 });
 
+it('recovers to primary after the fallback remains valid for the recovery timeout', async () => {
+  jest.useFakeTimers();
+  let ds: ReturnType<typeof createFDv2DataSource> | undefined;
+  try {
+    const dataCallback = jest.fn();
+    const statusManager = makeStatusManager();
+    const logger = makeLogger();
+    const primaryPayload = makePayload({ state: 'primary-recovered' });
+    const fallbackPayload = makePayload({ state: 'fallback-valid' });
+    let primaryCreations = 0;
+    let primaryPending: ((result: FDv2SourceResult) => void) | undefined;
+    const primaryFactory = () => {
+      primaryCreations += 1;
+      if (primaryCreations === 1) {
+        return {
+          next: jest
+            .fn<Promise<FDv2SourceResult>, []>()
+            .mockResolvedValueOnce(interrupted(makeErrorInfo(), { fdv1Fallback: false }))
+            .mockReturnValue(
+              new Promise<FDv2SourceResult>((resolve) => {
+                primaryPending = resolve;
+              }),
+            ),
+          close() {
+            primaryPending?.(shutdown());
+          },
+        } as Synchronizer;
+      }
+      return makeMockSynchronizer([changeSet(primaryPayload, { fdv1Fallback: false })]);
+    };
+    let fallbackPending: ((result: FDv2SourceResult) => void) | undefined;
+    const fallbackFactory = () => ({
+      next: jest
+        .fn<Promise<FDv2SourceResult>, []>()
+        .mockResolvedValueOnce(changeSet(fallbackPayload, { fdv1Fallback: false }))
+        .mockReturnValue(
+          new Promise<FDv2SourceResult>((resolve) => {
+            fallbackPending = resolve;
+          }),
+        ),
+      close() {
+        fallbackPending?.(shutdown());
+      },
+    });
+    const slots: internal.SynchronizerSlot[] = [
+      internal.createSynchronizerSlot({ create: primaryFactory }),
+      internal.createSynchronizerSlot({ create: fallbackFactory }),
+    ];
+    ds = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerSlots: slots,
+      dataCallback,
+      statusManager,
+      selectorGetter: noSelector,
+      logger,
+      fallbackTimeoutMs: 10,
+      recoveryTimeoutMs: 20,
+    });
+
+    const start = ds.start();
+    await jest.advanceTimersByTimeAsync(10);
+    await start;
+    expect(primaryCreations).toBe(1);
+    await jest.advanceTimersByTimeAsync(20);
+    expect(primaryCreations).toBe(2);
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Recovery condition fired'));
+    expect(dataCallback).toHaveBeenCalledWith(primaryPayload);
+  } finally {
+    ds?.close();
+    jest.useRealTimers();
+  }
+});
+
 // -- close --
 
 it('close during initialization causes start to reject', async () => {
@@ -917,11 +1026,9 @@ it('resolves with initializer data even when no synchronizers exist', async () =
 
 // -- shutdown exits immediately --
 
-it('shutdown result from synchronizer exits without moving to next', async () => {
-  const dataCallback = jest.fn();
-  const statusManager = makeStatusManager();
+it('parks a synchronizer that shuts down without a close request', async () => {
+  jest.useFakeTimers();
   const payload = makePayload({ state: 'selector' });
-
   const secondSyncFactory = jest.fn(() =>
     makeMockSynchronizer([changeSet(payload, { fdv1Fallback: false })]),
   );
@@ -931,22 +1038,26 @@ it('shutdown result from synchronizer exits without moving to next', async () =>
     }),
     internal.createSynchronizerSlot({ create: secondSyncFactory }),
   ];
-
+  const statusManager = makeStatusManager();
   const ds = createFDv2DataSource({
     initializerFactories: [],
     synchronizerSlots: slots,
-    dataCallback,
+    dataCallback: jest.fn(),
     statusManager,
     selectorGetter: noSelector,
+    random: () => 0,
   });
 
-  await ds.start();
-
-  // Wait for the shutdown to be processed before asserting the second synchronizer was never created.
-  await statusManager.waitForState('VALID', 1);
-  expect(dataCallback).toHaveBeenCalledTimes(1);
-  expect(secondSyncFactory).not.toHaveBeenCalled();
-  ds.close();
+  try {
+    const start = ds.start();
+    await jest.advanceTimersByTimeAsync(1000);
+    await start;
+    await statusManager.waitForState('VALID', 2);
+    expect(secondSyncFactory).toHaveBeenCalledTimes(1);
+  } finally {
+    ds.close();
+    jest.useRealTimers();
+  }
 });
 
 it('continues after a failed initializer shutdown and reports a recoverable error', async () => {
@@ -1265,7 +1376,7 @@ it('keeps a single subscription on the pending read across condition ticks', asy
     await jest.advanceTimersByTimeAsync(1000);
 
     expect(logger.warn).toHaveBeenCalledWith(
-      'Fallback condition fired, moving to next synchronizer.',
+      expect.stringContaining('Fallback condition fired, moving from synchronizer'),
     );
     expect(next).toHaveBeenCalledTimes(2);
     expect(readSubscriptions + wrapperSubscriptions).toBe(1);
@@ -1672,7 +1783,7 @@ it('handles an already-due condition without a zero-delay busy loop', async () =
     await starting;
 
     expect(fallbackCreate).toHaveBeenCalledTimes(1);
-    expect(primary.next).toHaveBeenCalledTimes(2);
+    expect(primary.next).toHaveBeenCalledTimes(1);
   } finally {
     ds?.close();
     jest.useRealTimers();
@@ -1725,7 +1836,8 @@ it('clears the condition timer when close settles the pending read', async () =>
   }
 });
 
-it('rejects start when a direct synchronizer read rejects before initialization', async () => {
+it('parks a synchronizer whose direct read rejects before initialization', async () => {
+  const statusManager = makeStatusManager();
   const sync: Synchronizer = {
     next: jest.fn().mockRejectedValue(new Error('read failed')),
     close: jest.fn(),
@@ -1734,22 +1846,26 @@ it('rejects start when a direct synchronizer read rejects before initialization'
     initializerFactories: [],
     synchronizerSlots: [internal.createSynchronizerSlot({ create: () => sync })],
     dataCallback: jest.fn(),
-    statusManager: makeStatusManager(),
+    statusManager,
     selectorGetter: noSelector,
   });
 
-  await expect(ds.start()).rejects.toThrow('read failed');
-  expect(sync.close).toHaveBeenCalledTimes(1);
+  await expect(ds.start()).rejects.toThrow('All data sources exhausted');
+  expect(statusManager.reportError).toHaveBeenCalledWith('UNKNOWN', 'read failed', undefined, true);
   ds.close();
 });
 
-it('logs a direct synchronizer read rejection after initialization', async () => {
+it('parks a synchronizer whose direct read rejects after initialization', async () => {
   const logger = makeLogger();
   let resolveLogged: (() => void) | undefined;
   const logged = new Promise<void>((resolve) => {
     resolveLogged = resolve;
   });
-  logger.error.mockImplementation(() => resolveLogged?.());
+  logger.warn.mockImplementation((message: string) => {
+    if (message.includes('Synchronizer interrupted')) {
+      resolveLogged?.();
+    }
+  });
   const payload = makePayload({ state: 'selector' });
   const sync: Synchronizer = {
     next: jest
@@ -1770,8 +1886,8 @@ it('logs a direct synchronizer read rejection after initialization', async () =>
   await ds.start();
   await logged;
 
-  expect(logger.error).toHaveBeenCalledWith('Orchestration error: Error: read failed');
-  expect(sync.close).toHaveBeenCalledTimes(1);
+  expect(logger.warn).toHaveBeenCalledWith('Synchronizer interrupted: read failed');
+  expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('is backing off'));
   ds.close();
 });
 
@@ -1782,7 +1898,11 @@ it('logs a direct synchronizer read rejection after a condition-driven fallback'
   const logged = new Promise<void>((resolve) => {
     resolveLogged = resolve;
   });
-  logger.error.mockImplementation(() => resolveLogged?.());
+  logger.warn.mockImplementation((message: string) => {
+    if (message.includes('fallback read failed')) {
+      resolveLogged?.();
+    }
+  });
   const payload = makePayload({ state: 'selector' });
   const primary: Synchronizer = {
     next: jest
@@ -1815,7 +1935,7 @@ it('logs a direct synchronizer read rejection after a condition-driven fallback'
     await jest.advanceTimersByTimeAsync(1000);
     await logged;
 
-    expect(logger.error).toHaveBeenCalledWith('Orchestration error: Error: fallback read failed');
+    expect(logger.warn).toHaveBeenCalledWith('Synchronizer interrupted: fallback read failed');
   } finally {
     ds.close();
     jest.useRealTimers();
