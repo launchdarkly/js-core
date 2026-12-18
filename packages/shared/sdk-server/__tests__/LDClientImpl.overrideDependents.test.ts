@@ -1,7 +1,5 @@
 import { AsyncQueue } from 'launchdarkly-js-test-helpers';
 
-import { sleep } from '@launchdarkly/js-sdk-common';
-
 import LDClientImpl from '../src/LDClientImpl';
 import { createBasicPlatform } from './createBasicPlatform';
 import { makeCallbacks, makeFDv2Client } from './overrides/overridesTestSupport';
@@ -70,6 +68,9 @@ describe('given an initialized FDv2 client with an override that references a La
   let queue: AsyncQueue<string>;
 
   beforeEach(async () => {
+    // Custom polling synchronizers are held to the 30 second minimum, so the test moves a fake
+    // clock to the second poll instead of waiting for it.
+    jest.useFakeTimers();
     body = payload(1, 1);
     const platform = createBasicPlatform();
     platform.requests.fetch = jest.fn(() =>
@@ -82,11 +83,10 @@ describe('given an initialized FDv2 client with an override that references a La
       {
         dataSystem: {
           overrides: source,
-          // The poll interval is in seconds; the test waits for the second poll.
           dataSource: {
             dataSourceOptionsType: 'custom',
             initializers: [],
-            synchronizers: [{ type: 'polling', pollInterval: 1 }],
+            synchronizers: [{ type: 'polling', pollInterval: 30 }],
           },
         },
       },
@@ -97,6 +97,7 @@ describe('given an initialized FDv2 client with an override that references a La
 
   afterEach(() => {
     client.close();
+    jest.useRealTimers();
   });
 
   // Takes every notification that has arrived, waiting briefly for stragglers, so that a later
@@ -109,7 +110,7 @@ describe('given an initialized FDv2 client with an override that references a La
         keys.push(await queue.take());
       }
       // eslint-disable-next-line no-await-in-loop
-      await sleep(100);
+      await jest.advanceTimersByTimeAsync(100);
       if (queue.isEmpty()) {
         return keys;
       }
@@ -127,8 +128,9 @@ describe('given an initialized FDv2 client with an override that references a La
     // The next poll delivers a new data set in which only the segment changed. The LaunchDarkly
     // flag is unchanged, so the override is the only flag notified.
     body = payload(2, 2);
+    await jest.advanceTimersByTimeAsync(30_000);
     expect(await queue.take()).toEqual('overridden');
-    await sleep(100);
+    await jest.advanceTimersByTimeAsync(100);
     expect(queue.isEmpty()).toBeTruthy();
   });
 });

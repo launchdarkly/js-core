@@ -15,6 +15,7 @@ import {
 import { LDBigSegmentsOptions, LDOptions, LDProxyOptions, LDTLSOptions } from '../api';
 import { Hook } from '../api/integrations';
 import {
+  CustomDataSourceOptions,
   DataSourceOptions,
   FDv1FallbackConfiguration,
   isCustomOptions,
@@ -271,6 +272,42 @@ function rejectDataSourceBaseUri(dataSource: Options, validatedDataSource: Optio
   return [OptionMessages.unknownOption('dataSystem.dataSource.baseUri')];
 }
 
+// Custom mode skips validateTypesAndNames, so a polling synchronizer's pollInterval would
+// otherwise reach the polling processor unchecked. Hold it to the same minimum as the
+// pollingOnly form and the top-level pollInterval option. Initializers are not checked:
+// a polling initializer polls once and never reads pollInterval.
+function validateCustomOptions(options: CustomDataSourceOptions): {
+  errors: string[];
+  validatedOptions: CustomDataSourceOptions;
+} {
+  const errors: string[] = [];
+  const validator = validations.pollInterval as NumberWithMinimum;
+  if (!Array.isArray(options.synchronizers)) {
+    return { errors, validatedOptions: options };
+  }
+
+  const synchronizers = options.synchronizers.map((synchronizer, index) => {
+    if (synchronizer?.type !== 'polling' || synchronizer.pollInterval === undefined) {
+      return synchronizer;
+    }
+    const { pollInterval } = synchronizer;
+    if (validator.is(pollInterval)) {
+      return synchronizer;
+    }
+    const name = `dataSystem.dataSource.synchronizers[${index}].pollInterval`;
+    if (TypeValidators.Number.is(pollInterval)) {
+      errors.push(OptionMessages.optionBelowMinimum(name, pollInterval, validator.min));
+      return { ...synchronizer, pollInterval: validator.min };
+    }
+    // Drop a value of the wrong type so the synchronizer uses the default interval.
+    errors.push(OptionMessages.wrongOptionType(name, validator.getType(), typeof pollInterval));
+    const { pollInterval: _dropped, ...rest } = synchronizer;
+    return rest;
+  });
+
+  return { errors, validatedOptions: { ...options, synchronizers } };
+}
+
 function validateDataSystemOptions(options: Options): {
   errors: string[];
   validatedOptions: Options;
@@ -354,8 +391,9 @@ function validateDataSystemOptions(options: Options): {
       ));
       errors.push(...rejectDataSourceBaseUri(options.dataSource, validatedDataSourceOptions));
     } else if (isCustomOptions(options.dataSource)) {
-      validatedDataSourceOptions = options.dataSource;
-      errors = [];
+      ({ errors, validatedOptions: validatedDataSourceOptions } = validateCustomOptions(
+        options.dataSource,
+      ));
     } else {
       // provided datasource options don't fit any expected form, drop them and use defaults
       validatedDataSourceOptions = defaultStandardDataSourceOptions;
