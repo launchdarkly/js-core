@@ -1,10 +1,9 @@
 import { internal, LDLogger } from '@launchdarkly/js-sdk-common';
 
-import { createAsyncQueue } from './AsyncQueue';
 import { FDv2Requestor } from './FDv2Requestor';
 import { poll } from './PollingBase';
 
-const { shutdown } = internal;
+const { createAsyncQueue, shutdown } = internal;
 
 /**
  * Creates a continuous polling synchronizer that periodically polls for FDv2

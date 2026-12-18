@@ -1,8 +1,11 @@
 import { createConditionTracker } from '../../../src/internal/fdv2/Conditions';
 import {
   changeSet,
+  errorInfoFromUnknown,
   goodbye,
   interrupted,
+  shutdown,
+  terminalError,
   valid,
 } from '../../../src/internal/fdv2/FDv2SourceResult';
 
@@ -62,6 +65,28 @@ it('ends the valid interval on a goodbye without starting an interruption', () =
   tracker.inform(valid(), 3000);
   expect(tracker.shouldRecover(302999, true)).toBe(false);
   expect(tracker.shouldRecover(303000, true)).toBe(true);
+});
+
+it('does not start a fallback timer for terminal_error or shutdown', () => {
+  const tracker = createConditionTracker(0, { initFallbackTimeoutMs: false });
+  const errorInfo = errorInfoFromUnknown('failed');
+
+  tracker.inform(terminalError(errorInfo, noFallback), 1000);
+  expect(tracker.shouldFallback(1000000, true, 2)).toBe(false);
+  expect(tracker.nextDeadlineMs(true, 2, false)).toBeUndefined();
+
+  tracker.inform(shutdown(errorInfo, noFallback, 'unexpected'), 2000);
+  expect(tracker.shouldFallback(1000000, true, 2)).toBe(false);
+  expect(tracker.nextDeadlineMs(true, 2, false)).toBeUndefined();
+});
+
+it('keeps an interruption running across a goodbye', () => {
+  const tracker = createConditionTracker(0, { initFallbackTimeoutMs: false });
+  tracker.inform(interrupted(undefined, noFallback), 1000);
+  tracker.inform(goodbye('migrate'), 2000);
+
+  expect(tracker.shouldFallback(121000, true, 2)).toBe(true);
+  expect(tracker.nextDeadlineMs(true, 2, false)).toEqual(121000);
 });
 
 it('supports client recovery based on active-source duration', () => {

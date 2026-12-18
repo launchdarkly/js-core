@@ -1,3 +1,4 @@
+import type { LDLogger } from '../../api/logging/LDLogger';
 import type { Initializer, InitializerFactory } from './Initializer';
 import type { Synchronizer } from './Synchronizer';
 import type { SynchronizerSlot } from './SynchronizerSlot';
@@ -21,6 +22,7 @@ export function createSourceManager(
   initializerFactories: InitializerFactory[],
   synchronizerSlots: SynchronizerSlot[],
   selectorGetter: () => string | undefined,
+  logger?: LDLogger,
 ): SourceManager {
   const slots: SynchronizerSlot[] = [...synchronizerSlots];
   let initializerIndex = -1;
@@ -35,7 +37,11 @@ export function createSourceManager(
     const toClose = active;
     active = undefined;
     activeName = undefined;
-    toClose?.close();
+    try {
+      toClose?.close();
+    } catch {
+      logger?.warn('Failed to close the active source.');
+    }
   }
 
   function getNextSynchronizer(): Synchronizer | undefined {

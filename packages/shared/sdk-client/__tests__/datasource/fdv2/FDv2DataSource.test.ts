@@ -1739,6 +1739,7 @@ it('rejects start when a direct synchronizer read rejects before initialization'
   });
 
   await expect(ds.start()).rejects.toThrow('read failed');
+  expect(sync.close).toHaveBeenCalledTimes(1);
   ds.close();
 });
 
@@ -1770,6 +1771,7 @@ it('logs a direct synchronizer read rejection after initialization', async () =>
   await logged;
 
   expect(logger.error).toHaveBeenCalledWith('Orchestration error: Error: read failed');
+  expect(sync.close).toHaveBeenCalledTimes(1);
   ds.close();
 });
 
