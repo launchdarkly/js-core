@@ -514,6 +514,34 @@ it('records park counts in the caller-supplied map', () => {
   manager.close();
 });
 
+it('ignores a non-finite operating cadence', () => {
+  const nanFactory = {
+    ...synchronizerFactory('primary'),
+    operatingCadenceMs: Number.NaN,
+  };
+  const manager = createSourceManager([], [createSynchronizerSlot(nanFactory)], () => undefined, {
+    now: () => 0,
+    random: () => 0,
+  });
+  manager.getNextSynchronizer();
+  expect(manager.parkCurrentSynchronizer()).toBe(300000);
+  manager.close();
+
+  const infiniteFactory = {
+    ...synchronizerFactory('primary'),
+    operatingCadenceMs: Number.POSITIVE_INFINITY,
+  };
+  const infinite = createSourceManager(
+    [],
+    [createSynchronizerSlot(infiniteFactory)],
+    () => undefined,
+    { now: () => 0, random: () => 0 },
+  );
+  infinite.getNextSynchronizer();
+  expect(infinite.parkCurrentSynchronizer()).toBe(300000);
+  infinite.close();
+});
+
 it('restores an escalated park count into a new slot', () => {
   const factory = synchronizerFactory('primary');
   const parkCounts = new Map<any, number>([[factory, 1]]);
