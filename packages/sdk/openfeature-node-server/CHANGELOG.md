@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.1.16](https://github.com/launchdarkly/js-core/compare/openfeature-node-server-v2.1.15...openfeature-node-server-v2.1.16) (2026-12-18)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @launchdarkly/node-server-sdk bumped from 9.18.0 to 9.18.1
+  * peerDependencies
+    * @launchdarkly/node-server-sdk bumped from ^9.0.0 to ^9.18.1
+
 ## [2.1.15](https://github.com/launchdarkly/js-core/compare/openfeature-node-server-v2.1.14...openfeature-node-server-v2.1.15) (2026-12-17)
 
 

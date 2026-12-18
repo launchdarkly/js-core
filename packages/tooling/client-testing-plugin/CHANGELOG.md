@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.0.40](https://github.com/launchdarkly/js-core/compare/client-testing-plugin-v1.0.39...client-testing-plugin-v1.0.40) (2026-12-18)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @launchdarkly/react-sdk bumped from 4.2.10 to 4.2.11
+  * peerDependencies
+    * @launchdarkly/react-sdk bumped from ^4.1.4 to ^4.2.11
+
 ## [1.0.39](https://github.com/launchdarkly/js-core/compare/client-testing-plugin-v1.0.38...client-testing-plugin-v1.0.39) (2026-12-17)
 
 
