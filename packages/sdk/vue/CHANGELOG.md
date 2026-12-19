@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.0.18](https://github.com/launchdarkly/js-core/compare/vue-client-sdk-v3.0.17...vue-client-sdk-v3.0.18) (2026-12-19)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-client-sdk bumped from 4.14.8 to 4.14.9
+
 ## [3.0.17](https://github.com/launchdarkly/js-core/compare/vue-client-sdk-v3.0.16...vue-client-sdk-v3.0.17) (2026-12-17)
 
 

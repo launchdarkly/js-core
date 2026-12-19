@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.50](https://github.com/launchdarkly/js-core/compare/fastly-server-sdk-v0.2.49...fastly-server-sdk-v0.2.50) (2026-12-19)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-server-sdk-common bumped from 2.28.1 to 2.29.0
+
 ## [0.2.49](https://github.com/launchdarkly/js-core/compare/fastly-server-sdk-v0.2.48...fastly-server-sdk-v0.2.49) (2026-12-18)
 
 

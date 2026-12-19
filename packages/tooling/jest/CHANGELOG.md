@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.48](https://github.com/launchdarkly/js-core/compare/jest-v1.0.47...jest-v1.0.48) (2026-12-19)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/react-native-client-sdk bumped from ~10.23.10 to ~10.23.11
+
 ## [1.0.47](https://github.com/launchdarkly/js-core/compare/jest-v1.0.46...jest-v1.0.47) (2026-12-17)
 
 

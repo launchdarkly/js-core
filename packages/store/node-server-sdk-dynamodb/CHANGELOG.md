@@ -1,5 +1,16 @@
 # Changelog
 
+## [6.4.18](https://github.com/launchdarkly/js-core/compare/node-server-sdk-dynamodb-v6.4.17...node-server-sdk-dynamodb-v6.4.18) (2026-12-19)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @launchdarkly/node-server-sdk bumped from 9.18.1 to 9.18.2
+  * peerDependencies
+    * @launchdarkly/node-server-sdk bumped from >=9.14.1 to >=9.18.2
+
 ## [6.4.17](https://github.com/launchdarkly/js-core/compare/node-server-sdk-dynamodb-v6.4.16...node-server-sdk-dynamodb-v6.4.17) (2026-12-18)
 
 
