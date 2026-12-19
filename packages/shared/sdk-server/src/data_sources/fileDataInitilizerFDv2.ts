@@ -12,6 +12,7 @@ import { FileSystemDataSourceConfiguration } from '../api';
 import { Flag } from '../evaluation/data/Flag';
 import { Segment } from '../evaluation/data/Segment';
 import { processFlag, processSegment } from '../store/serialization';
+import { createLegacyInitializer } from './fdv2/LegacySourceAdapter';
 import {
   FileDataPolicy,
   FileReloader,
@@ -72,7 +73,10 @@ function byKey<T>(items: KeyedItem<T>[]): { [key: string]: T } {
  *
  * @internal
  */
-export default class FileDataInitializerFDv2 implements subsystemCommon.DataSource {
+export default class FileDataInitializerFDv2
+  implements subsystemCommon.DataSource, internal.Initializer
+{
+  private _orchestratorInitializer?: internal.Initializer;
   private _paths: Array<string>;
   private _logger: LDLogger | undefined;
   private _filesystem: Filesystem;
@@ -179,5 +183,17 @@ export default class FileDataInitializerFDv2 implements subsystemCommon.DataSour
 
   stop() {
     this._reloader?.close();
+  }
+
+  run(): Promise<internal.FDv2SourceResult> {
+    this._orchestratorInitializer ??= createLegacyInitializer(this, this._logger);
+    return this._orchestratorInitializer.run();
+  }
+
+  close(): void {
+    // Always close through the adapter so a close before the first run() is
+    // remembered. A later run() then returns shutdown instead of reading.
+    this._orchestratorInitializer ??= createLegacyInitializer(this, this._logger);
+    this._orchestratorInitializer.close();
   }
 }

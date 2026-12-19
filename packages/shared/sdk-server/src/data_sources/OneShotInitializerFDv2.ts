@@ -11,13 +11,17 @@ import {
 import { Flag } from '../evaluation/data/Flag';
 import { Segment } from '../evaluation/data/Segment';
 import { processFlag, processSegment } from '../store/serialization';
+import { createLegacyInitializer, readFallbackTtlMs } from './fdv2/LegacySourceAdapter';
 import Requestor from './Requestor';
 
 /**
  * @internal
  */
-export default class OneShotInitializerFDv2 implements subsystemCommon.DataSource {
+export default class OneShotInitializerFDv2
+  implements subsystemCommon.DataSource, internal.Initializer
+{
   private _stopped = false;
+  private _orchestratorInitializer?: internal.Initializer;
 
   constructor(
     private readonly _requestor: Requestor,
@@ -36,17 +40,32 @@ export default class OneShotInitializerFDv2 implements subsystemCommon.DataSourc
         return;
       }
 
+      const fallbackTtlMs = fallbackToFDv1 ? readFallbackTtlMs(headers) : undefined;
+      const serverDirectedDelay = internal.readServerDirectedDelayMs(headers);
+
       // Helper used to emit the FDv1 fallback signal once any accompanying payload has been
       // applied. Callers should `return` immediately after invoking it.
       const emitFallback = () => {
-        const status = err?.status;
+        if (err instanceof LDFlagDeliveryFallbackError) {
+          // The requestor already built this error with its HTTP status and
+          // fallback TTL. Reuse it so neither is lost or rephrased.
+          this._logger?.warn(err.message);
+          statusCallback(subsystemCommon.DataSourceState.Closed, err);
+          return;
+        }
         const message = err
           ? httpErrorMessage(err, 'initializer', 'falling back to FDv1')
           : `Response header indicates to fallback to FDv1`;
         this._logger?.warn(message);
         statusCallback(
           subsystemCommon.DataSourceState.Closed,
-          new LDFlagDeliveryFallbackError(DataSourceErrorKind.ErrorResponse, message, status),
+          new LDFlagDeliveryFallbackError(
+            DataSourceErrorKind.ErrorResponse,
+            message,
+            err?.status,
+            fallbackTtlMs,
+            serverDirectedDelay,
+          ),
         );
       };
 
@@ -63,7 +82,17 @@ export default class OneShotInitializerFDv2 implements subsystemCommon.DataSourc
         this._logger?.error(message);
         statusCallback(
           subsystemCommon.DataSourceState.Closed,
-          new LDPollingError(DataSourceErrorKind.ErrorResponse, message, status),
+          new LDPollingError(
+            // A failure with no HTTP status is a transport failure, not an
+            // error response.
+            status === undefined
+              ? DataSourceErrorKind.NetworkError
+              : DataSourceErrorKind.ErrorResponse,
+            message,
+            status,
+            true,
+            serverDirectedDelay,
+          ),
         );
         return;
       }
@@ -78,6 +107,9 @@ export default class OneShotInitializerFDv2 implements subsystemCommon.DataSourc
           new LDPollingError(
             DataSourceErrorKind.InvalidData,
             'One shot initializer response missing body.',
+            undefined,
+            true,
+            serverDirectedDelay,
           ),
         );
         return;
@@ -110,7 +142,7 @@ export default class OneShotInitializerFDv2 implements subsystemCommon.DataSourc
             }
             statusCallback(
               subsystemCommon.DataSourceState.Interrupted,
-              new LDPollingError(errorKind, message),
+              new LDPollingError(errorKind, message, undefined, true, serverDirectedDelay),
             );
           },
           this._logger,
@@ -125,12 +157,18 @@ export default class OneShotInitializerFDv2 implements subsystemCommon.DataSourc
         // attach a fallbackToFDv1 marker to the data object: CompositeDataSource will swap
         // its synchronizer list to FDv1 before resolving the switchToSync transition.
         payloadProcessor.addPayloadListener((payload) => {
-          const data: { initMetadata: any; payload: any; fallbackToFDv1?: boolean } = {
+          const data: {
+            initMetadata: any;
+            payload: any;
+            fallbackToFDv1?: boolean;
+            fdv1FallbackTtlMs?: number;
+          } = {
             initMetadata,
             payload,
           };
           if (fallbackToFDv1) {
             data.fallbackToFDv1 = true;
+            data.fdv1FallbackTtlMs = fallbackTtlMs;
             this._logger?.warn(`Response header indicates to fallback to FDv1`);
           }
           dataCallback(payload.type === 'full' && !!payload.state, data);
@@ -154,7 +192,13 @@ export default class OneShotInitializerFDv2 implements subsystemCommon.DataSourc
         }
         statusCallback(
           subsystemCommon.DataSourceState.Closed,
-          new LDPollingError(DataSourceErrorKind.InvalidData, 'Malformed data in polling response'),
+          new LDPollingError(
+            DataSourceErrorKind.InvalidData,
+            'Malformed data in polling response',
+            undefined,
+            true,
+            serverDirectedDelay,
+          ),
         );
       }
     });
@@ -162,5 +206,17 @@ export default class OneShotInitializerFDv2 implements subsystemCommon.DataSourc
 
   stop() {
     this._stopped = true;
+  }
+
+  run(): Promise<internal.FDv2SourceResult> {
+    this._orchestratorInitializer ??= createLegacyInitializer(this, this._logger);
+    return this._orchestratorInitializer.run();
+  }
+
+  close(): void {
+    // Always close through the adapter so a close before the first run() is
+    // remembered. A later run() then returns shutdown instead of starting.
+    this._orchestratorInitializer ??= createLegacyInitializer(this, this._logger);
+    this._orchestratorInitializer.close();
   }
 }

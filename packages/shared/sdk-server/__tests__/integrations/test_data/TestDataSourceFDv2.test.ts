@@ -361,3 +361,53 @@ it('sends an update to FDv1 and FDv2 clients that use the same TestData', async 
     }),
   });
 });
+
+it('provides the current data through an orchestrator initializer', async () => {
+  const td = new TestData();
+  td.update(td.flag('flag1').variationForAll(true));
+  const source = td.createFDv2Source('initializer');
+
+  const result = await source.run();
+
+  expect(result).toMatchObject({
+    type: 'changeSet',
+    payload: { type: 'full', state: '1' },
+  });
+  source.close();
+});
+
+it('provides full and partial payloads through an orchestrator synchronizer', async () => {
+  const td = new TestData();
+  const source = td.createFDv2Source('synchronizer');
+
+  const full = await source.next();
+  td.update(td.flag('flag1').variationForAll(true));
+  const partial = await source.next();
+
+  expect(full).toMatchObject({ type: 'changeSet', payload: { type: 'full' } });
+  expect(partial).toMatchObject({
+    type: 'changeSet',
+    payload: { type: 'partial', updates: [expect.objectContaining({ key: 'flag1' })] },
+  });
+  source.close();
+});
+
+it('returns shutdown when closed before the first read', async () => {
+  const td = new TestData();
+  const source = td.createFDv2Source('synchronizer');
+
+  source.close();
+
+  await expect(source.next()).resolves.toMatchObject({ state: 'shutdown' });
+});
+
+it('stops only once across repeated closes', () => {
+  const td = new TestData();
+  const source = td.createFDv2Source('synchronizer');
+  const stopSpy = jest.spyOn(source, 'stop');
+
+  source.close();
+  source.close();
+
+  expect(stopSpy).toHaveBeenCalledTimes(1);
+});

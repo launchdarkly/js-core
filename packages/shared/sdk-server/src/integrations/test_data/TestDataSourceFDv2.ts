@@ -1,5 +1,10 @@
 import { internal, subsystem } from '@launchdarkly/js-sdk-common';
 
+import {
+  createLegacyInitializer,
+  createLegacySynchronizer,
+} from '../../data_sources/fdv2/LegacySourceAdapter';
+
 /**
  * How the data system uses an FDv2 test data source.
  *
@@ -20,8 +25,14 @@ export type TestDataSourceFDv2Role = 'initializer' | 'synchronizer';
  *
  * @internal
  */
-export default class TestDataSourceFDv2 implements subsystem.DataSource {
+export default class TestDataSourceFDv2
+  implements subsystem.DataSource, internal.Initializer, internal.Synchronizer
+{
   private _started = false;
+
+  private _orchestratorInitializer?: internal.Initializer;
+
+  private _orchestratorSynchronizer?: internal.Synchronizer;
 
   private _dataCallback?: (basis: boolean, data: any) => void;
 
@@ -77,5 +88,33 @@ export default class TestDataSourceFDv2 implements subsystem.DataSource {
   stop(): void {
     this._dataCallback = undefined;
     this._onStop(this);
+  }
+
+  run(): Promise<internal.FDv2SourceResult> {
+    if (this._role !== 'initializer') {
+      return Promise.reject(new Error('A synchronizer cannot run as an initializer.'));
+    }
+    this._orchestratorInitializer ??= createLegacyInitializer(this);
+    return this._orchestratorInitializer.run();
+  }
+
+  next(): Promise<internal.FDv2SourceResult> {
+    if (this._role !== 'synchronizer') {
+      return Promise.reject(new Error('An initializer cannot produce a synchronizer stream.'));
+    }
+    this._orchestratorSynchronizer ??= createLegacySynchronizer(this, 'testData');
+    return this._orchestratorSynchronizer.next();
+  }
+
+  close(): void {
+    // Always close through the adapter. It remembers the close, so a later
+    // run() or next() returns shutdown, and it stops the source only once.
+    if (this._role === 'initializer') {
+      this._orchestratorInitializer ??= createLegacyInitializer(this);
+      this._orchestratorInitializer.close();
+      return;
+    }
+    this._orchestratorSynchronizer ??= createLegacySynchronizer(this, 'testData');
+    this._orchestratorSynchronizer.close();
   }
 }

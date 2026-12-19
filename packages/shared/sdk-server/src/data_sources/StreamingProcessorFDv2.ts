@@ -1,7 +1,12 @@
 import {
+  classifyHttpStatus,
+  classifyTransportFailure,
   ClientContext,
   DataSourceErrorKind,
   EventSource,
+  EventSourceRetryDelayStrategy,
+  FailureKind,
+  forStreaming,
   getStreamingUri,
   httpErrorMessage,
   HttpErrorResponse,
@@ -10,7 +15,9 @@ import {
   LDHeaders,
   LDLogger,
   LDStreamingError,
+  MAX_TIMER_DELAY_MS,
   Requests,
+  RetryState,
   ServiceEndpoints,
   shouldRetry,
   subsystem as subsystemCommon,
@@ -19,13 +26,73 @@ import {
 import { Flag } from '../evaluation/data/Flag';
 import { Segment } from '../evaluation/data/Segment';
 import { processFlag, processSegment } from '../store/serialization';
+import {
+  asStreamingError,
+  createLegacySynchronizer,
+  readFallbackTtlMs,
+} from './fdv2/LegacySourceAdapter';
 
-export default class StreamingProcessorFDv2 implements subsystemCommon.DataSource {
+/** Reads an error message without letting a hostile value throw. */
+function safeErrorMessage(error: unknown): string {
+  try {
+    return error instanceof Error ? error.message : 'unknown error';
+  } catch {
+    return 'unknown error';
+  }
+}
+
+// The default the retry state substitutes for an invalid configured delay.
+const DEFAULT_STREAM_INITIAL_RECONNECT_DELAY_S = 1;
+const DEFAULT_STREAM_INITIAL_RECONNECT_DELAY_MS = DEFAULT_STREAM_INITIAL_RECONNECT_DELAY_S * 1000;
+
+// The configured delay is in seconds. It is validated before the conversion so
+// a value that overflows the product still converts and caps rather than
+// falling to the default.
+function positiveFiniteSecondsOrDefault(value: number, logger?: LDLogger): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return value;
+  }
+  logger?.warn(
+    `initialReconnectDelayMs must be a positive, finite number of milliseconds; using the default of ${DEFAULT_STREAM_INITIAL_RECONNECT_DELAY_MS}`,
+  );
+  return DEFAULT_STREAM_INITIAL_RECONNECT_DELAY_S;
+}
+
+export default class StreamingProcessorFDv2
+  implements subsystemCommon.DataSource, internal.Synchronizer
+{
+  private _orchestratorSynchronizer?: internal.Synchronizer;
+
+  // True once the orchestrator interface drives this source. Some reports differ
+  // between the two contracts; the callback path must stay unchanged.
+  private _orchestratorMode = false;
+
   private readonly _serviceEndpoints: ServiceEndpoints;
   private readonly _headers: { [key: string]: string | string[] };
   private readonly _logger?: LDLogger;
+  private _retryState: RetryState;
+
+  // The configured reconnect delay in milliseconds, substituted with the
+  // default when invalid. Both the retry state and the transport receive it.
+  private readonly _streamInitialReconnectDelayMillis: number;
 
   private _eventSource?: EventSource;
+
+  // The status callback of the stream that is running. A start that replaces
+  // the stream reports it closed through this callback.
+  private _streamStatusCallback?: (status: subsystemCommon.DataSourceState, err?: any) => void;
+
+  // Pending self-reconnect after a parse failure on the orchestrator path.
+  private _reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // True after stop() until the next start(). A consumer stop during start()
+  // cancels the rest of that start.
+  private _stopped = false;
+
+  // True while the source is started and not stopped. A repeated public start
+  // has no effect.
+  private _started = false;
+
   private _requests: Requests;
   private _connectionAttemptStartTime?: number;
 
@@ -43,6 +110,7 @@ export default class StreamingProcessorFDv2 implements subsystemCommon.DataSourc
     // set when this source needs its own endpoint in a composite chain; leave undefined
     // to fall back to the shared config.serviceEndpoints
     serviceEndpointsOverride?: ServiceEndpoints,
+    private readonly _orchestratorSelectorGetter: () => string | undefined = () => undefined,
   ) {
     const { basicConfiguration, platform } = clientContext;
     const { logger, serviceEndpoints } = basicConfiguration;
@@ -51,6 +119,11 @@ export default class StreamingProcessorFDv2 implements subsystemCommon.DataSourc
     this._headers = { ...baseHeaders };
     this._serviceEndpoints = serviceEndpointsOverride ?? serviceEndpoints;
     this._logger = logger;
+    this._streamInitialReconnectDelayMillis = Math.min(
+      positiveFiniteSecondsOrDefault(this._streamInitialReconnectDelay, this._logger) * 1000,
+      MAX_TIMER_DELAY_MS,
+    );
+    this._retryState = forStreaming(this._streamInitialReconnectDelayMillis, this._logger);
     this._requests = requests;
   }
 
@@ -83,13 +156,21 @@ export default class StreamingProcessorFDv2 implements subsystemCommon.DataSourc
     err: HttpErrorResponse,
     statusCallback: (status: subsystemCommon.DataSourceState, err?: any) => void,
   ) {
+    const serverDirectedDelay = internal.readServerDirectedDelayMs(err.headers);
+
     // this is a short term error and will be removed once FDv2 adoption is sufficient.
     if (err.headers?.[`x-ld-fd-fallback`] === `true`) {
       const fallbackErr = new LDFlagDeliveryFallbackError(
         DataSourceErrorKind.ErrorResponse,
         `Response header indicates to fallback to FDv1`,
         err.status,
+        readFallbackTtlMs(err.headers),
+        serverDirectedDelay,
       );
+      // A re-entrant start must not report this terminal stream Closed again.
+      if (this._streamStatusCallback === statusCallback) {
+        this._streamStatusCallback = undefined;
+      }
       statusCallback(subsystemCommon.DataSourceState.Closed, fallbackErr);
       return false;
     }
@@ -97,9 +178,19 @@ export default class StreamingProcessorFDv2 implements subsystemCommon.DataSourc
     if (!shouldRetry(err)) {
       this._logger?.error(httpErrorMessage(err, 'streaming request'));
       this._logConnectionResult(false);
+      // A re-entrant start must not report this terminal stream Closed again.
+      if (this._streamStatusCallback === statusCallback) {
+        this._streamStatusCallback = undefined;
+      }
       statusCallback(
         subsystemCommon.DataSourceState.Closed,
-        new LDStreamingError(DataSourceErrorKind.ErrorResponse, err.message, err.status, false),
+        new LDStreamingError(
+          DataSourceErrorKind.ErrorResponse,
+          err.message,
+          err.status,
+          false,
+          serverDirectedDelay,
+        ),
       );
       return false;
     }
@@ -107,7 +198,22 @@ export default class StreamingProcessorFDv2 implements subsystemCommon.DataSourc
     this._logger?.warn(httpErrorMessage(err, 'streaming request', 'will retry'));
     this._logConnectionResult(false);
     this._logConnectionAttempt();
-    statusCallback(subsystemCommon.DataSourceState.Interrupted);
+    const kind: FailureKind =
+      err.status !== undefined ? classifyHttpStatus(err.status) : classifyTransportFailure();
+    if (serverDirectedDelay !== undefined) {
+      this._retryState.applyServerDirectedRetry(serverDirectedDelay);
+    }
+    this._retryState.recordFailure(kind);
+    // The orchestrator path needs the error detail to classify the failure. The
+    // callback path must not receive it.
+    if (this._orchestratorMode) {
+      statusCallback(
+        subsystemCommon.DataSourceState.Interrupted,
+        asStreamingError(err, serverDirectedDelay),
+      );
+    } else {
+      statusCallback(subsystemCommon.DataSourceState.Interrupted);
+    }
     return true;
   }
 
@@ -116,8 +222,62 @@ export default class StreamingProcessorFDv2 implements subsystemCommon.DataSourc
     statusCallback: (status: subsystemCommon.DataSourceState, err?: any) => void,
     selectorGetter?: () => string | undefined,
   ) {
+    if (this._started && !this._stopped) {
+      return;
+    }
+    this._startStream(dataCallback, statusCallback, selectorGetter, true);
+  }
+
+  private _startStream(
+    dataCallback: (basis: boolean, data: any) => void,
+    statusCallback: (status: subsystemCommon.DataSourceState, err?: any) => void,
+    selectorGetter: (() => string | undefined) | undefined,
+    freshRetryState: boolean,
+  ) {
+    if (freshRetryState) {
+      this._retryState = forStreaming(this._streamInitialReconnectDelayMillis, this._logger);
+    }
+    this._started = true;
+    this._stopped = false;
+    // A start during the reconnect wait supersedes the timer. The callback
+    // clears it before calling start, so this only fires for an outside start.
+    if (this._reconnectTimer !== undefined) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = undefined;
+    }
+
+    // A start supersedes any stream in flight, and any reader a previous stop
+    // left attached. Detach both before any consumer code runs so a re-entrant
+    // start or stop sees a consistent state.
+    const previousEventSource = this._eventSource;
+    const previousStatusCallback = this._streamStatusCallback;
+    this._eventSource = undefined;
+    this._streamStatusCallback = undefined;
+    try {
+      previousEventSource?.close();
+    } finally {
+      // Report a reader replaced by this start closed. After stop() there is
+      // no transport; only the orchestrator path reports the old reader when a
+      // different callback replaces it.
+      if (
+        previousStatusCallback &&
+        (previousEventSource ||
+          (this._orchestratorMode && previousStatusCallback !== statusCallback))
+      ) {
+        previousStatusCallback(subsystemCommon.DataSourceState.Closed);
+      }
+    }
+    // A callback that started a new stream, or stopped this one, owns the
+    // processor now.
+    if (this._eventSource || this._stopped) {
+      return;
+    }
+
     this._logConnectionAttempt();
     statusCallback(subsystemCommon.DataSourceState.Initializing);
+    if (this._eventSource || this._stopped) {
+      return;
+    }
 
     // The event source calls this function again before each reconnection. Thus the basis is
     // the selector of the most recent payload, not the selector from the start of the stream.
@@ -136,16 +296,25 @@ export default class StreamingProcessorFDv2 implements subsystemCommon.DataSourc
     // finish applying the next payload before emitting the fallback signal so evaluations
     // can serve the server-provided data while the FDv1 synchronizer takes over.
     let fallbackRequested = false;
+    let fallbackTtlMs: number | undefined;
+
+    // The retry state owns all reconnect timing, so the transport defers to it
+    // and its built-in delay bookkeeping is not used.
+    const retryDelayStrategy: EventSourceRetryDelayStrategy = {
+      nextRetryDelay: () => Math.max(1, this._retryState.nextDelay),
+      setGoodSince: () => this._retryState.recordSuccess(),
+      setBaseDelay: (baseDelayMs: number) => this._retryState.applyServerDirectedRetry(baseDelayMs),
+    };
 
     const eventSource = this._requests.createEventSource(uri, {
       headers: this._headers,
       errorFilter: (error: HttpErrorResponse) => this._retryAndHandleError(error, statusCallback),
-      initialRetryDelayMillis: 1000 * this._streamInitialReconnectDelay,
       readTimeoutMillis: 5 * 60 * 1000,
-      retryResetIntervalMillis: 60 * 1000,
+      retryDelayStrategy,
       urlBuilder: buildStreamUri,
     });
     this._eventSource = eventSource;
+    this._streamStatusCallback = statusCallback;
 
     // Assign every on* handler before the PayloadStreamReader below registers its listeners.
     // An EventSource implementation may implement on* assignment by replacing the registered
@@ -165,10 +334,15 @@ export default class StreamingProcessorFDv2 implements subsystemCommon.DataSourc
     eventSource.onopen = (e) => {
       this._logger?.info('Opened LaunchDarkly stream connection');
       this._initMetadata = internal.initMetadataFromHeaders(e.headers);
+      // A transport reconnect opens a new stream, so its healthy interval
+      // starts with this success rather than continuing the previous one.
+      this._retryState.restartHealthyInterval?.();
+      this._retryState.recordSuccess();
       // The fallback signal is captured here from the connection-open response headers and
       // is honored by the payload listener above once the next payload has been applied.
       if (e.headers?.[`x-ld-fd-fallback`] === `true`) {
         fallbackRequested = true;
+        fallbackTtlMs = readFallbackTtlMs(e.headers);
       }
       statusCallback(subsystemCommon.DataSourceState.Valid);
     };
@@ -190,31 +364,87 @@ export default class StreamingProcessorFDv2 implements subsystemCommon.DataSourc
         },
       },
       (errorKind: DataSourceErrorKind, message: string) => {
-        // If a parse error fires while the fallback directive is in flight, route it
-        // through the LDFlagDeliveryFallbackError path so CompositeDataSource still engages
-        // FDv1. Otherwise the directive would be lost: the composite's status handler would
-        // treat the LDStreamingError as an ordinary failure and fall through to the next
-        // FDv2 source.
-        if (fallbackRequested) {
-          const fallbackErr = new LDFlagDeliveryFallbackError(
-            DataSourceErrorKind.ErrorResponse,
-            `Response header indicates to fallback to FDv1`,
-          );
-          this._logger?.warn(fallbackErr.message);
-          statusCallback(subsystemCommon.DataSourceState.Closed, fallbackErr);
-        } else {
-          statusCallback(
-            subsystemCommon.DataSourceState.Interrupted,
-            new LDStreamingError(errorKind, message),
-          );
+        // Only the stream this handler belongs to may report or clean up. A
+        // late event from a replaced stream must not affect its replacement.
+        if (this._eventSource !== eventSource) {
+          return;
         }
 
-        // parsing error was encountered, defensively close the data source
-        this.stop();
+        try {
+          // If a parse error fires while the fallback directive is in flight, route it
+          // through the LDFlagDeliveryFallbackError path so CompositeDataSource still engages
+          // FDv1. Otherwise the directive would be lost. The composite's status handler would
+          // treat the LDStreamingError as an ordinary failure and fall through to the next
+          // FDv2 source.
+          if (fallbackRequested) {
+            const fallbackErr = new LDFlagDeliveryFallbackError(
+              DataSourceErrorKind.ErrorResponse,
+              `Response header indicates to fallback to FDv1`,
+              undefined,
+              fallbackTtlMs,
+            );
+            this._logger?.warn(fallbackErr.message);
+            // A re-entrant start must not report this terminal stream Closed again.
+            this._streamStatusCallback = undefined;
+            statusCallback(subsystemCommon.DataSourceState.Closed, fallbackErr);
+          } else {
+            statusCallback(
+              subsystemCommon.DataSourceState.Interrupted,
+              new LDStreamingError(errorKind, message),
+            );
+          }
+        } finally {
+          // A status callback can start a replacement stream synchronously or
+          // stop this source. Only close the stream this handler belongs to.
+          if (this._eventSource === eventSource) {
+            this.stop();
+
+            if (!fallbackRequested && this._orchestratorMode) {
+              // A parse failure is a normal failure. The orchestrator path retries
+              // itself, while the callback path leaves restart to its composite.
+              this._retryState.recordFailure('normal');
+              const waitMillis = this._retryState.nextDelay;
+              this._reconnectTimer = setTimeout(() => {
+                this._reconnectTimer = undefined;
+                try {
+                  this._startStream(dataCallback, statusCallback, selectorGetter, false);
+                } catch (reconnectError) {
+                  // A failed restart must not escape the timer. Stop any stream
+                  // that was only partially created, then report a terminal result
+                  // so the orchestrator learns the source stopped. Neither cleanup,
+                  // logging, nor a hostile thrown value may suppress that result.
+                  try {
+                    this.stop();
+                  } catch {
+                    // Ignore a cleanup failure. The terminal result follows.
+                  }
+                  const message = safeErrorMessage(reconnectError);
+                  try {
+                    this._logger?.error(`Failed to restart the stream: ${message}`);
+                  } catch {
+                    // A throwing logger must not suppress the terminal result.
+                  }
+                  statusCallback(
+                    subsystemCommon.DataSourceState.Closed,
+                    new LDStreamingError(
+                      DataSourceErrorKind.Unknown,
+                      `Failed to restart the stream: ${message}`,
+                    ),
+                  );
+                }
+              }, waitMillis);
+            }
+          }
+        }
       },
       this._logger,
     );
     payloadReader.addPayloadListener((payload) => {
+      // A late payload from a replaced stream must not reach the consumer or
+      // close the stream that replaced it.
+      if (this._eventSource !== eventSource) {
+        return;
+      }
       this._logConnectionResult(true);
 
       // The server may signal FDv1 fallback alongside a valid streaming payload via the
@@ -224,17 +454,24 @@ export default class StreamingProcessorFDv2 implements subsystemCommon.DataSourc
       // switchToSync transition. A separate status callback after the data callback would
       // be silently dropped because the basis-during-init auto-transition disables the
       // composite's callback handler.
-      const data: { initMetadata: any; payload: any; fallbackToFDv1?: boolean } = {
+      const data: {
+        initMetadata: any;
+        payload: any;
+        fallbackToFDv1?: boolean;
+        fdv1FallbackTtlMs?: number;
+      } = {
         initMetadata: this._initMetadata,
         payload,
       };
       if (fallbackRequested) {
         data.fallbackToFDv1 = true;
+        data.fdv1FallbackTtlMs = fallbackTtlMs;
         this._logger?.warn(`Response header indicates to fallback to FDv1`);
       }
       dataCallback(payload.type === 'full' && !!payload.state, data);
 
-      if (fallbackRequested) {
+      // A data callback can start a replacement stream or stop this source.
+      if (fallbackRequested && this._eventSource === eventSource) {
         // Stop consuming the FDv2 stream now that the directive has been delivered.
         this.stop();
       }
@@ -242,11 +479,36 @@ export default class StreamingProcessorFDv2 implements subsystemCommon.DataSourc
   }
 
   stop() {
+    this._started = false;
+    this._stopped = true;
+    if (this._reconnectTimer !== undefined) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = undefined;
+    }
     this._eventSource?.close();
     this._eventSource = undefined;
   }
 
+  next(): Promise<internal.FDv2SourceResult> {
+    this._orchestratorMode = true;
+    this._orchestratorSynchronizer ??= createLegacySynchronizer(
+      this,
+      'streaming',
+      this._orchestratorSelectorGetter,
+      this._logger,
+    );
+    return this._orchestratorSynchronizer.next();
+  }
+
   close() {
-    this.stop();
+    // Always close through the adapter so a close before the first next() is
+    // remembered. A later next() then returns shutdown instead of starting.
+    this._orchestratorSynchronizer ??= createLegacySynchronizer(
+      this,
+      'streaming',
+      this._orchestratorSelectorGetter,
+      this._logger,
+    );
+    this._orchestratorSynchronizer.close();
   }
 }
