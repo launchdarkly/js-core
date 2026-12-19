@@ -174,8 +174,9 @@ export function interrupted(
 }
 
 /**
- * Signals an unrecoverable error. The orchestrator will block this source
- * and move on; it will not retry.
+ * Signals an unrecoverable error. The orchestrator parks this source for a
+ * bounded backoff only when the failure class is unexpected; a normal class
+ * fails over without parking.
  *
  * The server sources use `shutdown` with `failureClass: 'unexpected'` instead.
  * This helper stays for the client sources, which still consume the state.

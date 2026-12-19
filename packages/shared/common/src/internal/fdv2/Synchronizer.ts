@@ -19,5 +19,7 @@ export interface Synchronizer {
  */
 export interface SynchronizerFactory {
   readonly name?: string;
+  /** The source's operating cadence in milliseconds, such as its poll interval. */
+  readonly operatingCadenceMs?: number;
   create(selectorGetter: () => string | undefined): Synchronizer;
 }

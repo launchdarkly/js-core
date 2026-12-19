@@ -1,3 +1,5 @@
+import { internal } from '@launchdarkly/js-sdk-common';
+
 /**
  * The callback invoked with the result of a feature data request.
  *
@@ -7,6 +9,9 @@
  * @param fallbackToFDv1 `true` when the response carried the `x-ld-fd-fallback: true`
  *   header, regardless of whether the response was otherwise successful. Callers must
  *   apply any accompanying body/headers before honoring the fallback signal.
+ * @param fallbackDirective The parsed FDv1 fallback directive from the response, when
+ *   one was received. It carries the fallback signal and, when fallback was requested,
+ *   the TTL after which FDv2 should be retried.
  * @param status The HTTP status of the response, when one was received. It lets a
  *   caller distinguish an unchanged (304) response from a successful response with an
  *   empty body.
@@ -16,6 +21,7 @@ export type LDFeatureRequestorCallback = (
   body: any,
   headers: any,
   fallbackToFDv1?: boolean,
+  fallbackDirective?: internal.FallbackDirective,
   status?: number,
 ) => void;
 

@@ -430,6 +430,7 @@ export function createLegacySynchronizer(
   let reportedValid = false;
   let wasInterrupted = false;
   let consecutiveSuccesses = 0;
+  let streamHealthy = false;
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
   let resetArmedAt: number | undefined;
   let resetReported = false;
@@ -458,30 +459,33 @@ export function createLegacySynchronizer(
     }
     let retryReset = false;
     if (kind === 'streaming') {
-      // Every Valid from a streaming source marks a newly established stream,
-      // including a transport reconnect that reuses the event source. The
-      // threshold measures the health of the current stream, so each Valid
-      // rearms the timer and a reconnect never inherits time from the stream
-      // it replaced. A threshold reached before the timer ran is still due.
+      // Healthy operation starts at the first Valid on a new stream and lasts
+      // until that stream fails or stops. A later Valid on the same stream does
+      // not move the start of the interval.
       const now = monotonicNow();
       const due = resetDue(now);
-      clearResetTimer();
+      if (!streamHealthy) {
+        streamHealthy = true;
+        if (!due && !resetReported) {
+          clearResetTimer();
+          resetArmedAt = now;
+          const timer = setTimeout(() => {
+            resetTimer = undefined;
+            resetArmedAt = undefined;
+            resetReported = true;
+            queue.put(valid(true));
+          }, STREAMING_RESET_THRESHOLD_MS);
+          // A pending reset must not keep a Node process alive on its own.
+          if (typeof timer === 'object' && 'unref' in timer) {
+            timer.unref();
+          }
+          resetTimer = timer;
+        }
+      }
       if (due) {
         resetReported = true;
-        queue.put(valid(true));
-      } else if (!resetReported) {
-        resetArmedAt = now;
-        const timer = setTimeout(() => {
-          resetTimer = undefined;
-          resetArmedAt = undefined;
-          resetReported = true;
-          queue.put(valid(true));
-        }, STREAMING_RESET_THRESHOLD_MS);
-        // A pending reset must not keep a Node process alive on its own.
-        if (typeof timer === 'object' && 'unref' in timer) {
-          timer.unref();
-        }
-        resetTimer = timer;
+        retryReset = true;
+        clearResetTimer();
       }
     } else {
       consecutiveSuccesses += 1;
@@ -540,6 +544,7 @@ export function createLegacySynchronizer(
                 // poll or healthy stream starts a new one and reports it.
                 reportedValid = false;
                 consecutiveSuccesses = 0;
+                streamHealthy = false;
                 resetReported = false;
                 clearResetTimer();
                 queue.put(goodbye(error.reason, error.fallback));
@@ -547,6 +552,7 @@ export function createLegacySynchronizer(
               }
               wasInterrupted = true;
               consecutiveSuccesses = 0;
+              streamHealthy = false;
               {
                 const due = kind === 'streaming' && resetDue(monotonicNow());
                 resetReported = false;
@@ -588,6 +594,7 @@ export function createLegacySynchronizer(
                 if (resetDue(monotonicNow())) {
                   queue.put(valid(true));
                 }
+                streamHealthy = false;
                 clearResetTimer();
                 resetReported = false;
               }

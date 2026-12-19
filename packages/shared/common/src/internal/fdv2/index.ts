@@ -15,6 +15,8 @@ import {
 } from './fallbackDirective';
 import type { FallbackDirective } from './fallbackDirective';
 import { fdv1PayloadAdaptor as FDv1PayloadAdaptor } from './FDv1PayloadAdaptor';
+import { createFDv2RecoveryTimer } from './FDv2RecoveryTimer';
+import type { FDv2RecoveryTimer } from './FDv2RecoveryTimer';
 import {
   changeSet,
   errorInfoFromError,
@@ -55,20 +57,33 @@ import type {
   ProtocolState,
   Update,
 } from './protocolHandler';
+import {
+  FAILOVER_BASE_DELAY_MS,
+  PARK_INITIAL_DELAY_MS,
+  PARK_MAX_DELAY_MS,
+  failoverDelayMs,
+  parkDelayMs,
+} from './Retry';
 import { createSourceManager } from './SourceManager';
 import type { SourceManager } from './SourceManager';
 import type { Synchronizer, SynchronizerFactory } from './Synchronizer';
 import { createSynchronizerSlot } from './SynchronizerSlot';
 import type { SynchronizerSlot, SynchronizerSlotState } from './SynchronizerSlot';
+import { createCancelableDelay } from './timers';
+import type { CancelableDelay } from './timers';
 
 export {
   changeSet,
   createAsyncQueue,
+  createCancelableDelay,
   createConditionTracker,
+  createFDv2RecoveryTimer,
   createProtocolHandler,
   createSourceManager,
   createSynchronizerSlot,
   DEFAULT_FDV1_FALLBACK_TTL_MS,
+  FAILOVER_BASE_DELAY_MS,
+  failoverDelayMs,
   errorInfoFromError,
   errorInfoFromHttpError,
   errorInfoFromInvalidData,
@@ -81,6 +96,9 @@ export {
   INIT_FALLBACK_TIMEOUT_MS,
   interrupted,
   NO_FALLBACK,
+  PARK_INITIAL_DELAY_MS,
+  PARK_MAX_DELAY_MS,
+  parkDelayMs,
   PayloadProcessor,
   PayloadStreamReader,
   readFallbackDirective,
@@ -96,6 +114,7 @@ export { monotonicNow } from '../../utils/time';
 
 export type {
   AsyncQueue,
+  CancelableDelay,
   ChangeSetMetadata,
   ChangeSetResult,
   ConditionConfig,
@@ -104,6 +123,7 @@ export type {
   FailureClass,
   FallbackDirective,
   FDv2Event,
+  FDv2RecoveryTimer,
   FDv2EventsCollection,
   FDv2SourceResult,
   Initializer,
