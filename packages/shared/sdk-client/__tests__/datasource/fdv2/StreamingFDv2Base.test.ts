@@ -640,7 +640,7 @@ it('defers the open fallback directive to the next changeSet', async () => {
   base.close();
 });
 
-it('emits shutdown for a goodbye with protocolFallbackTTL', async () => {
+it('emits goodbye for a goodbye with protocolFallbackTTL', async () => {
   const mockEventSource = createMockEventSource();
   const mockRequests = createMockRequests(mockEventSource);
   const base = createBase(mockRequests, logger);
@@ -654,16 +654,17 @@ it('emits shutdown for a goodbye with protocolFallbackTTL', async () => {
   const result = await base.takeResult();
   expect(result.type).toBe('status');
   if (result.type !== 'status') return;
-  expect(result.state).toBe('shutdown');
+  expect(result.state).toBe('goodbye');
+  expect(result.failureClass).toBeUndefined();
   expect(result.fdv1Fallback).toBe(true);
   expect((result as any).fdv1FallbackTtlMs).toBe(60000);
 
   base.close();
 });
 
-it('emits shutdown for a goodbye when a deferred open directive is pending', async () => {
+it('emits goodbye when a deferred open directive is pending', async () => {
   // When onopen sets pendingFallback but the goodbye event has no protocolFallbackTTL,
-  // the pending directive triggers the fallback path with the deferred TTL.
+  // the pending directive applies to the goodbye result with the deferred TTL.
   const mockEventSource = createMockEventSource();
   const mockRequests = createMockRequests(mockEventSource);
   const base = createBase(mockRequests, logger);
@@ -675,13 +676,14 @@ it('emits shutdown for a goodbye when a deferred open directive is pending', asy
     headers: { 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '45' },
   });
 
-  // Goodbye fires before any payload; the pending directive triggers the fallback
+  // Goodbye fires before any payload; the pending directive applies to it.
   simulateEvent(mockEventSource, 'goodbye', { reason: 'bye' });
 
   const result = await base.takeResult();
   expect(result.type).toBe('status');
   if (result.type !== 'status') return;
-  expect(result.state).toBe('shutdown');
+  expect(result.state).toBe('goodbye');
+  expect(result.failureClass).toBeUndefined();
   expect(result.fdv1Fallback).toBe(true);
   expect(result.fdv1FallbackTtlMs).toBe(45000);
 
@@ -712,7 +714,8 @@ it('prefers the in-band goodbye directive TTL over a pending onopen-deferred TTL
   const result = await base.takeResult();
   expect(result.type).toBe('status');
   if (result.type !== 'status') return;
-  expect(result.state).toBe('shutdown');
+  expect(result.state).toBe('goodbye');
+  expect(result.failureClass).toBeUndefined();
   expect(result.fdv1Fallback).toBe(true);
   expect(result.fdv1FallbackTtlMs).toBe(60000);
 
@@ -1285,6 +1288,39 @@ it('does not anchor stream health on a heartbeat', async () => {
 
   sendFullTransfer(mockEventSource, [{ key: 'flag', version: 1, value: true }]);
   expect((await base.takeResult()).type).toBe('changeSet');
+  base.close();
+});
+
+it('restarts the healthy retry interval on goodbye', async () => {
+  jest.useFakeTimers();
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+
+  // Advance the retry sequence with two failures before the healthy stream.
+  expect(simulateErrorFilter(mockRequests, { status: 500, message: 'fail-1' })).toBe(true);
+  await base.takeResult();
+  expect(simulateErrorFilter(mockRequests, { status: 500, message: 'fail-2' })).toBe(true);
+  await base.takeResult();
+
+  sendFullTransfer(mockEventSource, [{ key: 'flag', version: 1, value: true }]);
+  expect((await base.takeResult()).type).toBe('changeSet');
+
+  await jest.advanceTimersByTimeAsync(50000);
+  simulateEvent(mockEventSource, 'goodbye', { reason: 'bye' });
+  expect((await base.takeResult()).type).toBe('status');
+
+  // More than 60 seconds after the valid payload, but only 11 seconds after
+  // goodbye. The healthy interval must start from the goodbye.
+  await jest.advanceTimersByTimeAsync(11000);
+  expect(simulateErrorFilter(mockRequests, { status: 500, message: 'fail-3' })).toBe(true);
+  await base.takeResult();
+
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+  const delay = options.retryDelayStrategy.nextRetryDelay(0);
+  expect(delay).toBeGreaterThan(2000);
+  expect(delay).toBeLessThanOrEqual(4000);
   base.close();
 });
 

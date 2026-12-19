@@ -638,6 +638,16 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       }
 
       if (!synchronizer) {
+        if (
+          preferred &&
+          initializerFactories.length > 0 &&
+          synchronizerSlots.every((slot) => slot.isFDv1Fallback)
+        ) {
+          // Directed recovery with no FDv2 synchronizer reruns initializers.
+          // eslint-disable-next-line no-await-in-loop
+          await runInitializers();
+          continue;
+        }
         if (!initialized) {
           if (failedInitializerShutdown) {
             // No source remains to recover.
@@ -692,10 +702,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
               if (recoveryTimer.promise === recoverySource) {
                 applyFdv2Recovery();
                 selectPreferred = true;
-                if (synchronizerSlots.length === 0) {
-                  // eslint-disable-next-line no-await-in-loop
-                  await runInitializers();
-                }
                 break;
               }
               continue;

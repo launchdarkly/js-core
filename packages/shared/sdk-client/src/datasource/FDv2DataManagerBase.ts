@@ -479,9 +479,9 @@ export function createFDv2DataManagerBase(
     dataSource?.close();
     dataSource = undefined;
 
-    // Include initializers while there is no selector: either identify has
-    // not completed yet, or bootstrap data (which carries no selector) needs
-    // a full payload via poll before synchronizers can run. With a selector,
+    // Include initializers while there is no selector. Identify may not have
+    // completed yet, or bootstrap data (which carries no selector) needs a
+    // full payload via poll before synchronizers can run. With a selector,
     // only the synchronizers change.
     const includeInitializers = !selector;
 

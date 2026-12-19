@@ -44,6 +44,28 @@ export function jitter(computedDelayMillis: number) {
   return computedDelayMillis - Math.trunc(Math.random() * jitterRatio * computedDelayMillis);
 }
 
+function responseHeaders(xhr: XMLHttpRequest): Record<string, string> | undefined {
+  try {
+    const raw = xhr.getAllResponseHeaders?.();
+    if (!raw) {
+      return undefined;
+    }
+    const headers: Record<string, string> = {};
+    raw
+      .trim()
+      .split(/[\r\n]+/)
+      .forEach((line) => {
+        const index = line.indexOf(':');
+        if (index > 0) {
+          headers[line.slice(0, index).trim().toLowerCase()] = line.slice(index + 1).trim();
+        }
+      });
+    return Object.keys(headers).length > 0 ? headers : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export default class EventSource<E extends string = never> {
   ERROR = -1;
   CONNECTING = 0;
@@ -210,7 +232,7 @@ export default class EventSource<E extends string = never> {
           if (this._status === this.CONNECTING) {
             this._retryCount = 0;
             this._status = this.OPEN;
-            this.dispatch('open', { type: 'open' });
+            this.dispatch('open', { type: 'open', headers: responseHeaders(this._xhr) });
             this._logger?.debug('[EventSource][onreadystatechange][OPEN] Connection opened.');
           }
 
@@ -229,8 +251,10 @@ export default class EventSource<E extends string = never> {
             if (!this._retryAndHandleError) {
               this._tryConnect();
             } else {
+              const headers = responseHeaders(this._xhr);
               const shouldRetry = this._retryAndHandleError({
                 message: 'stream closed by server',
+                ...(headers !== undefined && { headers }),
               });
 
               if (shouldRetry) {
@@ -256,9 +280,11 @@ export default class EventSource<E extends string = never> {
               this._tryConnect();
             } else {
               // custom retry logic taking into account status codes.
+              const headers = responseHeaders(this._xhr);
               const shouldRetry = this._retryAndHandleError({
                 status: this._xhr.status,
                 message: this._xhr.responseText,
+                ...(headers !== undefined && { headers }),
               });
 
               if (shouldRetry) {
@@ -281,6 +307,21 @@ export default class EventSource<E extends string = never> {
           xhrStatus: this._xhr.status,
           xhrState: this._xhr.readyState,
         });
+
+        if (!this._retryAndHandleError) {
+          this._tryConnect();
+        } else {
+          const headers = responseHeaders(this._xhr);
+          if (
+            this._retryAndHandleError({
+              status: this._xhr.status,
+              message: this._xhr.responseText,
+              ...(headers !== undefined && { headers }),
+            })
+          ) {
+            this._tryConnect();
+          }
+        }
       };
 
       if (this._body) {

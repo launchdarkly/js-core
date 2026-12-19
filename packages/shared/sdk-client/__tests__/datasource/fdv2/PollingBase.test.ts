@@ -304,7 +304,7 @@ describe('given a goodbye event in the response', () => {
     }
   });
 
-  it('emits shutdown when the response header signals fallback', async () => {
+  it('returns goodbye with the fallback directive when the response header signals fallback', async () => {
     const body = makeFDv2Body([{ event: 'goodbye', data: { reason: 'bye' } }]);
     const requestor = makeRequestor({
       status: 200,
@@ -316,7 +316,8 @@ describe('given a goodbye event in the response', () => {
 
     expect(result.type).toBe('status');
     if (result.type !== 'status') return;
-    expect(result.state).toBe('shutdown');
+    expect(result.state).toBe('goodbye');
+    expect(result.failureClass).toBeUndefined();
     expect(result.fdv1Fallback).toBe(true);
     expect((result as any).fdv1FallbackTtlMs).toBe(45000);
   });
@@ -585,7 +586,7 @@ it('classifies an unexpected HTTP failure and caps its server-directed delay', a
   });
 });
 
-it('emits an unexpected failure for a polling goodbye with protocolFallbackTTL', async () => {
+it('returns goodbye with the directive for a polling goodbye with protocolFallbackTTL', async () => {
   const requestor = makeRequestor({
     status: 200,
     headers: makeHeaders(),
@@ -598,11 +599,11 @@ it('emits an unexpected failure for a polling goodbye with protocolFallbackTTL',
 
   expect(result).toMatchObject({
     type: 'status',
-    state: 'shutdown',
-    failureClass: 'unexpected',
+    state: 'goodbye',
     fdv1Fallback: true,
     fdv1FallbackTtlMs: 60000,
   });
+  expect((result as any).failureClass).toBeUndefined();
 });
 
 it('attaches a trailing goodbye directive to the preceding payload', async () => {
@@ -636,6 +637,26 @@ it('uses the in-band TTL instead of the opening header TTL', async () => {
   const result = await poll(requestor, undefined, logger);
 
   expect(result.fdv1FallbackTtlMs).toBe(60000);
+});
+
+it('attaches a trailing goodbye directive to a preceding server error', async () => {
+  const requestor = makeRequestor({
+    status: 200,
+    headers: makeHeaders(),
+    body: makeFDv2Body([
+      { event: 'error', data: { payload_id: 'p1', reason: 'server failed' } },
+      { event: 'goodbye', data: { reason: 'use FDv1', protocolFallbackTTL: 60 } },
+    ]),
+  });
+
+  const result = await poll(requestor, undefined, logger);
+
+  expect(result).toMatchObject({
+    type: 'status',
+    state: 'interrupted',
+    fdv1Fallback: true,
+    fdv1FallbackTtlMs: 60000,
+  });
 });
 
 it('retains a preceding payload when a trailing goodbye has no directive', async () => {
