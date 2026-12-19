@@ -687,6 +687,35 @@ describe('given a stream processor', () => {
       simulateError({ status: 401, message: 'unexpected again' });
       expect(strategy.nextRetryDelay(Date.now())).toBeGreaterThan(NORMAL_CEILING_MS);
     });
+
+    it('applies a server-directed retry time as the backoff base for later failures', () => {
+      const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+      try {
+        const strategy = startAndGetStrategy();
+        strategy.setBaseDelay(2500);
+        simulateError({ status: 500, message: 'transient' });
+        expect(strategy.nextRetryDelay(Date.now())).toEqual(2500);
+
+        simulateError({ status: 500, message: 'transient again' });
+        expect(strategy.nextRetryDelay(Date.now())).toEqual(5000);
+      } finally {
+        random.mockRestore();
+      }
+    });
+
+    it('restarts the backoff sequence when a new SSE base arrives after failures', () => {
+      const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+      try {
+        const strategy = startAndGetStrategy();
+        simulateError({ status: 500, message: 'transient' });
+        simulateError({ status: 500, message: 'transient again' });
+        strategy.setBaseDelay(2500);
+        simulateError({ status: 500, message: 'transient after base' });
+        expect(strategy.nextRetryDelay(Date.now())).toEqual(2500);
+      } finally {
+        random.mockRestore();
+      }
+    });
   });
 
   it('it uses ping stream and polling when use REPORT and eventsource lacks custom method support', async () => {

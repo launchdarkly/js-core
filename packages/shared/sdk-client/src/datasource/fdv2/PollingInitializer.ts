@@ -1,9 +1,9 @@
-import { LDLogger, sleep } from '@launchdarkly/js-sdk-common';
+import { internal, LDLogger, sleep } from '@launchdarkly/js-sdk-common';
 
 import { FDv2Requestor } from './FDv2Requestor';
-import { FDv2SourceResult, shutdown, StatusResult, terminalError } from './FDv2SourceResult';
-import { Initializer } from './Initializer';
 import { poll } from './PollingBase';
+
+const { shutdown, terminalError } = internal;
 
 const SHUTDOWN = Symbol('shutdown');
 
@@ -28,18 +28,18 @@ export function createPollingInitializer(
   requestor: FDv2Requestor,
   logger: LDLogger | undefined,
   selectorGetter: () => string | undefined,
-): Initializer {
+): internal.Initializer {
   let shutdownResolve: ((value: typeof SHUTDOWN) => void) | undefined;
   const shutdownPromise = new Promise<typeof SHUTDOWN>((resolve) => {
     shutdownResolve = resolve;
   });
 
   return {
-    async run(): Promise<FDv2SourceResult> {
+    async run(): Promise<internal.FDv2SourceResult> {
       const maxRetries = 3;
       const retryDelayMs = 1000;
       const selector = selectorGetter();
-      let lastResult: FDv2SourceResult | undefined;
+      let lastResult: internal.FDv2SourceResult | undefined;
 
       for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
         // eslint-disable-next-line no-await-in-loop
@@ -83,7 +83,7 @@ export function createPollingInitializer(
       }
 
       // Convert final interrupted -> terminal_error
-      const status = lastResult as StatusResult;
+      const status = lastResult as internal.StatusResult;
       return terminalError(status.errorInfo!, {
         fdv1Fallback: status.fdv1Fallback,
         fdv1FallbackTtlMs: status.fdv1FallbackTtlMs,

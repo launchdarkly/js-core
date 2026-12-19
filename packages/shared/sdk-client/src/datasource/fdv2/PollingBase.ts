@@ -2,29 +2,35 @@ import { internal, isHttpRecoverable, LDLogger } from '@launchdarkly/js-sdk-comm
 
 import { processFlagEval } from '../flagEvalMapper';
 import { FDv2Requestor } from './FDv2Requestor';
-import {
+
+const {
   changeSet,
   errorInfoFromHttpError,
   errorInfoFromInvalidData,
   errorInfoFromNetworkError,
   errorInfoFromUnknown,
-  FDv2SourceResult,
   goodbye,
   interrupted,
   terminalError,
-} from './FDv2SourceResult';
+} = internal;
+type FDv2SourceResult = internal.FDv2SourceResult;
 
 function getEnvironmentId(headers: { get(name: string): string | null }): string | undefined {
   return headers.get('x-ld-envid') ?? undefined;
 }
 
 /**
- * Process FDv2 events using the protocol handler directly.
+ * Processes FDv2 events using the protocol handler directly.
  *
- * We use `createProtocolHandler` rather than `PayloadProcessor` because
- * the PayloadProcessor does not surface goodbye/serverError actions:
- * it only forwards payloads and actionable errors. For polling results,
- * we need full control over all protocol action types.
+ * A poll response must collapse every protocol action into a single result,
+ * and the result must carry the response's fallback directive. A payload
+ * becomes a change set with the directive. A goodbye paired with the directive
+ * is a terminal error. A server error is an interruption with the server's
+ * reason.
+ *
+ * PayloadProcessor cannot provide this shape. It dispatches a separate callback
+ * for each action. It does not collapse a whole response into one result, and
+ * it does not attach response metadata to the payload listener.
  */
 function processEvents(
   events: internal.FDv2Event[],
@@ -50,7 +56,7 @@ function processEvents(
 
     switch (action.type) {
       case 'payload':
-        earlyResult = changeSet(action.payload, fallback, environmentId);
+        earlyResult = changeSet(action.payload, undefined, fallback, false, { environmentId });
         break;
       case 'goodbye':
         // A plain goodbye is a status the orchestrator doesn't treat as an
@@ -124,7 +130,7 @@ export async function poll(
         type: 'none',
         updates: [],
       };
-      return changeSet(nonePayload, directive, environmentId);
+      return changeSet(nonePayload, undefined, directive, false, { environmentId });
     }
 
     // Non-success HTTP status

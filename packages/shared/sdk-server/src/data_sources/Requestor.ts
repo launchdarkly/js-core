@@ -2,6 +2,7 @@ import {
   DataSourceErrorKind,
   getPollingUri,
   internal,
+  readServerDirectedDelayMs,
   LDFlagDeliveryFallbackError,
   LDHeaders,
   LDLogger,
@@ -124,7 +125,7 @@ export default class Requestor implements LDFeatureRequestor {
       const responseHeaders = Object.fromEntries(res.headers.entries());
 
       if (res.status !== 200 && res.status !== 304) {
-        const serverDirectedDelay = internal.readServerDirectedDelayMs(res.headers);
+        const serverDirectedDelay = readServerDirectedDelayMs(res.headers);
         const err = fallbackToFDv1
           ? new LDFlagDeliveryFallbackError(
               DataSourceErrorKind.ErrorResponse,

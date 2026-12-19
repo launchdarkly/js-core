@@ -28,13 +28,31 @@ export interface DataSourceStatusErrorInfo {
  *   and when the retry reset threshold is met.
  * - `interrupted`: Transient error. A normal failure is retried by the
  *   synchronizer; an unexpected one is parked by the orchestrator.
- * - `shutdown`: Graceful shutdown; no further results will be produced.
+ * - `shutdown`: The source stopped and will produce no further results. A
+ *   graceful local close carries no error. A failed source carries the error
+ *   info and its failure class.
  * - `terminal_error`: Unrecoverable error; no further results will be produced.
  * - `goodbye`: Server-initiated disconnect. Synchronizers reconnect internally
  *   and may still produce results. Initializers are single-shot, so the
  *   orchestrator moves on to the next one.
  */
 export type SourceState = 'valid' | 'interrupted' | 'shutdown' | 'terminal_error' | 'goodbye';
+
+export interface ChangeSetMetadata {
+  /**
+   * Environment identifier from the `x-ld-envid` response header. It is
+   * present only when the transport reports the header for the response that
+   * produced the payload.
+   */
+  environmentId?: string;
+
+  /**
+   * Time in milliseconds since the Unix epoch when the payload data was last
+   * received. Cache initializers read it from persistent storage. Consumers
+   * use it to schedule the first poll after cached data.
+   */
+  freshness?: number;
+}
 
 /** A successfully processed FDv2 payload ready for delivery to the flag store. */
 export interface ChangeSetResult {
@@ -44,6 +62,8 @@ export interface ChangeSetResult {
   fdv1Fallback: boolean;
   fdv1FallbackTtlMs?: number;
   retryReset: boolean;
+  environmentId?: string;
+  freshness?: number;
 }
 
 /** A state-transition result (valid, interrupted, shutdown, terminal error, or
@@ -65,7 +85,7 @@ export interface StatusResult {
   failureClass?: FailureClass;
   /** True when this result met the source's retry reset threshold. */
   retryReset: boolean;
-  /** A server-directed retry time (Retry-After), capped at one hour. */
+  /** A one-shot server-directed retry delay from Retry-After or SSE retry, in milliseconds, capped at one hour. */
   serverDirectedDelay?: number;
 }
 
@@ -92,6 +112,7 @@ export function changeSet(
   initMetadata: InitMetadata | undefined,
   fallback: FallbackDirective,
   retryReset = false,
+  metadata: ChangeSetMetadata = {},
 ): ChangeSetResult {
   return {
     type: 'changeSet',
@@ -100,6 +121,8 @@ export function changeSet(
     fdv1Fallback: fallback.fdv1Fallback,
     fdv1FallbackTtlMs: fallback.fdv1FallbackTtlMs,
     retryReset,
+    ...(metadata.environmentId !== undefined && { environmentId: metadata.environmentId }),
+    ...(metadata.freshness !== undefined && { freshness: metadata.freshness }),
   };
 }
 
@@ -182,12 +205,27 @@ export function goodbye(reason: string, fallback: FallbackDirective = NO_FALLBAC
   };
 }
 
-/** Signals a graceful close initiated by the local caller (not the server). */
-export function shutdown(): StatusResult {
+/**
+ * Signals that the source stopped and will produce no further results.
+ *
+ * A graceful close has no error info and no failure class. A failed source
+ * carries the error info and its failure class; an unexpected failure tells
+ * the orchestrator to park the source.
+ */
+export function shutdown(
+  errorInfo?: DataSourceStatusErrorInfo,
+  fallback: FallbackDirective = NO_FALLBACK,
+  failureClass?: FailureClass,
+): StatusResult {
   return {
     type: 'status',
     state: 'shutdown',
-    fdv1Fallback: false,
+    ...(errorInfo !== undefined && { errorInfo }),
+    fdv1Fallback: fallback.fdv1Fallback,
+    ...(fallback.fdv1FallbackTtlMs !== undefined && {
+      fdv1FallbackTtlMs: fallback.fdv1FallbackTtlMs,
+    }),
+    ...(failureClass !== undefined && { failureClass }),
     retryReset: false,
   };
 }
