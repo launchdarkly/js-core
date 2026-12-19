@@ -1,5 +1,14 @@
 # Changelog
 
+## [10.23.11](https://github.com/launchdarkly/js-core/compare/react-native-client-sdk-v10.23.10...react-native-client-sdk-v10.23.11) (2026-12-19)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-client-sdk-common bumped from 1.36.0 to 1.36.1
+
 ## [10.23.10](https://github.com/launchdarkly/js-core/compare/react-native-client-sdk-v10.23.9...react-native-client-sdk-v10.23.10) (2026-12-17)
 
 

@@ -31,6 +31,16 @@ All notable changes to the LaunchDarkly SDK for Akamai Workers will be documente
     * @launchdarkly/akamai-edgeworker-sdk-common bumped from ^1.1.1 to ^1.1.2
     * @launchdarkly/js-server-sdk-common bumped from ^2.2.1 to ^2.2.2
 
+## [1.4.61](https://github.com/launchdarkly/js-core/compare/akamai-server-edgekv-sdk-v1.4.60...akamai-server-edgekv-sdk-v1.4.61) (2026-12-19)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/akamai-edgeworker-sdk-common bumped from ^2.0.57 to ^2.0.58
+    * @launchdarkly/js-server-sdk-common bumped from ^2.28.1 to ^2.29.0
+
 ## [1.4.60](https://github.com/launchdarkly/js-core/compare/akamai-server-edgekv-sdk-v1.4.59...akamai-server-edgekv-sdk-v1.4.60) (2026-12-18)
 
 

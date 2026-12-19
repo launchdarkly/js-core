@@ -2,6 +2,13 @@
 
 All notable changes to `@launchdarkly/js-sdk-common` will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org).
 
+## [2.35.0](https://github.com/launchdarkly/js-core/compare/js-sdk-common-v2.34.0...js-sdk-common-v2.35.0) (2026-12-19)
+
+
+### Features
+
+* Add pull-style data source interfaces to the server FDv2 sources ([#2271](https://github.com/launchdarkly/js-core/issues/2271)) ([532ea7c](https://github.com/launchdarkly/js-core/commit/532ea7c9fdd18d0189f32a938a47e5bfec36b1c4))
+
 ## [2.34.0](https://github.com/launchdarkly/js-core/compare/js-sdk-common-v2.33.0...js-sdk-common-v2.34.0) (2026-12-17)
 
 

@@ -8,6 +8,20 @@ All notable changes to `@launchdarkly/js-server-sdk-common` will be documented i
   * dependencies
     * @launchdarkly/js-sdk-common bumped from 2.3.0 to 2.3.1
 
+## [2.29.0](https://github.com/launchdarkly/js-core/compare/js-server-sdk-common-v2.28.1...js-server-sdk-common-v2.29.0) (2026-12-19)
+
+
+### Features
+
+* Add pull-style data source interfaces to the server FDv2 sources ([#2271](https://github.com/launchdarkly/js-core/issues/2271)) ([532ea7c](https://github.com/launchdarkly/js-core/commit/532ea7c9fdd18d0189f32a938a47e5bfec36b1c4))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-sdk-common bumped from 2.34.0 to 2.35.0
+
 ## [2.28.1](https://github.com/launchdarkly/js-core/compare/js-server-sdk-common-v2.28.0...js-server-sdk-common-v2.28.1) (2026-12-18)
 
 
