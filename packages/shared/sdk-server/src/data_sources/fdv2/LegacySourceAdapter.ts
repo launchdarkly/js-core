@@ -92,6 +92,7 @@ type LegacyData = {
   fallbackToFDv1?: boolean;
   fdv1FallbackTtlMs?: number;
   countAsSuccessfulPoll?: boolean;
+  acknowledge?: () => void;
 };
 
 /** Captures transport error fields without propagating accessor failures. */
@@ -328,7 +329,16 @@ export function createLegacyInitializer(
                 return;
               }
               gotData = true;
-              settle?.(changeSet(data.payload, data.initMetadata, dataFallback(data)));
+              settle?.(
+                changeSet(
+                  data.payload,
+                  data.initMetadata,
+                  dataFallback(data),
+                  false,
+                  {},
+                  data.acknowledge,
+                ),
+              );
             },
             (state, error) => {
               if (closed) {
@@ -507,7 +517,9 @@ export function createLegacySynchronizer(
             consecutiveSuccesses += 1;
             retryReset = consecutiveSuccesses === POLLING_RESET_THRESHOLD_SUCCESSES;
           }
-          queue.put(changeSet(data.payload, data.initMetadata, fallback, retryReset));
+          queue.put(
+            changeSet(data.payload, data.initMetadata, fallback, retryReset, {}, data.acknowledge),
+          );
         },
         (state, error) => {
           if (closed) {

@@ -654,6 +654,11 @@ function constructFDv2(
     }
 
     let memoryStoreInitialized = false;
+    // An unrecoverable error can arrive while a valid basis is still being
+    // written to the store. Defer the failure decision until that write
+    // finishes so a basis that establishes readiness is not rejected.
+    let pendingFullPayloads = 0;
+    let deferredUnrecoverableError: { error: any } | undefined;
     const orchestrator = createFDv2DataSource({
       initializerFactories: initializers,
       synchronizerFactories: synchronizers,
@@ -664,19 +669,37 @@ function constructFDv2(
           initSuccess();
         }
       },
-      onUnrecoverableError,
+      onUnrecoverableError: (e) => {
+        if (pendingFullPayloads > 0) {
+          deferredUnrecoverableError = { error: e };
+          return;
+        }
+        onUnrecoverableError(e);
+      },
       onSourceError: onDataSourceError,
     });
     dataSource = orchestrator;
-    payloadListener = createPayloadListener(
+    const applyPayload = createPayloadListener(
       dataSourceUpdates,
       logger,
       initSuccess,
       () => orchestrator.initializing,
       () => {
         memoryStoreInitialized = true;
+        pendingFullPayloads = Math.max(0, pendingFullPayloads - 1);
+        if (pendingFullPayloads === 0 && deferredUnrecoverableError) {
+          const { error } = deferredUnrecoverableError;
+          deferredUnrecoverableError = undefined;
+          onDataSourceError(error);
+        }
       },
     );
+    payloadListener = (data) => {
+      if (data.payload.type === 'full') {
+        pendingFullPayloads += 1;
+      }
+      applyPayload(data);
+    };
   }
 
   return {

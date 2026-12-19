@@ -2880,6 +2880,61 @@ describe('given a stream processor with mock event source', () => {
     }
   });
 
+  it('ignores callbacks from a replaced stream while a replacement is starting', () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    createEventSource.mockClear();
+    const firstDataCallback = jest.fn();
+    const firstStatusCallback = jest.fn();
+    streamingProcessor.start(firstDataCallback, firstStatusCallback);
+    const replaced = mockEventSource;
+    replaced.onopen({ headers: openHeaders });
+    const firstStatusCalls = firstStatusCallback.mock.calls.length;
+    const replacedIntent = replaced.addEventListener.mock.calls[0][1];
+    const replacedPut = replaced.addEventListener.mock.calls[1][1];
+    const replacedTransferred = replaced.addEventListener.mock.calls[3][1];
+
+    let replacement: any;
+    createEventSource.mockImplementationOnce((uri: string, options: any) => {
+      // The previous stream is replaced before the new stream's source exists.
+      replaced.dispatch('goodbye', { data: '{"reason":"stale-goodbye"}' });
+      replaced.options.errorFilter({ status: 401, message: 'stale', headers: {} });
+      replacedIntent(events['server-intent']);
+      replacedPut(events['put-object']);
+      replacedTransferred(events['payload-transferred']);
+      replacement = createMockEventSource(uri, options);
+      mockEventSource = replacement;
+      return replacement;
+    });
+
+    streamingProcessor.stop();
+    const dataCallback = jest.fn();
+    const statusCallback = jest.fn();
+    streamingProcessor.start(dataCallback, statusCallback);
+
+    expect(replacement).toBeDefined();
+    expect(replacement.close).not.toHaveBeenCalled();
+    expect(firstDataCallback).not.toHaveBeenCalled();
+    expect(firstStatusCallback).toHaveBeenCalledTimes(firstStatusCalls);
+    expect(dataCallback).not.toHaveBeenCalled();
+    expect(statusCallback).toHaveBeenCalledWith(subsystem.DataSourceState.Initializing);
+    expect(statusCallback).not.toHaveBeenCalledWith(
+      subsystem.DataSourceState.Closed,
+      expect.anything(),
+    );
+    streamingProcessor.close();
+  });
+
   it('ignores a payload from a replaced stream', async () => {
     useOrchestratorProcessor();
     const staleDataCallback = jest.fn();

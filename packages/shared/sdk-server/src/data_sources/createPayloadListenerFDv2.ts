@@ -18,6 +18,7 @@ export interface DataCallbackContainer {
   payload: internal.Payload;
   fallbackToFDv1?: boolean;
   fdv1FallbackTtlMs?: number;
+  acknowledge?: () => void;
 }
 
 export const createPayloadListener =
@@ -29,17 +30,26 @@ export const createPayloadListener =
     onFullPayloadApplied: VoidFunction = () => {},
   ) =>
   (dataContainer: DataCallbackContainer) => {
-    const { initMetadata, payload } = dataContainer;
+    const { initMetadata, payload, acknowledge } = dataContainer;
     if (payload.type === 'full') {
       logger?.debug('Initializing all data');
     } else if (payload.updates.length > 0) {
       logger?.debug('Applying updates');
     } else if (payload.type !== 'none') {
       logger?.debug('Payload had no updates, updating selector.');
-      dataSourceUpdates.applyChanges(false, {}, () => {}, initMetadata, payload.state || undefined);
+      dataSourceUpdates.applyChanges(
+        false,
+        {},
+        () => {
+          acknowledge?.();
+        },
+        initMetadata,
+        payload.state || undefined,
+      );
       return;
     } else {
       logger?.debug('Payload had no updates, ignoring.');
+      acknowledge?.();
       return;
     }
 
@@ -76,6 +86,7 @@ export const createPayloadListener =
       payload.type === 'full',
       converted,
       () => {
+        acknowledge?.();
         if (payload.type === 'full') {
           onFullPayloadApplied();
         }
