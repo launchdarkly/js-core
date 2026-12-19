@@ -1,5 +1,6 @@
 import { LDLogger } from '../../api';
 import { DataSourceErrorKind } from '../../datasource';
+import { FallbackDirective } from './fallbackDirective';
 import { FDv2Event } from './proto';
 import {
   createProtocolHandler,
@@ -18,6 +19,12 @@ function isActionableError(kind: ProtocolErrorKind): boolean {
   return kind === 'MISSING_PAYLOAD' || kind === 'PROTOCOL_ERROR';
 }
 
+/** A server-initiated disconnect was received. */
+export type GoodbyeListener = (reason: string, fallback: FallbackDirective) => void;
+
+/** A server-side application error was received. */
+export type ServerErrorListener = (id: string | undefined, reason: string) => void;
+
 /**
  * Parses payloads from a stream of FDv2 events by delegating to a protocol handler.
  * Sends completed payloads to registered listeners.
@@ -25,6 +32,8 @@ function isActionableError(kind: ProtocolErrorKind): boolean {
  */
 export class PayloadProcessor {
   private _listeners: PayloadListener[] = [];
+  private _goodbyeListeners: GoodbyeListener[] = [];
+  private _serverErrorListeners: ServerErrorListener[] = [];
   private readonly _handler;
 
   constructor(
@@ -46,6 +55,14 @@ export class PayloadProcessor {
     }
   }
 
+  addGoodbyeListener(listener: GoodbyeListener) {
+    this._goodbyeListeners.push(listener);
+  }
+
+  addServerErrorListener(listener: ServerErrorListener) {
+    this._serverErrorListeners.push(listener);
+  }
+
   processEvents(events: FDv2Event[]) {
     events.forEach((event) => {
       const action = this._handler.processEvent(event);
@@ -59,6 +76,12 @@ export class PayloadProcessor {
           } else {
             this._logger?.warn(action.message);
           }
+          break;
+        case 'goodbye':
+          this._goodbyeListeners.forEach((it) => it(action.reason, action.fallback));
+          break;
+        case 'serverError':
+          this._serverErrorListeners.forEach((it) => it(action.id, action.reason));
           break;
         default:
           break;

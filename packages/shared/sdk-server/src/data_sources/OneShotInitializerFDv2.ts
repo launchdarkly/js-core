@@ -46,7 +46,12 @@ export default class OneShotInitializerFDv2
 
       // Helper used to emit the FDv1 fallback signal once any accompanying payload has been
       // applied. Callers should `return` immediately after invoking it.
+      let fallbackEmitted = false;
       const emitFallback = () => {
+        if (fallbackEmitted) {
+          return;
+        }
+        fallbackEmitted = true;
         if (err instanceof LDFlagDeliveryFallbackError) {
           // The requestor already built this error with its HTTP status and
           // fallback TTL. Reuse it so neither is lost or rephrased.
@@ -72,7 +77,7 @@ export default class OneShotInitializerFDv2
 
       if (err) {
         // An error response can still carry the fallback directive. Emit the directive in
-        // that case so the CompositeDataSource can hand off to the FDv1 synchronizer.
+        // that case so the FDv2DataSource can hand off to the FDv1 synchronizer.
         if (fallbackToFDv1) {
           emitFallback();
           return;
@@ -133,8 +138,8 @@ export default class OneShotInitializerFDv2
           },
           (errorKind: DataSourceErrorKind, message: string) => {
             // If a per-event error fires while the fallback directive is in flight, route it
-            // through the LDFlagDeliveryFallbackError path so CompositeDataSource still
-            // engages FDv1. Otherwise the directive would be lost: the composite's status
+            // through the LDFlagDeliveryFallbackError path so the FDv2DataSource still
+            // engages FDv1. Otherwise the directive would be lost. The orchestrator's status
             // handler would treat the LDPollingError as an ordinary failure and fall through
             // to the next FDv2 source.
             if (fallbackToFDv1) {
@@ -152,12 +157,12 @@ export default class OneShotInitializerFDv2
         statusCallback(subsystemCommon.DataSourceState.Valid);
 
         // When the fallback directive rides along on a 200 response with a valid payload,
-        // the directive must be applied atomically with the data callback. CompositeData-
-        // Source disables its callback handler as soon as basis-during-init arrives, so a
-        // separate status callback emitted afterwards would be silently dropped. Instead,
-        // attach a fallbackToFDv1 marker to the data object: CompositeDataSource will swap
-        // its synchronizer list to FDv1 before resolving the switchToSync transition.
+        // the directive must be applied with the data callback. Attach a fallbackToFDv1
+        // marker to the data object so the orchestrator switches to FDv1 after it applies
+        // the payload.
+        let producedPayload = false;
         payloadProcessor.addPayloadListener((payload) => {
+          producedPayload = true;
           const data: {
             initMetadata: any;
             payload: any;
@@ -177,8 +182,13 @@ export default class OneShotInitializerFDv2
 
         payloadProcessor.processEvents(parsed.events);
 
-        // The fallback directive (if any) was already attached to the data callback above,
-        // so CompositeDataSource has already taken over the transition. Just close out.
+        // A response with no payload carries no directive on the data callback, so
+        // report the directive directly.
+        if (fallbackToFDv1 && !producedPayload) {
+          emitFallback();
+          return;
+        }
+
         statusCallback(subsystemCommon.DataSourceState.Closed);
       } catch (parseError: any) {
         // We could not parse this JSON. Report the problem.

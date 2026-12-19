@@ -8,22 +8,21 @@
  *
  * The mapping is not one result per callback event:
  * - A data callback becomes a change set result.
- * - A change set that carries the FDv1 fallback directive is the last result.
- *   The source stops itself after it, so the queue closes with a shutdown
- *   result. A later read returns at once instead of waiting for a source that
- *   will produce nothing more.
+ * - A change set that carries the FDv1 fallback directive is delivered like
+ *   any other change set. The orchestrator closes the source when it switches
+ *   to FDv1, and a directive that repeats while FDv1 is active leaves the
+ *   source running.
  * - An Interrupted status becomes an interrupted result.
- * - A Closed status becomes a terminal error or a shutdown result. That
- *   result is terminal. Later reads return it again.
- * - A Valid status becomes a valid result only when it reports a recovery
- *   from an interruption or a retry reset. Other Valid statuses carry no
- *   information the orchestrator does not already have.
+ * - A Closed status becomes a shutdown result. A failure carries the error
+ *   info and its failure class. The result is sticky. Later reads return it
+ *   again.
+ * - A Valid status becomes a valid result on the first healthy signal, after
+ *   an interruption, or when the retry reset threshold is met.
  * - An Initializing status produces no result.
  *
- * The adapter leaves the sources on the legacy callback interface. It maps
- * their callbacks and statuses to pull results without changing how they poll
- * or stream. Rewriting them as orchestrator-native sources is a larger change
- * than this stack needs.
+ * The adapter leaves the sources on the legacy callback interface. Rewriting
+ * them as orchestrator-native sources is a larger change than this stack
+ * needs.
  *
  * Remove this module when the server sources implement the orchestrator interfaces
  * directly.
@@ -47,11 +46,11 @@ const {
   createAsyncQueue,
   errorInfoFromError,
   errorInfoFromInvalidData,
+  goodbye,
   interrupted,
   monotonicNow,
   NO_FALLBACK,
   shutdown,
-  terminalError,
   valid,
 } = internal;
 
@@ -60,6 +59,26 @@ type Initializer = internal.Initializer;
 type Synchronizer = internal.Synchronizer;
 
 export type LegacySynchronizerKind = 'polling' | 'streaming' | 'testData';
+
+/**
+ * A server-initiated disconnect reported through the Interrupted status. The
+ * legacy status contract has no goodbye state, so sources that can recognize
+ * a goodbye use this error and the adapter maps it to a goodbye result
+ * instead of an interruption. A goodbye is not a failure; the source
+ * reconnects on its own.
+ */
+export class GoodbyeSignal extends Error {
+  readonly reason: string;
+
+  readonly fallback: internal.FallbackDirective;
+
+  constructor(reason: string, fallback: internal.FallbackDirective = NO_FALLBACK) {
+    super(reason);
+    this.name = 'GoodbyeSignal';
+    this.reason = reason;
+    this.fallback = fallback;
+  }
+}
 
 /** Milliseconds of healthy streaming before the source reports a retry reset. */
 const STREAMING_RESET_THRESHOLD_MS = 60 * 1000;
@@ -72,6 +91,8 @@ type LegacyData = {
   payload: internal.Payload;
   fallbackToFDv1?: boolean;
   fdv1FallbackTtlMs?: number;
+  countAsSuccessfulPoll?: boolean;
+  acknowledge?: () => void;
 };
 
 /** Captures transport error fields without propagating accessor failures. */
@@ -189,19 +210,32 @@ export function readFallbackTtlMs(headers: Record<string, string> | undefined): 
 }
 
 /**
+ * Reads the HTTP status from a transport error. Polling errors carry it in
+ * `status`. Streaming errors and fallback errors carry it in `code`.
+ */
+export function httpStatusOf(error: unknown): number | undefined {
+  try {
+    const raw = error as { status?: number; code?: number } | undefined;
+    return typeof raw?.status === 'number' ? raw.status : raw?.code;
+  } catch {
+    // A custom error can throw from its own accessors while it is read.
+    return undefined;
+  }
+}
+
+/**
  * A transport failure with an HTTP status is an error response. Any other
  * transport failure is a network error.
  */
-function transportKind(error: { status?: number } | undefined): DataSourceErrorKind {
-  return typeof error?.status === 'number'
+function transportKind(error: { status?: number; code?: number } | undefined): DataSourceErrorKind {
+  return typeof error?.status === 'number' || typeof error?.code === 'number'
     ? DataSourceErrorKind.ErrorResponse
     : DataSourceErrorKind.NetworkError;
 }
 
 /**
- * Normalizes a legacy polling failure so the orchestrator result keeps its kind and
- * HTTP status. The legacy callback path reports these failures without an
- * error, so the raw value can be a plain object or an Error.
+ * Normalizes a polling failure so the orchestrator result keeps its kind and
+ * HTTP status. The raw value can be a plain object or an Error.
  */
 export function asPollingError(err: unknown, serverDirectedDelay?: number): LDPollingError {
   try {
@@ -209,11 +243,11 @@ export function asPollingError(err: unknown, serverDirectedDelay?: number): LDPo
       const delay = serverDirectedDelay ?? readErrorServerDirectedDelayMs(err);
       return new LDPollingError(err.kind, err.message, err.status, err.recoverable, delay);
     }
-    const raw = err as { message?: string; status?: number } | undefined;
+    const raw = err as { message?: string; status?: number; code?: number } | undefined;
     return new LDPollingError(
       transportKind(raw),
       raw?.message ?? String(err),
-      raw?.status,
+      httpStatusOf(raw),
       true,
       serverDirectedDelay,
     );
@@ -235,11 +269,11 @@ export function asStreamingError(err: unknown, serverDirectedDelay?: number): LD
       const delay = serverDirectedDelay ?? readErrorServerDirectedDelayMs(err);
       return new LDStreamingError(err.kind, err.message, err.code, err.recoverable, delay);
     }
-    const raw = err as { message?: string; status?: number } | undefined;
+    const raw = err as { message?: string; status?: number; code?: number } | undefined;
     return new LDStreamingError(
       transportKind(raw),
       raw?.message ?? String(err),
-      raw?.status,
+      httpStatusOf(raw),
       true,
       serverDirectedDelay,
     );
@@ -295,7 +329,16 @@ export function createLegacyInitializer(
                 return;
               }
               gotData = true;
-              settle?.(changeSet(data.payload, data.initMetadata, dataFallback(data)));
+              settle?.(
+                changeSet(
+                  data.payload,
+                  data.initMetadata,
+                  dataFallback(data),
+                  false,
+                  {},
+                  data.acknowledge,
+                ),
+              );
             },
             (state, error) => {
               if (closed) {
@@ -313,10 +356,10 @@ export function createLegacyInitializer(
                 );
               } else if (state === subsystem.DataSourceState.Closed) {
                 if (error) {
-                  // An initializer does not retry, so its failure is terminal.
-                  // The failure class still comes from the error itself.
+                  // An initializer does not retry. The failure class still
+                  // comes from the error itself.
                   settle?.(
-                    terminalError(
+                    shutdown(
                       errorInfoFromError(error),
                       errorFallback(error),
                       failureClassOf(error, true),
@@ -339,7 +382,7 @@ export function createLegacyInitializer(
             },
           );
         } catch (startError) {
-          settle?.(terminalError(errorInfoFromError(asError(startError))));
+          settle?.(shutdown(errorInfoFromError(asError(startError)), NO_FALLBACK, 'unexpected'));
         }
       });
     },
@@ -384,6 +427,7 @@ export function createLegacySynchronizer(
   const queue = createAsyncQueue<FDv2SourceResult>();
   let started = false;
   let closed = false;
+  let reportedValid = false;
   let wasInterrupted = false;
   let consecutiveSuccesses = 0;
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
@@ -406,7 +450,7 @@ export function createLegacySynchronizer(
     );
   }
 
-  function onValid(): void {
+  function onValid(fallback: internal.FallbackDirective = NO_FALLBACK): void {
     // Test data has no transport failures, so it has no recovery or retry
     // state to report.
     if (kind === 'testData') {
@@ -443,8 +487,9 @@ export function createLegacySynchronizer(
       consecutiveSuccesses += 1;
       retryReset = consecutiveSuccesses === POLLING_RESET_THRESHOLD_SUCCESSES;
     }
-    if (wasInterrupted || retryReset) {
-      queue.put(valid(retryReset));
+    if (!reportedValid || wasInterrupted || retryReset || fallback.fdv1Fallback) {
+      queue.put(valid(retryReset, fallback));
+      reportedValid = true;
     }
     wasInterrupted = false;
   }
@@ -468,22 +513,13 @@ export function createLegacySynchronizer(
               resetReported = true;
               clearResetTimer();
             }
-          } else if (kind === 'polling' && fallback.fdv1Fallback) {
-            // A fallback payload skips the Valid status that normally counts a
-            // successful poll, so count it here before the source closes.
+          } else if (kind === 'polling' && data.countAsSuccessfulPoll) {
             consecutiveSuccesses += 1;
             retryReset = consecutiveSuccesses === POLLING_RESET_THRESHOLD_SUCCESSES;
           }
-          queue.put(changeSet(data.payload, data.initMetadata, fallback, retryReset));
-          if (fallback.fdv1Fallback) {
-            // The source stops itself after this payload, and the orchestrator
-            // switches to FDv1. Close the queue so a later read returns a
-            // shutdown result instead of waiting for a source that will
-            // produce nothing more. The reset-timer clear is defensive. A
-            // closed queue ignores the result a timer would have queued.
-            clearResetTimer();
-            queue.close(shutdown());
-          }
+          queue.put(
+            changeSet(data.payload, data.initMetadata, fallback, retryReset, {}, data.acknowledge),
+          );
         },
         (state, error) => {
           if (closed) {
@@ -491,25 +527,41 @@ export function createLegacySynchronizer(
           }
           switch (state) {
             case subsystem.DataSourceState.Valid:
-              onValid();
-              break;
-            case subsystem.DataSourceState.Interrupted: {
-              wasInterrupted = true;
-              consecutiveSuccesses = 0;
-              const due = kind === 'streaming' && resetDue(monotonicNow());
-              resetReported = false;
-              clearResetTimer();
-              queue.put(
-                interrupted(
-                  error ? errorInfoFromError(error) : undefined,
-                  error ? errorFallback(error) : NO_FALLBACK,
-                  failureClassOf(error),
-                  due,
-                  readErrorServerDirectedDelayMs(error),
-                ),
+              onValid(
+                error instanceof LDFlagDeliveryFallbackError ? errorFallback(error) : NO_FALLBACK,
               );
               break;
-            }
+            case subsystem.DataSourceState.Interrupted:
+              if (error instanceof GoodbyeSignal) {
+                if (kind === 'streaming' && resetDue(monotonicNow())) {
+                  queue.put(valid(true));
+                }
+                // A disconnect breaks a healthy streak. The next successful
+                // poll or healthy stream starts a new one and reports it.
+                reportedValid = false;
+                consecutiveSuccesses = 0;
+                resetReported = false;
+                clearResetTimer();
+                queue.put(goodbye(error.reason, error.fallback));
+                break;
+              }
+              wasInterrupted = true;
+              consecutiveSuccesses = 0;
+              {
+                const due = kind === 'streaming' && resetDue(monotonicNow());
+                resetReported = false;
+                clearResetTimer();
+                queue.put(
+                  interrupted(
+                    error ? errorInfoFromError(error) : undefined,
+                    error ? errorFallback(error) : NO_FALLBACK,
+                    failureClassOf(error),
+                    due,
+                    readErrorServerDirectedDelayMs(error),
+                  ),
+                );
+              }
+              break;
             case subsystem.DataSourceState.Closed: {
               if (kind === 'streaming' && resetDue(monotonicNow())) {
                 queue.put(valid(true));
@@ -519,7 +571,7 @@ export function createLegacySynchronizer(
               // next() returns it instead of waiting for a stopped source.
               queue.close(
                 error
-                  ? terminalError(
+                  ? shutdown(
                       errorInfoFromError(error),
                       errorFallback(error),
                       failureClassOf(error, true),
@@ -529,6 +581,17 @@ export function createLegacySynchronizer(
               );
               break;
             }
+            case subsystem.DataSourceState.Initializing:
+              if (kind === 'streaming') {
+                // A reset that fell due before the reopen is still reported.
+                // The new connection then starts a new health window.
+                if (resetDue(monotonicNow())) {
+                  queue.put(valid(true));
+                }
+                clearResetTimer();
+                resetReported = false;
+              }
+              break;
             default:
               break;
           }
@@ -537,7 +600,7 @@ export function createLegacySynchronizer(
       );
     } catch (startError) {
       // A source that cannot start at all is an unexpected failure.
-      queue.close(terminalError(errorInfoFromError(asError(startError))));
+      queue.close(shutdown(errorInfoFromError(asError(startError)), NO_FALLBACK, 'unexpected'));
     }
   }
 

@@ -36,6 +36,8 @@ export default class TestDataSourceFDv2
 
   private _dataCallback?: (basis: boolean, data: any) => void;
 
+  private _pendingUpdateResolvers = new Set<() => void>();
+
   /**
    * @param _role How the data system uses this source.
    * @param _makeFullPayload Makes a full payload of the current test data.
@@ -79,14 +81,46 @@ export default class TestDataSourceFDv2
   }
 
   /**
-   * Sends a change payload to the data system. A change payload is not a basis.
+   * Sends a change payload to the data system and resolves when the data system
+   * reports that it has applied it to the store. A change payload is not a basis.
    */
-  sendPayload(payload: internal.Payload): void {
-    this._dataCallback?.(false, { payload });
+  sendPayload(payload: internal.Payload): Promise<void> {
+    if (!this._dataCallback) {
+      return Promise.resolve();
+    }
+    if (!this._orchestratorSynchronizer) {
+      this._dataCallback(false, { payload });
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const settle = () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        this._pendingUpdateResolvers.delete(settle);
+        resolve();
+      };
+      this._pendingUpdateResolvers.add(settle);
+      try {
+        this._dataCallback?.(false, { payload, acknowledge: settle });
+      } catch (err) {
+        settle();
+        throw err;
+      }
+    });
+  }
+
+  private _resolvePendingUpdates(): void {
+    const resolvers = [...this._pendingUpdateResolvers];
+    this._pendingUpdateResolvers.clear();
+    resolvers.forEach((resolve) => resolve());
   }
 
   stop(): void {
     this._dataCallback = undefined;
+    this._resolvePendingUpdates();
     this._onStop(this);
   }
 

@@ -32,6 +32,8 @@ export interface DataSourceStatusErrorInfo {
  *   graceful local close carries no error. A failed source carries the error
  *   info and its failure class.
  * - `terminal_error`: Unrecoverable error; no further results will be produced.
+ *   The server sources use `shutdown` with `failureClass: 'unexpected'`
+ *   instead. The state stays until the client sources migrate.
  * - `goodbye`: Server-initiated disconnect. Synchronizers reconnect internally
  *   and may still produce results. Initializers are single-shot, so the
  *   orchestrator moves on to the next one.
@@ -64,6 +66,12 @@ export interface ChangeSetResult {
   retryReset: boolean;
   environmentId?: string;
   freshness?: number;
+  /**
+   * Optional acknowledgment the consumer invokes after it finishes applying
+   * the payload to its store. Sources whose delivery promise depends on store
+   * completion use it.
+   */
+  acknowledge?: () => void;
 }
 
 /** A state-transition result (valid, interrupted, shutdown, terminal error, or
@@ -113,6 +121,7 @@ export function changeSet(
   fallback: FallbackDirective,
   retryReset = false,
   metadata: ChangeSetMetadata = {},
+  acknowledge?: () => void,
 ): ChangeSetResult {
   return {
     type: 'changeSet',
@@ -123,6 +132,7 @@ export function changeSet(
     retryReset,
     ...(metadata.environmentId !== undefined && { environmentId: metadata.environmentId }),
     ...(metadata.freshness !== undefined && { freshness: metadata.freshness }),
+    ...(acknowledge !== undefined && { acknowledge }),
   };
 }
 
@@ -166,6 +176,9 @@ export function interrupted(
 /**
  * Signals an unrecoverable error. The orchestrator will block this source
  * and move on; it will not retry.
+ *
+ * The server sources use `shutdown` with `failureClass: 'unexpected'` instead.
+ * This helper stays for the client sources, which still consume the state.
  */
 export function terminalError(
   errorInfo: DataSourceStatusErrorInfo,
@@ -216,6 +229,7 @@ export function shutdown(
   errorInfo?: DataSourceStatusErrorInfo,
   fallback: FallbackDirective = NO_FALLBACK,
   failureClass?: FailureClass,
+  serverDirectedDelay?: number,
 ): StatusResult {
   return {
     type: 'status',
@@ -227,6 +241,7 @@ export function shutdown(
     }),
     ...(failureClass !== undefined && { failureClass }),
     retryReset: false,
+    ...(serverDirectedDelay !== undefined && { serverDirectedDelay }),
   };
 }
 
