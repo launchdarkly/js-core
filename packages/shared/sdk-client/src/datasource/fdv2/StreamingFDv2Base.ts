@@ -137,6 +137,7 @@ export function createStreamingBase(config: {
       clearTimeout(streamResetTimer);
       streamResetTimer = undefined;
     }
+    retryState.restartHealthyInterval?.();
   }
 
   function noteStreamFailure(failureClass: internal.FailureClass = 'normal'): void {
@@ -233,13 +234,7 @@ export function createStreamingBase(config: {
       case 'goodbye': {
         clearStreamHealth();
         const goodbyeDirective = internal.readGoodbyeFallbackDirective(rawData);
-        putWithFallback(
-          (fallback) =>
-            fallback.fdv1Fallback
-              ? shutdown(errorInfoFromUnknown(action.reason), fallback, 'unexpected')
-              : goodbye(action.reason, fallback),
-          goodbyeDirective,
-        );
+        putWithFallback((fallback) => goodbye(action.reason, fallback), goodbyeDirective);
         break;
       }
       case 'serverError':

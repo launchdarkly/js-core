@@ -53,7 +53,7 @@ function processEvents(
 
   events.forEach((event) => {
     if (earlyResult) {
-      if (earlyResult.type === 'changeSet' && event?.event === 'goodbye') {
+      if (event?.event === 'goodbye') {
         const goodbyeDirective = internal.readGoodbyeFallbackDirective(event.data);
         if (goodbyeDirective.fdv1Fallback) {
           earlyResult = {
@@ -75,9 +75,7 @@ function processEvents(
       case 'goodbye': {
         const goodbyeDirective = internal.readGoodbyeFallbackDirective(event.data);
         const effectiveFallback = goodbyeDirective.fdv1Fallback ? goodbyeDirective : fallback;
-        earlyResult = effectiveFallback.fdv1Fallback
-          ? shutdown(errorInfoFromUnknown(action.reason), effectiveFallback, 'unexpected')
-          : goodbye(action.reason, effectiveFallback);
+        earlyResult = goodbye(action.reason, effectiveFallback);
         break;
       }
       case 'serverError': {

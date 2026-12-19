@@ -287,7 +287,7 @@ it('does not retry a fallback-carrying goodbye', async () => {
 
   expect(result.type).toBe('status');
   if (result.type === 'status') {
-    expect(result.state).toBe('shutdown');
+    expect(result.state).toBe('goodbye');
     expect(result.fdv1Fallback).toBe(true);
   }
   expect(requestor.poll).toHaveBeenCalledTimes(1);

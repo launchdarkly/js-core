@@ -279,6 +279,42 @@ it('reruns an initializer-only FDv2 configuration at the TTL', async () => {
   ds.close();
 });
 
+it('reruns initializers at the TTL when only an FDv1 synchronizer slot is configured', async () => {
+  let creations = 0;
+  const initializerFactory = {
+    name: 'polling initializer',
+    create: jest.fn(() => {
+      creations += 1;
+      return makeMockInitializer(
+        changeSet(makePayload({ state: creations === 1 ? 'initial' : 'recovered' }), {
+          fdv1Fallback: creations === 1,
+          ...(creations === 1 && { fdv1FallbackTtlMs: 1000 }),
+        }),
+      );
+    }),
+  };
+  const fdv1Factory = jest.fn(() => makeMockSynchronizer([]));
+  const dataCallback = jest.fn();
+  const ds = createFDv2DataSource({
+    initializerFactories: [initializerFactory],
+    synchronizerSlots: [createSynchronizerSlot({ create: fdv1Factory }, { isFDv1Fallback: true })],
+    dataCallback,
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    recoveryTimeoutMs: 1,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(fdv1Factory).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(999);
+  expect(creations).toBe(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(creations).toBe(2);
+  expect(dataCallback).toHaveBeenCalledWith(makePayload({ state: 'recovered' }));
+  ds.close();
+});
+
 it('replaces the pending recovery TTL when a real FDv1 poll carries a directive', async () => {
   // DATASYSTEM 1.6.4.6: a repeated directive supersedes the original TTL
   // without restarting FDv1. The header arrives on a successful poll, so the
@@ -434,7 +470,7 @@ it('does not postpone the original deadline when no FDv1 source is configured', 
 
 it('restarts FDv2 at the TTL when a normal failure carries the directive', async () => {
   // A normal failure with a directive must reach the orchestrator as an
-  // interruption, not a terminal error: the slot must not be parked past the
+  // interruption, not a terminal error. The slot must not be parked past the
   // TTL the directive supplied.
   let creations = 0;
   const factory = jest.fn(() => {

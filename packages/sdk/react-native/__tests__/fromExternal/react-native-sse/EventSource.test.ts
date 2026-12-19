@@ -223,4 +223,65 @@ describe('EventSource', () => {
     // A reconnect is scheduled rather than the stream permanently stopping.
     expect(es.onretrying).toHaveBeenCalled();
   });
+
+  test('routes onerror through the error filter and reconnects', () => {
+    const retryAndHandleError = jest.fn(() => true);
+    const es = new EventSource<EventName>(uri, { logger, retryAndHandleError });
+    es.onretrying = jest.fn();
+
+    // Open the connection so the onerror handler is wired up.
+    jest.runAllTimers();
+
+    mockXhr.status = 0;
+    mockXhr.readyState = 4;
+    mockXhr.responseText = '';
+    mockXhr.onerror();
+
+    expect(retryAndHandleError).toHaveBeenCalledTimes(1);
+    expect(retryAndHandleError).toHaveBeenCalledWith({ status: 0, message: '' });
+    expect(es.onretrying).toHaveBeenCalled();
+  });
+
+  test('passes response headers to the open event and error filter', () => {
+    (window.XMLHttpRequest as any).DONE = 4;
+
+    const retryAndHandleError = jest.fn(() => true);
+    const es = new EventSource<EventName>(uri, { logger, retryAndHandleError });
+    es.onretrying = jest.fn();
+
+    mockXhr.getAllResponseHeaders = jest.fn(
+      () => 'Retry-After: 30\r\nX-LD-FD-Fallback: true\r\n',
+    );
+
+    jest.runAllTimers();
+    mockXhr.status = 429;
+    mockXhr.readyState = 4;
+    mockXhr.responseText = '';
+    mockXhr.onreadystatechange();
+
+    expect(retryAndHandleError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 429,
+        headers: { 'retry-after': '30', 'x-ld-fd-fallback': 'true' },
+      }),
+    );
+  });
+
+  test('passes response headers to the open event', () => {
+    (window.XMLHttpRequest as any).DONE = 4;
+
+    const es = new EventSource<EventName>(uri, { logger });
+    const openListener = jest.fn();
+    es.addEventListener('open', openListener);
+    mockXhr.getAllResponseHeaders = jest.fn(() => 'Retry-After: 30\r\n');
+
+    jest.runAllTimers();
+    mockXhr.status = 200;
+    mockXhr.readyState = 4;
+    mockXhr.onreadystatechange();
+
+    expect(openListener).toHaveBeenCalledWith(
+      expect.objectContaining({ headers: { 'retry-after': '30' } }),
+    );
+  });
 });
