@@ -89,10 +89,13 @@ export default class StreamingProcessorFDv2
 
   private _eventSource?: EventSource;
 
-  // The argument is undefined while the transport is still being created, which
-  // is when a synchronous error callback can run.
-  private _isStale(eventSource: EventSource | undefined): boolean {
-    return this._stopped || (this._eventSource !== undefined && this._eventSource !== eventSource);
+  // Identifies the current stream attempt. A callback from an earlier attempt
+  // is stale even while the current attempt has not assigned its event source
+  // yet.
+  private _streamGeneration = 0;
+
+  private _isStale(generation: number): boolean {
+    return this._stopped || generation !== this._streamGeneration;
   }
 
   // The status callback of the stream that is running. A start that replaces
@@ -263,6 +266,7 @@ export default class StreamingProcessorFDv2
       this._retryState = forStreaming(this._streamInitialReconnectDelayMillis, this._logger);
       this._sseRetryDelayMs = undefined;
     }
+    const generation = ++this._streamGeneration;
     this._started = true;
     this._stopped = false;
     // A start during the reconnect wait supersedes the timer. The callback
@@ -295,13 +299,13 @@ export default class StreamingProcessorFDv2
     }
     // A callback that started a new stream, or stopped this one, owns the
     // processor now.
-    if (this._eventSource || this._stopped) {
+    if (this._isStale(generation)) {
       return;
     }
 
     this._logConnectionAttempt();
     statusCallback(subsystemCommon.DataSourceState.Initializing);
-    if (this._eventSource || this._stopped) {
+    if (this._isStale(generation)) {
       return;
     }
 
@@ -348,7 +352,7 @@ export default class StreamingProcessorFDv2
         errorFilter: (error: HttpErrorResponse) => {
           // A stale transport must not report on its replacement or a stopped
           // source.
-          if (this._isStale(eventSource)) {
+          if (this._isStale(generation)) {
             return false;
           }
           return this._retryAndHandleError(error, statusCallback);
@@ -359,7 +363,7 @@ export default class StreamingProcessorFDv2
       });
       // A synchronous error during creation can start a replacement or stop this
       // source. Do not overwrite the stream that replaced this one.
-      if (this._isStale(eventSource)) {
+      if (this._isStale(generation)) {
         eventSource.close();
         return;
       }
@@ -383,7 +387,7 @@ export default class StreamingProcessorFDv2
 
       eventSource.onopen = (e) => {
         // A late open from a replaced stream must not change its replacement.
-        if (this._isStale(eventSource)) {
+        if (this._isStale(generation)) {
           return;
         }
         this._logger?.info('Opened LaunchDarkly stream connection');
@@ -421,7 +425,7 @@ export default class StreamingProcessorFDv2
         (errorKind: DataSourceErrorKind, message: string) => {
           // Only the stream this handler belongs to may report or clean up. A
           // late event from a replaced stream must not affect its replacement.
-          if (this._isStale(eventSource)) {
+          if (this._isStale(generation)) {
             return;
           }
 
@@ -459,7 +463,7 @@ export default class StreamingProcessorFDv2
           } finally {
             // A status callback can start a replacement stream synchronously or
             // stop this source. Only close the stream this handler belongs to.
-            if (!this._isStale(eventSource)) {
+            if (!this._isStale(generation)) {
               this.stop();
               if (!fallbackRequested) {
                 this._scheduleReconnect(
@@ -477,7 +481,7 @@ export default class StreamingProcessorFDv2
       payloadReader.addGoodbyeListener((reason) => {
         // A goodbye from a replaced stream is not a disconnect of its
         // replacement.
-        if (this._isStale(eventSource)) {
+        if (this._isStale(generation)) {
           return;
         }
         statusCallback(subsystemCommon.DataSourceState.Interrupted, new GoodbyeSignal(reason));
@@ -486,7 +490,7 @@ export default class StreamingProcessorFDv2
       payloadReader.addPayloadListener((payload) => {
         // A late payload from a replaced stream must not reach the consumer or
         // close the stream that replaced it.
-        if (this._isStale(eventSource)) {
+        if (this._isStale(generation)) {
           return;
         }
         this._logConnectionResult(true);
@@ -516,7 +520,7 @@ export default class StreamingProcessorFDv2
         dataCallback(payload.type === 'full' && !!payload.state, data);
         // A data callback can replace or stop this stream. Do not update shared
         // state for the payload that caused the replacement.
-        if (this._isStale(eventSource)) {
+        if (this._isStale(generation)) {
           return;
         }
         if (payload.type === 'full') {
@@ -538,7 +542,7 @@ export default class StreamingProcessorFDv2
             ),
           );
           // A data callback can start a replacement stream or stop this source.
-          if (!fallbackRequested && !this._isStale(eventSource)) {
+          if (!fallbackRequested && !this._isStale(generation)) {
             this.stop();
             this._scheduleReconnect(
               dataCallback,
@@ -560,7 +564,7 @@ export default class StreamingProcessorFDv2
           }
         }
 
-        if (fallbackRequested && !this._isStale(eventSource)) {
+        if (fallbackRequested && !this._isStale(generation)) {
           // Stop consuming the FDv2 stream now that the directive has been delivered.
           this.stop();
         }
@@ -568,7 +572,7 @@ export default class StreamingProcessorFDv2
     } catch (setupError) {
       // A failed start must not leave the source started or a partial stream
       // open. Keep a replacement started by a callback.
-      if (!this._isStale(eventSource)) {
+      if (!this._isStale(generation)) {
         try {
           this.stop();
         } catch {

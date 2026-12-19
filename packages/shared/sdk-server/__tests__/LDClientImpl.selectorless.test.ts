@@ -1,4 +1,5 @@
 import { CustomDataSourceOptions } from '../src/api/options/LDDataSystemOptions';
+import { LDFeatureStore } from '../src/api/subsystems';
 import LDClientImpl from '../src/LDClientImpl';
 import InMemoryFeatureStore from '../src/store/InMemoryFeatureStore';
 import MockFilesystem from './data_sources/filedata/MockFilesystem';
@@ -35,7 +36,7 @@ describe('FDv2 selectorless readiness', () => {
   const createClient = (
     platform: ReturnType<typeof makeFDv2Platform>,
     dataSource: CustomDataSourceOptions,
-    persistentStore?: InMemoryFeatureStore,
+    persistentStore?: LDFeatureStore,
   ) => {
     client = makeFDv2Client(
       platform,
@@ -248,6 +249,60 @@ describe('FDv2 selectorless readiness', () => {
 
     await waitFor(() => (callbacks.onReady as jest.Mock).mock.calls.length > 0);
     await waitFor(() => (callbacks.onError as jest.Mock).mock.calls.length > 0);
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
+    expect(client.initialized()).toBe(true);
+  });
+
+  it('keeps readiness when a basis is still saving during a directed fallback with no FDv1 fallback', async () => {
+    const platform = makeFDv2Platform();
+    platform.requests.fetch = jest.fn(async (url: string) => {
+      if (url.startsWith('http://directive')) {
+        return {
+          status: 200,
+          headers: new Headers({ 'x-ld-fd-fallback': 'true' }),
+          text: async () => fullPayload('basis'),
+        };
+      }
+      return new Promise(() => {});
+    });
+    const initCallbacks: Array<() => void> = [];
+    const persistentStore: LDFeatureStore = {
+      init: (_allData, callback) => {
+        initCallbacks.push(callback);
+      },
+      get: (_kind, _key, callback) => callback(null),
+      all: (_kind, callback) => callback({}),
+      upsert: (_kind, _data, callback) => callback(),
+      delete: (_kind, _key, _version, callback) => callback(),
+      initialized: (callback) => callback(false),
+      close: () => {},
+    };
+    createClient(
+      platform,
+      {
+        dataSourceOptionsType: 'custom',
+        initializers: [{ type: 'polling', baseUri: 'http://directive' }],
+        synchronizers: [],
+      },
+      persistentStore,
+    );
+
+    const initialization = client.waitForInitialization({ timeout: 10 });
+    await waitFor(() => initCallbacks.length > 0);
+
+    // The basis is accepted while its store write is still pending, so startup has not failed.
+    expect(callbacks.onError).not.toHaveBeenCalled();
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
+
+    initCallbacks[0]();
+    await initialization;
+
+    expect(callbacks.onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message:
+          'The server directed FDv1 fallback and no FDv1 fallback synchronizer is configured.',
+      }),
+    );
     expect(callbacks.onFailed).not.toHaveBeenCalled();
     expect(client.initialized()).toBe(true);
   });

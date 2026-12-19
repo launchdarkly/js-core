@@ -66,6 +66,12 @@ export interface ChangeSetResult {
   retryReset: boolean;
   environmentId?: string;
   freshness?: number;
+  /**
+   * Optional acknowledgment the consumer invokes after it finishes applying
+   * the payload to its store. Sources whose delivery promise depends on store
+   * completion use it.
+   */
+  acknowledge?: () => void;
 }
 
 /** A state-transition result (valid, interrupted, shutdown, terminal error, or
@@ -115,6 +121,7 @@ export function changeSet(
   fallback: FallbackDirective,
   retryReset = false,
   metadata: ChangeSetMetadata = {},
+  acknowledge?: () => void,
 ): ChangeSetResult {
   return {
     type: 'changeSet',
@@ -125,6 +132,7 @@ export function changeSet(
     retryReset,
     ...(metadata.environmentId !== undefined && { environmentId: metadata.environmentId }),
     ...(metadata.freshness !== undefined && { freshness: metadata.freshness }),
+    ...(acknowledge !== undefined && { acknowledge }),
   };
 }
 

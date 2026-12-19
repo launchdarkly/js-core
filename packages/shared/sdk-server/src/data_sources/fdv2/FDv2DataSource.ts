@@ -89,6 +89,7 @@ function callbackData(result: internal.ChangeSetResult): DataCallbackContainer {
   return {
     initMetadata: result.initMetadata,
     payload: result.payload,
+    ...(result.acknowledge !== undefined && { acknowledge: result.acknowledge }),
     ...(result.fdv1Fallback && {
       fallbackToFDv1: true,
       fdv1FallbackTtlMs: result.fdv1FallbackTtlMs,

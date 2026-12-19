@@ -36,11 +36,7 @@ export default class TestDataSourceFDv2
 
   private _dataCallback?: (basis: boolean, data: any) => void;
 
-  private _initialFullPending = false;
-
-  private _deliveredUpdateChangeSets = 0;
-
-  private _pendingUpdateResolvers: Array<() => void> = [];
+  private _pendingUpdateResolvers = new Set<() => void>();
 
   /**
    * @param _role How the data system uses this source.
@@ -72,7 +68,6 @@ export default class TestDataSourceFDv2
     }
 
     this._dataCallback = dataCallback;
-    this._initialFullPending = true;
     this._onStart(this);
     statusCallback(subsystem.DataSourceState.Valid);
     this._sendFullPayload(dataCallback);
@@ -86,8 +81,8 @@ export default class TestDataSourceFDv2
   }
 
   /**
-   * Sends a change payload to the data system and resolves when the
-   * orchestrator has applied it. A change payload is not a basis.
+   * Sends a change payload to the data system and resolves when the data system
+   * reports that it has applied it to the store. A change payload is not a basis.
    */
   sendPayload(payload: internal.Payload): Promise<void> {
     if (!this._dataCallback) {
@@ -98,15 +93,28 @@ export default class TestDataSourceFDv2
       return Promise.resolve();
     }
     return new Promise<void>((resolve) => {
-      this._pendingUpdateResolvers.push(resolve);
-      this._dataCallback?.(false, { payload });
+      let settled = false;
+      const settle = () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        this._pendingUpdateResolvers.delete(settle);
+        resolve();
+      };
+      this._pendingUpdateResolvers.add(settle);
+      try {
+        this._dataCallback?.(false, { payload, acknowledge: settle });
+      } catch (err) {
+        settle();
+        throw err;
+      }
     });
   }
 
   private _resolvePendingUpdates(): void {
-    const resolvers = this._pendingUpdateResolvers;
-    this._pendingUpdateResolvers = [];
-    this._deliveredUpdateChangeSets = 0;
+    const resolvers = [...this._pendingUpdateResolvers];
+    this._pendingUpdateResolvers.clear();
     resolvers.forEach((resolve) => resolve());
   }
 
@@ -129,22 +137,7 @@ export default class TestDataSourceFDv2
       return Promise.reject(new Error('An initializer cannot produce a synchronizer stream.'));
     }
     this._orchestratorSynchronizer ??= createLegacySynchronizer(this, 'testData');
-    if (this._deliveredUpdateChangeSets > 0) {
-      const applied = this._pendingUpdateResolvers.splice(0, this._deliveredUpdateChangeSets);
-      this._deliveredUpdateChangeSets = 0;
-      applied.forEach((resolve) => resolve());
-    }
-    const result = this._orchestratorSynchronizer.next();
-    result.then((nextResult) => {
-      if (nextResult.type === 'changeSet') {
-        if (this._initialFullPending) {
-          this._initialFullPending = false;
-        } else {
-          this._deliveredUpdateChangeSets += 1;
-        }
-      }
-    });
-    return result;
+    return this._orchestratorSynchronizer.next();
   }
 
   close(): void {
