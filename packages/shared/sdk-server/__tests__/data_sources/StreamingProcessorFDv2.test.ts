@@ -1909,6 +1909,68 @@ describe('given a stream processor with mock event source', () => {
     streamingProcessor.close();
   });
 
+  it('allows a later start after createEventSource throws', () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    const before = createEventSource.mock.calls.length;
+    createEventSource.mockImplementationOnce(() => {
+      throw new Error('create failed');
+    });
+
+    expect(() => streamingProcessor.start(mockDataCallback, mockStatusCallback)).toThrow(
+      'create failed',
+    );
+    expect(() => streamingProcessor.start(mockDataCallback, mockStatusCallback)).not.toThrow();
+    expect(createEventSource).toHaveBeenCalledTimes(before + 2);
+    expect(mockEventSource.addEventListener).toHaveBeenCalled();
+    streamingProcessor.close();
+  });
+
+  it('closes a partial stream and allows a later start after listener setup throws', () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    const before = createEventSource.mock.calls.length;
+    let partial: any;
+    createEventSource.mockImplementationOnce((uri: string, options: any) => {
+      partial = createMockEventSource(uri, options);
+      partial.addEventListener.mockImplementation(() => {
+        throw new Error('listener failed');
+      });
+      mockEventSource = partial;
+      return partial;
+    });
+
+    expect(() => streamingProcessor.start(mockDataCallback, mockStatusCallback)).toThrow(
+      'listener failed',
+    );
+    expect(partial.close).toHaveBeenCalled();
+    expect(() => streamingProcessor.start(mockDataCallback, mockStatusCallback)).not.toThrow();
+    expect(createEventSource).toHaveBeenCalledTimes(before + 2);
+    expect(mockEventSource).not.toBe(partial);
+    expect(mockEventSource.addEventListener).toHaveBeenCalled();
+    streamingProcessor.close();
+  });
+
   it('preserves the fallback TTL on a streaming error response', async () => {
     streamingProcessor.close();
     streamingProcessor = new StreamingProcessorFDv2(
