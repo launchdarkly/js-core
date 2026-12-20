@@ -90,6 +90,38 @@ describe('LangChainRunnerFactory', () => {
     expect(runner).toBeInstanceOf(LangChainAgentRunner);
   });
 
+  it('passes tools from the root tools map to createAgent', async () => {
+    const config: LDAIAgentConfig = {
+      key: 'agent',
+      enabled: true,
+      provider: { name: 'openai' },
+      model: { name: 'gpt-4o' },
+      tools: { lookup: { name: 'lookup', description: 'looks up a value' } },
+      createTracker: jest.fn(),
+    };
+
+    await factory.createAgent(config, { lookup: () => 'ok' });
+
+    const passed = mockCreateAgent.mock.calls[0][0].tools as any[];
+    expect(passed.map((t) => [t.name, t.description])).toEqual([['lookup', 'looks up a value']]);
+  });
+
+  it('does not duplicate a tool listed in both parameters.tools and the root tools map', async () => {
+    const config: LDAIAgentConfig = {
+      key: 'agent',
+      enabled: true,
+      provider: { name: 'openai' },
+      model: { name: 'gpt-4o', parameters: { tools: [{ name: 'lookup' }] } },
+      tools: { lookup: { name: 'lookup' }, search: { name: 'search' } },
+      createTracker: jest.fn(),
+    };
+
+    await factory.createAgent(config, { lookup: () => 'ok', search: () => 'ok' });
+
+    const passed = mockCreateAgent.mock.calls[0][0].tools as any[];
+    expect(passed.map((t) => t.name)).toEqual(['lookup', 'search']);
+  });
+
   it('passes undefined tools to createAgent when no tool definitions exist', async () => {
     const config: LDAIAgentConfig = {
       key: 'agent',
