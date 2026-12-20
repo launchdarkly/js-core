@@ -52,6 +52,48 @@ describe('OpenAIModelRunner', () => {
       expect(result.parsed).toBeUndefined();
     });
 
+    it('sends AI Config tools in the chat completions function tool shape', async () => {
+      (mockOpenAI.chat.completions.create as jest.Mock).mockResolvedValue({
+        choices: [{ message: { content: 'ok' } }],
+      } as any);
+
+      const nestedTool = { type: 'function', function: { name: 'nested' } };
+      const schema = { type: 'object', properties: {}, required: [] };
+      const r = new OpenAIModelRunner(mockOpenAI, {
+        ...baseConfig,
+        model: {
+          name: 'gpt-4',
+          parameters: {
+            tools: [
+              {
+                name: 'search',
+                type: 'function',
+                description: 'Search the web',
+                parameters: schema,
+                customParameters: { priority: 'high' },
+              },
+              { name: 'ping' },
+              nestedTool,
+            ],
+          },
+        },
+      });
+      await r.run('Hi');
+      await r.run('Hi', schema);
+
+      const expectedTools = [
+        {
+          type: 'function',
+          function: { name: 'search', description: 'Search the web', parameters: schema },
+        },
+        { type: 'function', function: { name: 'ping' } },
+        nestedTool,
+      ];
+      const { calls } = (mockOpenAI.chat.completions.create as jest.Mock).mock;
+      expect(calls[0][0].tools).toStrictEqual(expectedTools);
+      expect(calls[1][0].tools).toStrictEqual(expectedTools);
+    });
+
     it('prepends config messages before the user prompt', async () => {
       const mockResponse = {
         choices: [{ message: { content: 'reply' } }],
