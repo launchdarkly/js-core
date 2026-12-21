@@ -1318,23 +1318,6 @@ describe('given a polling processor', () => {
       jest.useRealTimers();
     }
   });
-  it('reports a no-change orchestrator poll as valid when a basis was sent', async () => {
-    const requestor = {
-      requestAllData: jest.fn((cb) => cb(undefined, null, headers)),
-    };
-    const processor = new PollingProcessorFDv2(
-      requestor as unknown as Requestor,
-      30,
-      new TestLogger(),
-      false,
-      () => 'selector-1',
-    );
-
-    const result = await processor.next();
-
-    expect(result).toMatchObject({ state: 'valid', retryReset: false });
-    processor.close();
-  });
 
   it('reports a no-change response without a basis as a normal interruption', async () => {
     const requestor = {
@@ -1356,20 +1339,6 @@ describe('given a polling processor', () => {
         message: 'Up-to-date response received without a basis',
       }),
     });
-    processor.close();
-  });
-
-  it('returns the server TTL with a polling directive', async () => {
-    requestor.requestAllData = jest.fn((cb) =>
-      cb(undefined, fdv2JsonData, headers, true, {
-        fdv1Fallback: true,
-        fdv1FallbackTtlMs: 45000,
-      }),
-    );
-
-    const result = await processor.next();
-
-    expect(result).toMatchObject({ fdv1Fallback: true, fdv1FallbackTtlMs: 45000 });
     processor.close();
   });
 

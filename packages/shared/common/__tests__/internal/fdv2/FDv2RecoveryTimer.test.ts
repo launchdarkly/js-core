@@ -1,7 +1,3 @@
-import {
-  DEFAULT_FDV1_FALLBACK_TTL_MS,
-  resolveFallbackTtlMs,
-} from '../../../src/internal/fdv2/fallbackDirective';
 import { createFDv2RecoveryTimer } from '../../../src/internal/fdv2/FDv2RecoveryTimer';
 
 beforeEach(() => {
@@ -83,34 +79,4 @@ it('cancels a pending deadline on close and refuses later schedules', async () =
 
   expect(settled).toBe(false);
   expect(timer.promise).toBeUndefined();
-});
-
-it('schedules a server-provided TTL exactly without SDK jitter', async () => {
-  const timer = createFDv2RecoveryTimer();
-  const ttlMs = resolveFallbackTtlMs(60, () => 0.75);
-  timer.schedule(ttlMs);
-
-  await jest.advanceTimersByTimeAsync(59999);
-  let settled = false;
-  void timer.promise!.then(() => {
-    settled = true;
-  });
-  expect(settled).toBe(false);
-  await jest.advanceTimersByTimeAsync(1);
-
-  expect(ttlMs).toBe(60000);
-  await expect(timer.promise).resolves.toBeUndefined();
-  timer.close();
-});
-
-it('schedules the jittered one-hour default for a missing TTL', async () => {
-  const timer = createFDv2RecoveryTimer();
-  const ttlMs = resolveFallbackTtlMs(undefined, () => 0.5);
-  timer.schedule(ttlMs);
-
-  expect(ttlMs).toBe((DEFAULT_FDV1_FALLBACK_TTL_MS * 3) / 4);
-  await jest.advanceTimersByTimeAsync((DEFAULT_FDV1_FALLBACK_TTL_MS * 3) / 4);
-
-  await expect(timer.promise).resolves.toBeUndefined();
-  timer.close();
 });

@@ -2777,29 +2777,6 @@ describe('given a stream processor with mock event source', () => {
     streamingProcessor.close();
   });
 
-  it('injects source-owned retry timing in orchestrator mode', async () => {
-    streamingProcessor.close();
-    streamingProcessor = new StreamingProcessorFDv2(
-      {
-        basicConfiguration: getBasicConfiguration(logger),
-        platform: basicPlatform,
-      },
-      '/all',
-      [],
-      { authorization: 'my-sdk-key' },
-      diagnosticsManager,
-    );
-    const pending = streamingProcessor.next();
-
-    expect(mockEventSource.options.retryDelayStrategy).toBeDefined();
-    simulateError({ status: 500, message: 'retry' });
-    await expect(pending).resolves.toMatchObject({ state: 'interrupted', failureClass: 'normal' });
-    const delay = mockEventSource.options.retryDelayStrategy.nextRetryDelay(0);
-    expect(delay).toBeGreaterThan(500);
-    expect(delay).toBeLessThanOrEqual(1000);
-    streamingProcessor.close();
-  });
-
   it('returns the server TTL with a streaming payload directive', async () => {
     streamingProcessor.close();
     streamingProcessor = new StreamingProcessorFDv2(

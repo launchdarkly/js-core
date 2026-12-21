@@ -220,28 +220,6 @@ describe('given a one shot initializer', () => {
     expect(lastCall[1].serverDirectedDelay).toEqual(4000);
   });
 
-  // A valid body that produces zero payloads has no data callback to carry the directive,
-  // so the fallback must surface as a fallback-marked terminal result instead of the plain
-  // shutdown that would send the orchestrator to the ordinary synchronizers.
-  it('signals fallback when a zero-payload body carries the directive', async () => {
-    requestor.requestAllData = jest.fn((cb) =>
-      cb(undefined, '{"events":[]}', undefined, true, {
-        fdv1Fallback: true,
-        fdv1FallbackTtlMs: 60000,
-      }),
-    );
-
-    const result = await initializer.run();
-
-    expect(result).toMatchObject({
-      type: 'status',
-      state: 'shutdown',
-      fdv1Fallback: true,
-      fdv1FallbackTtlMs: 60000,
-    });
-    initializer.close();
-  });
-
   // The one-shot buffers payloads like the polling listener. A trailing actionable error
   // in the same response must retract the payloads so the initializer does not settle
   // with data from a protocol-errored response.

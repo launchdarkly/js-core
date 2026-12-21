@@ -562,11 +562,15 @@ it('floors the park delay at the synchronizer operating cadence', () => {
 it('waits for the earliest unpark and reports the unparked source', () => {
   let nowMs = 0;
   const info = jest.fn();
+  const slowerFallback = {
+    ...synchronizerFactory('fallback'),
+    operatingCadenceMs: 600000,
+  };
   const manager = createSourceManager(
     [],
     [
       { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
-      { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
+      { factory: slowerFallback, isFDv1Fallback: false, state: 'available' },
     ],
     () => undefined,
     {
@@ -586,12 +590,13 @@ it('waits for the earliest unpark and reports the unparked source', () => {
   manager.unparkExpired();
 
   expect(info).toHaveBeenCalledWith("Synchronizer 'primary' is eligible to run again.");
+  expect(manager.earliestUnpark()).toBe(600000);
   expect(manager.selectPreferredSynchronizer()).toBeDefined();
   expect(manager.currentName).toBe('primary');
   manager.close();
 });
 
-it('preserves park escalation across source reconstruction', () => {
+it('preserves park escalation when returning to a preferred source', () => {
   let nowMs = 0;
   const manager = createSourceManager(
     [],
@@ -627,10 +632,15 @@ it('resets only the current slot park count', () => {
   manager.getNextSynchronizer();
   manager.parkCurrentSynchronizer();
   nowMs = 300000;
-  manager.selectPreferredSynchronizer();
-  manager.resetCurrentParkCount();
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  nowMs = 600000;
 
-  expect(manager.parkCurrentSynchronizer()).toBe(300000);
+  manager.resetCurrentParkCount();
+  manager.selectPreferredSynchronizer();
+
+  expect(manager.currentName).toBe('primary');
+  expect(manager.parkCurrentSynchronizer()).toBe(600000);
   manager.close();
 });
 
