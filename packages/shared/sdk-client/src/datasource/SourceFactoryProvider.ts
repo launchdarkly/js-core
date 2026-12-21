@@ -163,6 +163,13 @@ function resolvePollingRequestor(
   );
 }
 
+function streamingInitialDelayMs(
+  entry: { initialReconnectDelay?: number },
+  ctx: SourceFactoryContext,
+): number {
+  return (entry.initialReconnectDelay ?? ctx.streaming.initialReconnectDelaySeconds) * 1000;
+}
+
 /**
  * Build a streaming base instance using per-entry config with context defaults
  * as fallbacks. The `sg` selector getter is the canonical source of truth for
@@ -187,8 +194,7 @@ function buildStreamingBase(
     parameters: ctx.queryParams,
     selectorGetter: sg,
     headers: ctx.baseHeaders,
-    initialRetryDelayMillis:
-      (entry.initialReconnectDelay ?? ctx.streaming.initialReconnectDelaySeconds) * 1000,
+    initialRetryDelayMillis: streamingInitialDelayMs(entry, ctx),
     logger: ctx.logger,
     pingHandler: createPingHandler(requestor, sg, ctx.logger),
     ...(streamPost ? { method: 'POST' as const, body: ctx.plainContextString } : {}),
@@ -253,6 +259,7 @@ export function createDefaultSourceFactoryProvider(): SourceFactoryProvider {
           return internal.createSynchronizerSlot({
             name: 'FDv2 Streaming',
             create: (sg) => createStreamingSynchronizer(buildStreamingBase(entry, ctx, sg)),
+            normalInitialDelayMs: streamingInitialDelayMs(entry, ctx),
           });
 
         default:

@@ -99,7 +99,7 @@ export class NumberWithMinimum extends Type<number> {
   }
 
   override is(u: unknown): u is number {
-    return typeof u === this.typeOf && (u as number) >= this.min;
+    return typeof u === this.typeOf && Number.isFinite(u) && (u as number) >= this.min;
   }
 }
 

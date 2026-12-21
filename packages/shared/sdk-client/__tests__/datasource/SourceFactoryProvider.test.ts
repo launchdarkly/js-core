@@ -268,6 +268,9 @@ it('creates a StreamingSynchronizer factory for a streaming synchronizer entry',
   slot!.factory.create(selectorGetter);
 
   expect(slot!.state).toBe('available');
+  expect(slot!.factory.normalInitialDelayMs).toBe(
+    ctx.streaming.initialReconnectDelaySeconds * 1000,
+  );
   expect(mockCreateStreamingBase).toHaveBeenCalledWith(
     expect.objectContaining({
       requests: ctx.requests,

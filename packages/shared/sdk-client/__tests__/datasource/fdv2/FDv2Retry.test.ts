@@ -370,6 +370,39 @@ it('logs an initializer exception and continues to the next initializer', async 
   ds.close();
 });
 
+it('names the failing initializer when its factory throws', async () => {
+  const logger = makeLogger();
+  const ds = createFDv2DataSource({
+    initializerFactories: [
+      {
+        name: 'first initializer',
+        create: () => ({
+          run: () => Promise.resolve(interrupted(makeErrorInfo(), { fdv1Fallback: false })),
+          close: jest.fn(),
+        }),
+      },
+      {
+        name: 'second initializer',
+        create: () => {
+          throw new Error('construction failed');
+        },
+      },
+    ],
+    synchronizerSlots: [],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    logger,
+  });
+
+  const start = ds.start();
+  start.catch(() => undefined);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('second initializer'));
+  expect(logger.error).not.toHaveBeenCalledWith(expect.stringContaining('first initializer'));
+  ds.close();
+});
+
 it('does not loop forever when a failing initializer close throws', async () => {
   const logger = makeLogger();
   const payload = makePayload({ state: 'initialized' });

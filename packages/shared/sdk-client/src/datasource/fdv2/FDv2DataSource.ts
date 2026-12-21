@@ -124,6 +124,10 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   const closedPromise = new Promise<void>((resolve) => {
     resolveClosed = resolve;
   });
+  let activeParkedWait: { put(event: ParkedEvent): void } | undefined;
+  closedPromise.then(() => {
+    activeParkedWait?.put('closed');
+  });
 
   // When every initializer is a cache initializer and there are no
   // synchronizers, the cache is the only possible data source. A cache miss
@@ -253,7 +257,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         initializer = sourceManager.getNextInitializer();
       } catch (error) {
         logger?.error(
-          `Error running initializer '${previousName ?? sourceManager.currentName ?? 'unknown'}': ${error}`,
+          `Error running initializer '${sourceManager.currentName ?? previousName ?? 'unknown'}': ${error}`,
         );
         continue;
       }
@@ -277,6 +281,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       }
 
       if (result.type === 'changeSet' && result.payload.type !== 'none') {
+        logger?.info(`Initializer '${name}' succeeded.`);
         applyChangeSet(result);
 
         // Data was received. Recorded before the fallback check below so that
@@ -304,6 +309,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             }
             break;
           case 'goodbye':
+            logger?.warn(`Initializer '${name}' ended with goodbye.`);
             break;
           default:
             break;
@@ -443,7 +449,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       } else if (
         conditions.shouldFallback(monotonicNow(), dataReceived, sourceManager.eligibleCount)
       ) {
-        logger?.warn(`Fallback condition fired, moving from synchronizer '${name}'.`);
+        logger?.info(`Fallback condition fired, moving from synchronizer '${name}'.`);
         active = false;
       }
     };
@@ -465,15 +471,14 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           // escaping the loop.
           pendingNext.then(
             (result) => events.put({ type: 'result', result }),
-            (error) =>
+            (error) => {
+              const failure = error instanceof Error ? error : new Error(String(error));
+              logger?.error(`Synchronizer '${name}' read failed: ${failure.message}`);
               events.put({
                 type: 'result',
-                result: interrupted(
-                  errorInfoFromError(error instanceof Error ? error : new Error(String(error))),
-                  NO_FALLBACK,
-                  'unexpected',
-                ),
-              }),
+                result: interrupted(errorInfoFromError(failure), NO_FALLBACK, 'unexpected'),
+              });
+            },
           );
         }
 
@@ -505,6 +510,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
 
         pendingNext = undefined;
         const { result } = event;
+        const isShutdownResult = result.type === 'status' && result.state === 'shutdown';
         // A retry reset ends the parking escalation before the failure that
         // follows it on the same read sequence is classified.
         if (result.retryReset) {
@@ -513,7 +519,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         conditions.inform(result, monotonicNow());
 
         let unexpected = false;
-        let terminal = false;
         let reported: 'VALID' | 'INTERRUPTED' | undefined;
 
         if (result.type === 'changeSet') {
@@ -549,7 +554,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
               );
               reportStatusError(failure, true);
               unexpected = result.errorInfo ? result.failureClass === 'unexpected' : true;
-              terminal = true;
               reported = 'INTERRUPTED';
               break;
             }
@@ -575,12 +579,12 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           }
           if (wasFDv1) {
             scheduleFdv2Recovery(result);
-            if (unexpected || terminal) {
-              // A normal terminal result also waits before FDv1 is selected
+            if (unexpected || isShutdownResult) {
+              // A normal shutdown result also waits before FDv1 is selected
               // again, so a sticky result cannot rebuild it at zero elapsed
               // time.
               active = false;
-              failoverAfterPark = true;
+              failoverAfterPark = !unexpected;
             }
           } else {
             handleFdv1Fallback(result);
@@ -592,10 +596,11 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           parkCurrentSynchronizer(result);
           failoverAfterPark = !wasFDv1;
           active = false;
-        } else if (terminal) {
-          // A normal terminal result ends only this source instance. The
-          // source is not parked, so the next eligible source starts at once.
+        } else if (isShutdownResult) {
+          // A normal shutdown result ends only this source instance. Wait one
+          // bounded failover delay before selecting the next eligible source.
           active = false;
+          failoverAfterPark = true;
         }
 
         // Conditions are evaluated after results as well as on ticks, so a
@@ -697,6 +702,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         // same queue. A timer for the next deadline puts its event on the
         // queue, so the wait ends exactly at that deadline.
         const events = createAsyncQueue<ParkedEvent>();
+        activeParkedWait = events;
         const deadlineTimer =
           earliestUnpark === undefined
             ? undefined
@@ -704,13 +710,10 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
                 () => {
                   events.put('unpark');
                 },
-                Math.max(earliestUnpark - monotonicNow(), 0),
+                Math.min(Math.max(earliestUnpark - monotonicNow(), 0), MAX_TIMER_DELAY_MS),
               );
         recoverySource?.then(() => {
           events.put('recovery');
-        });
-        closedPromise.then(() => {
-          events.put('closed');
         });
 
         try {
@@ -732,6 +735,9 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             break;
           }
         } finally {
+          if (activeParkedWait === events) {
+            activeParkedWait = undefined;
+          }
           if (deadlineTimer !== undefined) {
             clearTimeout(deadlineTimer);
           }

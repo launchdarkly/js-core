@@ -131,6 +131,7 @@ export function createStreamingBase(config: {
   const retryState = forStreaming(config.initialRetryDelayMillis, config.logger);
   let streamHealthy = false;
   let streamResetTimer: ReturnType<typeof setTimeout> | undefined;
+  let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let nextServerDirectedDelayMs: number | undefined;
 
   function clearStreamHealth(): void {
@@ -239,10 +240,12 @@ export function createStreamingBase(config: {
               'normal',
             ),
           );
+          // eslint-disable-next-line @typescript-eslint/no-use-before-define
+          reconnectAfterProtocolFailure();
           break;
         }
         if (action.payload.type === 'full') {
-          connectionHasBasis = true;
+          connectionHasBasis = !!action.payload.state;
         }
         noteStreamValid();
         logConnectionResult(true);
@@ -425,125 +428,146 @@ export function createStreamingBase(config: {
     });
   }
 
+  function connect(): void {
+    if (stopped) {
+      return;
+    }
+
+    logConnectionAttempt();
+
+    if (config.body !== undefined) {
+      // A request with a body needs a content type.
+      headers['content-type'] = 'application/json';
+    }
+
+    const es = config.requests.createEventSource(buildStreamUri(), {
+      headers,
+      method: config.method,
+      body: config.body,
+      errorFilter: (error: HttpErrorResponse) => handleError(error),
+      initialRetryDelayMillis: config.initialRetryDelayMillis,
+      readTimeoutMillis: 5 * 60 * 1000,
+      retryResetIntervalMillis: 60 * 1000,
+      retryDelayStrategy,
+      urlBuilder: buildStreamUri,
+    });
+    eventSource = es;
+
+    // Assign every on* slot before attachFDv2Listeners/attachPingListener register listeners
+    // below. An EventSource implementation may implement on* assignment by replacing the
+    // registered listeners of that type; this order keeps the protocol listeners intact
+    // either way. onclose fires only for a deliberate close().
+    es.onclose = () => {
+      config.logger?.info('Closed LaunchDarkly stream connection');
+    };
+
+    es.onerror = (err?: HttpErrorResponse) => {
+      if (stopped) {
+        return;
+      }
+
+      // Suppress only the exact event the filter reported. A transport can
+      // run the filter without a matching onerror dispatch (a stream end, a
+      // clean close), so a boolean mark could go stale and swallow a later
+      // failure that reaches only this slot.
+      const alreadyReported = err !== undefined && err === filterHandledError;
+      filterHandledError = undefined;
+
+      // Server-sent FDv2 error frames and connection failures share the 'error' type, and
+      // both reach this slot. The protocol listener owns the frames; reporting one here too
+      // would replace the real reason with a fabricated network error. Only a protocol frame
+      // carries string `data`; typeof keeps a non-object payload from throwing.
+      if (typeof (err as { data?: unknown } | undefined)?.data === 'string') {
+        return;
+      }
+
+      if (err && typeof err.status === 'number') {
+        // This condition will be handled by the error filter.
+        return;
+      }
+
+      // The React Native transport dispatches a distinct error object carrying
+      // xhrStatus to onerror BEFORE running the filter for the same failure -
+      // an HTTP status, or 0 with a matching status-less filter call for a
+      // network failure. Recording here would advance the retry state twice,
+      // so the filter owns the recording of any failure announced this way.
+      if (err && typeof (err as { xhrStatus?: unknown }).xhrStatus === 'number') {
+        return;
+      }
+
+      if (alreadyReported) {
+        return;
+      }
+      noteStreamFailure();
+      putWithFallback((fallback) =>
+        interrupted(errorInfoFromNetworkError(err?.message || 'IO Error'), fallback),
+      );
+    };
+
+    es.onopen = (e?: { headers?: { [key: string]: string } }) => {
+      if (stopped) {
+        return;
+      }
+      clearStreamHealth();
+      config.logger?.info('Opened LaunchDarkly stream connection');
+      protocolHandler.reset();
+
+      // Reset both the committed and pending directive on every connection
+      // open so a reconnect that does not carry the fallback header clears
+      // any state from a prior attempt. Resetting the committed flag here
+      // does not undo an already-emitted fallback. The result queue is
+      // FIFO, so a `fdv1Fallback: true` result queued before this reconnect
+      // is always drained before anything this connection queues after it,
+      // and the orchestrator closes this instance as soon as it sees that
+      // result; any later result from this reconnect is abandoned unread.
+      fdv1Fallback = false;
+      fdv1FallbackTtlMs = undefined;
+      pendingFallback = false;
+      pendingFallbackTtlMs = undefined;
+
+      // EventSource implementations that expose response headers can detect
+      // FDv1 fallback at connection open. Defer the directive; resolveFallback()
+      // applies it to whatever result is queued next, so a payload already
+      // in flight is delivered first.
+      const openHeaders = e?.headers;
+      if (openHeaders) {
+        const directive = internal.readFallbackDirective({
+          get: (name: string) => openHeaders[name.toLowerCase()] ?? null,
+        });
+        pendingFallback = directive.fdv1Fallback;
+        pendingFallbackTtlMs = directive.fdv1FallbackTtlMs;
+      }
+    };
+
+    es.onretrying = (e) => {
+      config.logger?.info(`Will retry stream connection in ${e.delayMillis} milliseconds`);
+    };
+
+    attachFDv2Listeners(es);
+    attachPingListener(es);
+  }
+
+  function reconnectAfterProtocolFailure(): void {
+    if (stopped || reconnectTimer !== undefined) {
+      return;
+    }
+    const delay = retryState.nextDelay;
+    config.logger?.info(`Will retry stream connection in ${delay} milliseconds`);
+    eventSource?.close();
+    eventSource = undefined;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = undefined;
+      connect();
+    }, delay);
+  }
+
   return {
     start(): void {
       if (started || stopped) {
         return;
       }
       started = true;
-
-      logConnectionAttempt();
-
-      if (config.body !== undefined) {
-        // A request with a body needs a content type.
-        headers['content-type'] = 'application/json';
-      }
-
-      const es = config.requests.createEventSource(buildStreamUri(), {
-        headers,
-        method: config.method,
-        body: config.body,
-        errorFilter: (error: HttpErrorResponse) => handleError(error),
-        initialRetryDelayMillis: config.initialRetryDelayMillis,
-        readTimeoutMillis: 5 * 60 * 1000,
-        retryResetIntervalMillis: 60 * 1000,
-        retryDelayStrategy,
-        urlBuilder: buildStreamUri,
-      });
-      eventSource = es;
-
-      // Assign every on* slot before attachFDv2Listeners/attachPingListener register listeners
-      // below. An EventSource implementation may implement on* assignment by replacing the
-      // registered listeners of that type; this order keeps the protocol listeners intact
-      // either way. onclose fires only for a deliberate close().
-      es.onclose = () => {
-        config.logger?.info('Closed LaunchDarkly stream connection');
-      };
-
-      es.onerror = (err?: HttpErrorResponse) => {
-        if (stopped) {
-          return;
-        }
-
-        // Suppress only the exact event the filter reported. A transport can
-        // run the filter without a matching onerror dispatch (a stream end, a
-        // clean close), so a boolean mark could go stale and swallow a later
-        // failure that reaches only this slot.
-        const alreadyReported = err !== undefined && err === filterHandledError;
-        filterHandledError = undefined;
-
-        // Server-sent FDv2 error frames and connection failures share the 'error' type, and
-        // both reach this slot. The protocol listener owns the frames; reporting one here too
-        // would replace the real reason with a fabricated network error. Only a protocol frame
-        // carries string `data`; typeof keeps a non-object payload from throwing.
-        if (typeof (err as { data?: unknown } | undefined)?.data === 'string') {
-          return;
-        }
-
-        if (err && typeof err.status === 'number') {
-          // This condition will be handled by the error filter.
-          return;
-        }
-
-        // The React Native transport dispatches a distinct error object carrying
-        // xhrStatus to onerror BEFORE running the filter for the same failure -
-        // an HTTP status, or 0 with a matching status-less filter call for a
-        // network failure. Recording here would advance the retry state twice,
-        // so the filter owns the recording of any failure announced this way.
-        if (err && typeof (err as { xhrStatus?: unknown }).xhrStatus === 'number') {
-          return;
-        }
-
-        if (alreadyReported) {
-          return;
-        }
-        noteStreamFailure();
-        putWithFallback((fallback) =>
-          interrupted(errorInfoFromNetworkError(err?.message || 'IO Error'), fallback),
-        );
-      };
-
-      es.onopen = (e?: { headers?: { [key: string]: string } }) => {
-        if (stopped) {
-          return;
-        }
-        clearStreamHealth();
-        config.logger?.info('Opened LaunchDarkly stream connection');
-        protocolHandler.reset();
-
-        // Reset both the committed and pending directive on every connection
-        // open so a reconnect that does not carry the fallback header clears
-        // any state from a prior attempt. Resetting the committed flag here
-        // does not undo an already-emitted fallback. The result queue is
-        // FIFO, so a `fdv1Fallback: true` result queued before this reconnect
-        // is always drained before anything this connection queues after it,
-        // and the orchestrator closes this instance as soon as it sees that
-        // result; any later result from this reconnect is abandoned unread.
-        fdv1Fallback = false;
-        fdv1FallbackTtlMs = undefined;
-        pendingFallback = false;
-        pendingFallbackTtlMs = undefined;
-
-        // EventSource implementations that expose response headers can detect
-        // FDv1 fallback at connection open. Defer the directive; resolveFallback()
-        // applies it to whatever result is queued next, so a payload already
-        // in flight is delivered first.
-        const openHeaders = e?.headers;
-        if (openHeaders) {
-          const directive = internal.readFallbackDirective({
-            get: (name: string) => openHeaders[name.toLowerCase()] ?? null,
-          });
-          pendingFallback = directive.fdv1Fallback;
-          pendingFallbackTtlMs = directive.fdv1FallbackTtlMs;
-        }
-      };
-
-      es.onretrying = (e) => {
-        config.logger?.info(`Will retry stream connection in ${e.delayMillis} milliseconds`);
-      };
-
-      attachFDv2Listeners(es);
-      attachPingListener(es);
+      connect();
     },
 
     close(): void {
@@ -554,6 +578,10 @@ export function createStreamingBase(config: {
       stopped = true;
       pendingFallback = false;
       pendingFallbackTtlMs = undefined;
+      if (reconnectTimer !== undefined) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+      }
       eventSource?.close();
       eventSource = undefined;
       resultQueue.put(shutdown());

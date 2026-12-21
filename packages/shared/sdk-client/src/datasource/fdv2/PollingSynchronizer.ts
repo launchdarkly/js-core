@@ -3,6 +3,7 @@ import {
   createRetryState,
   internal,
   LDLogger,
+  MAX_TIMER_DELAY_MS,
 } from '@launchdarkly/js-sdk-common';
 
 import { FDv2Requestor } from './FDv2Requestor';
@@ -90,7 +91,7 @@ export function createPollingSynchronizer(
     const sleepFor = failed ? retryState.nextDelay : cadenceDelay;
     // The timer callback enters the same sequential polling loop.
     // eslint-disable-next-line @typescript-eslint/no-use-before-define
-    timeoutHandle = setTimeout(doPoll, sleepFor);
+    timeoutHandle = setTimeout(doPoll, Math.min(sleepFor, MAX_TIMER_DELAY_MS));
   }
 
   async function doPoll(): Promise<void> {

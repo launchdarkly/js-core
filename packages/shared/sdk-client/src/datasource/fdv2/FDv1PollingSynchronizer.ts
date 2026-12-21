@@ -7,6 +7,7 @@ import {
   HttpErrorResponse,
   internal,
   LDLogger,
+  MAX_TIMER_DELAY_MS,
   readServerDirectedDelayMs,
 } from '@launchdarkly/js-sdk-common';
 
@@ -100,8 +101,9 @@ export function createFDv1PollingSynchronizer(
     const elapsed = Date.now() - startTime;
     const cadenceDelay = Math.min(Math.max(pollIntervalMs - elapsed, 0), pollIntervalMs);
     // The timer callback enters the same sequential polling loop.
+    const delay = failed ? retryState.nextDelay : cadenceDelay;
     // eslint-disable-next-line @typescript-eslint/no-use-before-define
-    timeoutHandle = setTimeout(doPoll, failed ? retryState.nextDelay : cadenceDelay);
+    timeoutHandle = setTimeout(doPoll, Math.min(delay, MAX_TIMER_DELAY_MS));
   }
 
   async function fetchPoll(): Promise<{

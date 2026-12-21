@@ -295,7 +295,9 @@ describe('EventSource', () => {
 
     const es = new EventSource<EventName>(uri, { logger });
     const openListener = jest.fn();
+    const openProperty = jest.fn();
     es.addEventListener('open', openListener);
+    es.onopen = openProperty;
     mockXhr.getAllResponseHeaders = jest.fn(() => 'Retry-After: 30\r\n');
 
     jest.runAllTimers();
@@ -304,6 +306,9 @@ describe('EventSource', () => {
     mockXhr.onreadystatechange();
 
     expect(openListener).toHaveBeenCalledWith(
+      expect.objectContaining({ headers: { 'retry-after': '30' } }),
+    );
+    expect(openProperty).toHaveBeenCalledWith(
       expect.objectContaining({ headers: { 'retry-after': '30' } }),
     );
   });

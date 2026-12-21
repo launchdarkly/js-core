@@ -172,6 +172,63 @@ it('interrupts on an up-to-date response when the request had no basis', async (
   base.close();
 });
 
+it('does not treat a full transfer with an empty selector as a basis', async () => {
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+
+  sendFullTransfer(mockEventSource, [{ key: 'flag-a', version: 1, value: true }], 'p1', 1, '');
+  expect((await base.takeResult()).type).toBe('changeSet');
+
+  simulateEvent(mockEventSource, 'server-intent', {
+    payloads: [{ intentCode: 'xfer-changes', id: 'p2', target: 2, reason: 'update' }],
+  });
+  simulateEvent(mockEventSource, 'put-object', {
+    kind: 'flag-eval',
+    key: 'flag-a',
+    version: 2,
+    object: { value: false, trackEvents: false },
+  });
+  simulateEvent(mockEventSource, 'payload-transferred', { state: 'p2', version: 2 });
+
+  expect(await base.takeResult()).toMatchObject({
+    type: 'status',
+    state: 'interrupted',
+    failureClass: 'normal',
+    errorInfo: { kind: 'INVALID_DATA' },
+  });
+
+  base.close();
+});
+
+it('closes and reconnects after a basis-less streaming response', async () => {
+  jest.useFakeTimers();
+  try {
+    const mockEventSource = createMockEventSource();
+    const mockRequests = createMockRequests(mockEventSource);
+    const base = createBase(mockRequests, logger);
+    base.start();
+
+    simulateEvent(mockEventSource, 'server-intent', {
+      payloads: [{ intentCode: 'none', id: 'p1', target: 1, reason: 'up-to-date' }],
+    });
+    expect(await base.takeResult()).toMatchObject({
+      type: 'status',
+      state: 'interrupted',
+      failureClass: 'normal',
+    });
+
+    await jest.advanceTimersByTimeAsync(30 * 1000);
+
+    expect(mockEventSource.close).toHaveBeenCalled();
+    expect(mockRequests.createEventSource).toHaveBeenCalledTimes(2);
+    base.close();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it('produces a goodbye status result', async () => {
   const mockEventSource = createMockEventSource();
   const mockRequests = createMockRequests(mockEventSource);

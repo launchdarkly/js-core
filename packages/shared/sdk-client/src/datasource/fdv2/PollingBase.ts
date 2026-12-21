@@ -112,8 +112,8 @@ function processEvents(
  * Performs a single FDv2 poll request, processes the protocol response, and
  * returns an {@link FDv2SourceResult}.
  *
- * Recoverable errors produce interrupted results; unrecoverable HTTP errors
- * produce failed shutdown results.
+ * Normal failures produce interrupted results; unexpected HTTP errors produce
+ * failed shutdown results.
  *
  * @internal
  */
@@ -186,17 +186,37 @@ export async function poll(
 
     const result = processEvents(parsed.events, directive, environmentId, logger);
     if (!basis && result.type === 'changeSet' && result.payload.type !== 'full') {
+      const effectiveFallback = result.fdv1Fallback
+        ? { fdv1Fallback: true, fdv1FallbackTtlMs: result.fdv1FallbackTtlMs }
+        : directive;
       return interrupted(
         errorInfoFromInvalidData('Received a delta or up-to-date response without a basis'),
-        directive,
+        effectiveFallback,
         'normal',
       );
     }
     return result;
   } catch (err: any) {
     const message = err?.message ?? String(err);
-    logger?.error(`Polling request failed with network error: ${message}`);
-    const errorInfo = errorInfoFromNetworkError(message);
-    return interrupted(errorInfo, directive, classifyTransportFailure());
+    const status = typeof err?.status === 'number' ? err.status : undefined;
+    const responseHeaders = err?.responseHeaders;
+    const effectiveFallback = responseHeaders
+      ? internal.readFallbackDirective(responseHeaders)
+      : directive;
+    const serverDirectedDelay = responseHeaders
+      ? readServerDirectedDelayMs(responseHeaders)
+      : undefined;
+    const errorInfo =
+      status !== undefined ? errorInfoFromHttpError(status) : errorInfoFromNetworkError(message);
+    logger?.error(`Polling request failed: ${message}`);
+    return status !== undefined && classifyHttpStatus(status) === 'unexpected'
+      ? shutdown(errorInfo, effectiveFallback, 'unexpected', serverDirectedDelay)
+      : interrupted(
+          errorInfo,
+          effectiveFallback,
+          status !== undefined ? classifyHttpStatus(status) : classifyTransportFailure(),
+          false,
+          serverDirectedDelay,
+        );
   }
 }

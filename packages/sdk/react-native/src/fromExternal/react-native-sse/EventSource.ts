@@ -461,7 +461,7 @@ export default class EventSource<E extends string = never> {
 
     switch (type) {
       case 'open':
-        this.onopen();
+        this.onopen(data);
         break;
       case 'close':
         this.onclose();
@@ -492,7 +492,7 @@ export default class EventSource<E extends string = never> {
     return this._status;
   }
 
-  onopen() {}
+  onopen(_e: any) {}
   onclose() {}
   onerror(_err: any) {}
   onretrying(_e: any) {}

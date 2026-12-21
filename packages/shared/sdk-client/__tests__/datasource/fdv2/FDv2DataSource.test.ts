@@ -1195,6 +1195,38 @@ it('blocks a failed synchronizer shutdown and moves to the next source', async (
   ds.close();
 });
 
+it('does not rebuild a sticky normal shutdown source at zero elapsed time', async () => {
+  jest.useFakeTimers();
+  try {
+    let creations = 0;
+    const factory = jest.fn(() => {
+      creations += 1;
+      return creations <= 3
+        ? makeMockSynchronizer([shutdown(makeErrorInfo(), { fdv1Fallback: false }, 'normal')])
+        : makeMockSynchronizer([
+            changeSet(makePayload({ state: 'recovered' }), { fdv1Fallback: false }),
+          ]);
+    });
+    const ds = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerSlots: [internal.createSynchronizerSlot({ name: 'only', create: factory })],
+      dataCallback: jest.fn(),
+      statusManager: makeStatusManager(),
+      selectorGetter: noSelector,
+      random: () => 0,
+    });
+
+    const start = ds.start();
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(creations).toBe(1);
+    ds.close();
+    await start.catch(() => undefined);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it('handles fallback carried by a failed synchronizer shutdown', async () => {
   const dataCallback = jest.fn();
   const statusManager = makeStatusManager();
@@ -1419,7 +1451,7 @@ it('keeps a single subscription on the pending read across condition ticks', asy
     ds.start().catch(() => undefined);
     await jest.advanceTimersByTimeAsync(1000);
 
-    expect(logger.warn).toHaveBeenCalledWith(
+    expect(logger.info).toHaveBeenCalledWith(
       expect.stringContaining('Fallback condition fired, moving from synchronizer'),
     );
     expect(next).toHaveBeenCalledTimes(2);

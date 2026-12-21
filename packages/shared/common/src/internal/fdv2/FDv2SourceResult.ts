@@ -10,7 +10,7 @@ import type { Payload } from './protocolHandler';
 
 /** The RETRY classification of a failure. A synchronizer retries a `normal`
  * failure itself. The orchestrator parks the source on an `unexpected`
- * failure. An initializer is single-shot under either class.
+ * failure. Initializers follow their own retry policy.
  */
 export type FailureClass = 'normal' | 'unexpected';
 
@@ -150,8 +150,8 @@ export function valid(retryReset = false, fallback: FallbackDirective = NO_FALLB
 
 /**
  * Signals a transient error. A synchronizer retries a normal failure itself;
- * the orchestrator parks it on an unexpected one. For an initializer this is
- * terminal since there is no retry loop.
+ * the orchestrator parks it on an unexpected one. Initializers follow their
+ * own retry policy.
  */
 export function interrupted(
   errorInfo?: DataSourceStatusErrorInfo,

@@ -1,5 +1,6 @@
-import { DataSourceErrorKind, internal } from '@launchdarkly/js-sdk-common';
+import { DataSourceErrorKind, internal, ServiceEndpoints } from '@launchdarkly/js-sdk-common';
 
+import { makeFDv2Requestor } from '../../../src/datasource/fdv2/FDv2Requestor';
 import { poll } from '../../../src/datasource/fdv2/PollingBase';
 import {
   makeErrorRequestor,
@@ -443,6 +444,36 @@ describe('given an intent with code none', () => {
       errorInfo: { kind: 'INVALID_DATA' },
     });
   });
+
+  it('preserves a trailing goodbye fallback directive on the no-basis interruption', async () => {
+    const body = makeFDv2Body([
+      {
+        event: 'server-intent',
+        data: {
+          payloads: [{ id: 'test-payload', target: 1, intentCode: 'none', reason: 'up-to-date' }],
+        },
+      },
+      {
+        event: 'goodbye',
+        data: { reason: 'migrate', protocolFallbackTTL: 60 },
+      },
+    ]);
+    const requestor = makeRequestor({
+      status: 200,
+      headers: makeHeaders(),
+      body,
+    });
+
+    const result = await poll(requestor, undefined, logger);
+
+    expect(result).toMatchObject({
+      type: 'status',
+      state: 'interrupted',
+      failureClass: 'normal',
+      fdv1Fallback: true,
+      fdv1FallbackTtlMs: 60000,
+    });
+  });
 });
 
 describe('given a partial (changes) transfer', () => {
@@ -716,5 +747,46 @@ it('retains a preceding payload when a trailing goodbye has no directive', async
     type: 'changeSet',
     payload: { type: 'full' },
     fdv1Fallback: false,
+  });
+});
+
+it('preserves status and fallback headers when an FDv2 body read fails', async () => {
+  const headers = makeHeaders({
+    'x-ld-fd-fallback': 'true',
+    'x-ld-fd-fallback-ttl': '30',
+    'retry-after': '5',
+  });
+  const requests = {
+    fetch: jest.fn().mockResolvedValue({
+      status: 401,
+      headers,
+      text: jest.fn().mockRejectedValue(new Error('body read failed')),
+    }),
+  };
+  const endpoints = new ServiceEndpoints(
+    'https://stream',
+    'https://poll',
+    'https://events',
+    '/bulk',
+    '/diagnostic',
+    true,
+    undefined,
+  );
+  const requestor = makeFDv2Requestor(
+    '{}',
+    endpoints,
+    { pathGet: () => '/flags', pathPost: () => '/flags', pathReport: () => '/flags' } as any,
+    requests as any,
+    { btoa: (value: string) => value } as any,
+  );
+
+  const result = await poll(requestor, undefined, logger);
+
+  expect(result).toMatchObject({
+    type: 'status',
+    state: 'shutdown',
+    failureClass: 'unexpected',
+    fdv1Fallback: true,
+    fdv1FallbackTtlMs: 30000,
   });
 });
