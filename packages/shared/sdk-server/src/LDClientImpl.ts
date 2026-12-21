@@ -683,7 +683,7 @@ function constructFDv2(
       dataSourceUpdates,
       logger,
       initSuccess,
-      () => orchestrator.initializing,
+      () => orchestrator.inInitializerPhase,
       () => {
         memoryStoreInitialized = true;
         pendingFullPayloads = Math.max(0, pendingFullPayloads - 1);

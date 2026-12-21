@@ -91,6 +91,11 @@ type LegacyData = {
   payload: internal.Payload;
   fallbackToFDv1?: boolean;
   fdv1FallbackTtlMs?: number;
+  /**
+   * Set by the polling source when a response carried the FDv1 fallback
+   * directive. The source skips its own Valid report in that case, so the
+   * adapter counts this poll toward the consecutive-success reset threshold.
+   */
   countAsSuccessfulPoll?: boolean;
   acknowledge?: () => void;
 };

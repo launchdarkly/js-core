@@ -327,12 +327,12 @@ describe('createPayloadListenerFDv2', () => {
   });
 
   it('defers selectorless initializer readiness until the initializer phase ends', () => {
-    let initializing = true;
+    let inInitializerPhase = true;
     const listener = createPayloadListener(
       dataSourceUpdates,
       logger,
       initializedCallback,
-      () => initializing,
+      () => inInitializerPhase,
     );
     dataSourceUpdates.applyChanges = jest.fn((_basis, _data, callback) => callback());
     const payload = {
@@ -344,12 +344,12 @@ describe('createPayloadListenerFDv2', () => {
     expect(dataSourceUpdates.applyChanges).toHaveBeenCalledTimes(1);
     expect(initializedCallback).not.toHaveBeenCalled();
 
-    initializing = false;
+    inInitializerPhase = false;
     listener(payload);
     expect(initializedCallback).toHaveBeenCalledTimes(1);
   });
 
-  it('raises readiness for a selector-bearing partial payload during initialization', () => {
+  it('raises readiness for a selector-bearing partial payload during the initializer phase', () => {
     dataSourceUpdates.applyChanges = jest.fn((_basis, _data, callback) => callback());
     createPayloadListener(
       dataSourceUpdates,

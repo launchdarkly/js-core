@@ -70,7 +70,7 @@ it('applies an initializer basis before starting a synchronizer', async () => {
     initMetadata: undefined,
     payload,
   });
-  expect(source.initializing).toBe(false);
+  expect(source.inInitializerPhase).toBe(false);
   source.stop();
   await running;
 });
@@ -1016,6 +1016,68 @@ it('blocks a terminal source and closes when every source is exhausted', async (
   );
 });
 
+it('omits the no-data wording when exhaustion happens after receiving data', async () => {
+  const statusCallback = jest.fn();
+  const primary: SynchronizerFactory = {
+    name: 'primary',
+    create: () => ({
+      next: jest
+        .fn()
+        .mockResolvedValueOnce(changeSet(payload, undefined, noFallback))
+        .mockResolvedValueOnce(terminalError(errorInfoFromUnknown('rejected'), noFallback)),
+      close: jest.fn(),
+    }),
+  };
+  const source = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerFactories: [primary],
+    logger,
+  });
+
+  await source.start(jest.fn(), statusCallback, () => undefined);
+
+  expect(statusCallback).toHaveBeenLastCalledWith(
+    subsystem.DataSourceState.Closed,
+    expect.objectContaining({ message: 'All data sources exhausted.' }),
+  );
+});
+
+it('honors a server-directed delay before starting the next synchronizer', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const first: SynchronizerFactory = {
+      name: 'primary',
+      create: () => ({
+        next: jest
+          .fn()
+          .mockResolvedValueOnce(
+            interrupted(errorInfoFromUnknown('busy'), noFallback, 'normal', false, 3600000),
+          )
+          .mockReturnValueOnce(new Promise<FDv2SourceResult>(() => {})),
+        close: jest.fn(),
+      }),
+    };
+    const fallbackCreate = jest.fn(() => pendingSynchronizer('fallback').create(() => undefined));
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [first, { name: 'fallback', create: fallbackCreate }],
+      logger,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(10000);
+    expect(fallbackCreate).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(3590000);
+    expect(fallbackCreate).toHaveBeenCalledTimes(1);
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it('keeps a normal interruption on the same synchronizer', async () => {
   let resolveRead: ((r: FDv2SourceResult) => void) | undefined;
   const next = jest
@@ -1056,6 +1118,7 @@ it('warns when no data sources are configured', async () => {
   const source = createFDv2DataSource({
     initializerFactories: [],
     synchronizerFactories: [],
+    fdv1FallbackSynchronizer: pendingSynchronizer('fdv1'),
     logger,
   });
 
@@ -1083,6 +1146,7 @@ it('does not warn about no data sources when an initializer is configured', asyn
       },
     ],
     synchronizerFactories: [],
+    fdv1FallbackSynchronizer: pendingSynchronizer('fdv1'),
     logger,
   });
 
@@ -1561,7 +1625,7 @@ it('treats an initializer shutdown as exhaustion for readiness', async () => {
     // A source that shuts itself down still ends the initializer phase, so
     // readiness is not withheld from later selector-less data.
     expect(onInitializersExhausted).toHaveBeenCalledTimes(1);
-    expect(source.initializing).toBe(false);
+    expect(source.inInitializerPhase).toBe(false);
   } finally {
     source.stop();
     await running;
@@ -2498,7 +2562,7 @@ it('does not commit an old initializer directive after a re-entrant restart', as
   const firstRun = source.start(jest.fn(), statusCallback, () => undefined);
   await waitFor(() => secondRun !== undefined);
   await firstRun;
-  expect(source.initializing).toBe(true);
+  expect(source.inInitializerPhase).toBe(true);
   source.stop();
   resolveSecond?.(shutdown());
   await secondRun;
@@ -2549,7 +2613,7 @@ it('does not commit an old initializer directive after onSourceError restarts th
   await waitFor(() => secondRun !== undefined);
   await firstRun;
   expect(onSourceError).toHaveBeenCalledTimes(1);
-  expect(source.initializing).toBe(true);
+  expect(source.inInitializerPhase).toBe(true);
   source.stop();
   await secondRun;
 });

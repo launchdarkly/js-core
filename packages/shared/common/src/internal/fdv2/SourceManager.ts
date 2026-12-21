@@ -72,7 +72,6 @@ export function createSourceManager(
       active = slot.factory.create(selectorGetter);
       if (closed) {
         closeActive();
-        currentIndex = -1;
         return undefined;
       }
       return active;

@@ -7,6 +7,7 @@ import type {
   InitializerFactory,
   LDLogger,
   SourceManager,
+  StatusResult,
   Synchronizer,
   SynchronizerFactory,
 } from '@launchdarkly/js-sdk-common';
@@ -42,7 +43,7 @@ export interface FDv2DataSourceConfig {
 }
 
 export interface FDv2DataSource extends subsystem.DataSource {
-  readonly initializing: boolean;
+  readonly inInitializerPhase: boolean;
 
   /**
    * Starts the orchestrator.
@@ -111,13 +112,31 @@ function statusErrorFromInfo(errorInfo: DataSourceStatusErrorInfo): Error {
   return error;
 }
 
+function isTerminalOrUnexpected(status: StatusResult | undefined): boolean {
+  return (
+    status !== undefined &&
+    (status.state === 'terminal_error' ||
+      status.state === 'shutdown' ||
+      status.failureClass === 'unexpected')
+  );
+}
+
+function isInitializerFailure(status: StatusResult | undefined): status is StatusResult {
+  return (
+    status !== undefined &&
+    (status.state === 'interrupted' ||
+      status.state === 'terminal_error' ||
+      (status.state === 'shutdown' && status.errorInfo !== undefined))
+  );
+}
+
 export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSource {
   const now = config.now ?? monotonicNow;
   const logger = config.logger;
   let sourceManager: SourceManager | undefined;
   let running: Promise<void> | undefined;
   let closed = false;
-  let initializing = true;
+  let inInitializerPhase = true;
   let dataReceived = false;
   let getSelector: () => string | undefined = () => undefined;
   let activeEvents: { put(event: SyncEvent): void } | undefined;
@@ -125,6 +144,9 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   let directedFallbackError: DataSourceStatusErrorInfo | undefined;
   let lastReportedState: subsystem.DataSourceState | undefined;
   let lastReportedErrorMessage: string | undefined;
+  let serverDirectedDelayUntil: number | undefined;
+  let pendingDelayTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingDelayWake: (() => void) | undefined;
   let phase: 'initializer' | 'synchronizer' = 'initializer';
 
   function report(
@@ -148,6 +170,38 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
 
   function isStopped(manager: SourceManager): boolean {
     return closed || sourceManager !== manager;
+  }
+
+  async function waitForServerDirectedDelay(manager: SourceManager): Promise<boolean> {
+    while (!isStopped(manager)) {
+      const deadline = serverDirectedDelayUntil;
+      if (deadline === undefined) {
+        return true;
+      }
+      const remaining = deadline - now();
+      if (remaining <= 0) {
+        if (serverDirectedDelayUntil === deadline) {
+          serverDirectedDelayUntil = undefined;
+        }
+        return true;
+      }
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise<void>((resolve) => {
+        const wake = () => {
+          if (pendingDelayTimer !== undefined) {
+            clearTimeout(pendingDelayTimer);
+            pendingDelayTimer = undefined;
+          }
+          if (pendingDelayWake === wake) {
+            pendingDelayWake = undefined;
+          }
+          resolve();
+        };
+        pendingDelayWake = wake;
+        pendingDelayTimer = setTimeout(wake, Math.min(remaining, MAX_TIMER_DELAY_MS));
+      });
+    }
+    return false;
   }
 
   // A consumer error callback must not stop failover or initialization.
@@ -238,7 +292,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         return false;
       }
       if (!initializer) {
-        initializing = false;
+        inInitializerPhase = false;
         config.onInitializersExhausted?.();
         return false;
       }
@@ -259,6 +313,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         return false;
       }
       const nonFull = result.type === 'changeSet' && result.payload.type !== 'full';
+      const status = result.type === 'status' ? result : undefined;
       let failureInfo: DataSourceStatusErrorInfo | undefined;
       if (nonFull) {
         // An initializer must produce a full basis. Any other payload is a
@@ -275,33 +330,27 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         if (isStopped(manager)) {
           return false;
         }
-        failureInfo = result.type === 'status' ? result.errorInfo : undefined;
-        if (
-          result.type === 'status' &&
-          (result.state === 'interrupted' ||
-            result.state === 'terminal_error' ||
-            (result.state === 'shutdown' && result.errorInfo !== undefined))
-        ) {
+        failureInfo = status?.errorInfo;
+        if (isInitializerFailure(status)) {
           logger?.warn(
-            `Initializer '${manager.currentName}' failed: ${result.errorInfo?.message ?? result.reason ?? 'unknown error'}`,
+            `Initializer '${manager.currentName}' failed: ${status.errorInfo?.message ?? status.reason ?? 'unknown error'}`,
           );
         }
-        if (
-          result.type === 'status' &&
-          result.errorInfo !== undefined &&
-          (result.state === 'terminal_error' ||
-            result.state === 'shutdown' ||
-            result.failureClass === 'unexpected') &&
-          (!result.fdv1Fallback || !hasSynchronizers || manager.hasFDv1Fallback)
-        ) {
-          invokeErrorCallback(config.onSourceError, statusErrorFromInfo(result.errorInfo));
-          if (isStopped(manager)) {
-            return false;
+        if (status?.errorInfo !== undefined && isTerminalOrUnexpected(status)) {
+          // A directive with synchronizers and no FDv1 fallback is reported
+          // later as unrecoverable, not as an ordinary source error.
+          const directiveReportsUnrecoverable =
+            status.fdv1Fallback && hasSynchronizers && !manager.hasFDv1Fallback;
+          if (!directiveReportsUnrecoverable) {
+            invokeErrorCallback(config.onSourceError, statusErrorFromInfo(status.errorInfo));
+            if (isStopped(manager)) {
+              return false;
+            }
           }
         }
       }
       if (result.fdv1Fallback && hasSynchronizers) {
-        initializing = false;
+        inInitializerPhase = false;
         directedFallback = true;
         directedFallbackError = failureInfo;
         // Close the initializer before the manager updates the source slots.
@@ -317,15 +366,15 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         continue;
       }
       if (result.type === 'changeSet' && result.payload.state) {
-        initializing = false;
+        inInitializerPhase = false;
         logger?.info(`Initialized via '${manager.currentName}'.`);
         return false;
       }
-      if (result.type === 'status' && result.state === 'shutdown') {
+      if (status?.state === 'shutdown') {
         // A source that shuts itself down before producing a basis is a
         // failed initializer. Continue so the exhaustion path still clears
-        // the initializing state and reports it.
-        if (result.errorInfo === undefined) {
+        // the initializer phase and reports it.
+        if (status.errorInfo === undefined) {
           logger?.warn(`Initializer '${manager.currentName}' shut down before producing a basis.`);
         }
         continue;
@@ -356,7 +405,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     statusCallback: (status: subsystem.DataSourceState, err?: any) => void,
   ): Promise<void> {
     phase = 'synchronizer';
-    if (config.synchronizerFactories.length === 0 && !manager.hasFDv1Fallback) {
+    if (config.synchronizerFactories.length === 0 && !directedFallback) {
       if (directedFallback) {
         // The server directed the SDK off FDv2 and no FDv1 fallback is
         // configured. Halt with an interrupted status and preserve the
@@ -381,6 +430,10 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
 
     let selectPreferred = false;
     while (!isStopped(manager)) {
+      // eslint-disable-next-line no-await-in-loop
+      if (!(await waitForServerDirectedDelay(manager))) {
+        return;
+      }
       let synchronizer: Synchronizer | undefined;
       try {
         synchronizer = selectPreferred
@@ -402,6 +455,10 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         continue;
       }
       selectPreferred = false;
+      if (isStopped(manager)) {
+        manager.closeActive();
+        return;
+      }
       if (!synchronizer) {
         if (isStopped(manager)) {
           return;
@@ -413,7 +470,11 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           reportUnrecoverable(statusCallback, manager);
           return;
         }
-        const error = new Error('All data sources exhausted without receiving data.');
+        const error = new Error(
+          dataReceived
+            ? 'All data sources exhausted.'
+            : 'All data sources exhausted without receiving data.',
+        );
         // Consumers detect this condition by error name, so the name is a
         // public compatibility contract.
         error.name = 'ExhaustedDataSources';
@@ -516,6 +577,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
 
           pendingNext = undefined;
           const { result } = event;
+          const status = result.type === 'status' ? result : undefined;
           const missingBasis =
             result.type === 'changeSet' && result.payload.type !== 'full' && !hasSelector();
           const reported = applyResult(result, dataCallback, statusCallback, manager);
@@ -524,9 +586,12 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           }
           const failureInfo = missingBasis
             ? errorInfoFromInvalidData('Received a delta or up-to-date response without a basis.')
-            : result.type === 'status'
-              ? result.errorInfo
-              : undefined;
+            : status?.errorInfo;
+          if (status?.serverDirectedDelay !== undefined) {
+            serverDirectedDelayUntil = now() + status.serverDirectedDelay;
+          } else if (result.type === 'changeSet' || status?.state === 'valid') {
+            serverDirectedDelayUntil = undefined;
+          }
           // A rejected basis-less result is not valid, so the tracker must see
           // an interruption to start its timer.
           conditions.inform(missingBasis ? interrupted() : result, now());
@@ -537,19 +602,14 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             lastReported = reported;
           }
 
-          const unexpected =
-            result.type === 'status' &&
-            (result.state === 'terminal_error' ||
-              result.state === 'shutdown' ||
-              result.failureClass === 'unexpected');
-
+          const unexpected = isTerminalOrUnexpected(status);
+          const errorInfo = status?.errorInfo;
           if (
             unexpected &&
-            result.type === 'status' &&
-            result.errorInfo &&
-            (!result.fdv1Fallback || manager.hasFDv1Fallback)
+            errorInfo !== undefined &&
+            (!status?.fdv1Fallback || manager.hasFDv1Fallback)
           ) {
-            invokeErrorCallback(config.onSourceError, statusErrorFromInfo(result.errorInfo));
+            invokeErrorCallback(config.onSourceError, statusErrorFromInfo(errorInfo));
             if (isStopped(manager)) {
               break;
             }
@@ -627,8 +687,8 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   }
 
   return {
-    get initializing(): boolean {
-      return initializing;
+    get inInitializerPhase(): boolean {
+      return inInitializerPhase;
     },
 
     start(dataCallback, statusCallback, selectorGetter = () => undefined): Promise<void> {
@@ -636,12 +696,13 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         return running;
       }
       closed = false;
-      initializing = true;
+      inInitializerPhase = true;
       dataReceived = false;
       directedFallback = false;
       directedFallbackError = undefined;
       lastReportedState = undefined;
       lastReportedErrorMessage = undefined;
+      serverDirectedDelayUntil = undefined;
       // Publish the tracked promise before run() executes so a reentrant
       // start() from the initial status callback returns this same run.
       let resolveRun!: () => void;
@@ -678,6 +739,11 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       // never settles.
       activeEvents?.put({ type: 'tick' });
       sourceManager?.close();
+      if (pendingDelayTimer !== undefined) {
+        clearTimeout(pendingDelayTimer);
+        pendingDelayTimer = undefined;
+      }
+      pendingDelayWake?.();
     },
   };
 }

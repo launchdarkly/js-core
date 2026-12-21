@@ -26,7 +26,7 @@ export const createPayloadListener =
     dataSourceUpdates: LDTransactionalDataSourceUpdates,
     logger?: LDLogger,
     initializedCallback: VoidFunction = () => {},
-    isInitializing: () => boolean = () => false,
+    isInInitializerPhase: () => boolean = () => false,
     onFullPayloadApplied: VoidFunction = () => {},
   ) =>
   (dataContainer: DataCallbackContainer) => {
@@ -90,7 +90,7 @@ export const createPayloadListener =
         if (payload.type === 'full') {
           onFullPayloadApplied();
         }
-        if (payload.state !== '' || (payload.type === 'full' && !isInitializing())) {
+        if (payload.state !== '' || (payload.type === 'full' && !isInInitializerPhase())) {
           initializedCallback();
         }
       },
