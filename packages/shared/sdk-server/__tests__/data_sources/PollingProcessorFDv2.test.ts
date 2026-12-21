@@ -781,6 +781,40 @@ describe('given a polling processor', () => {
     processor.close();
   });
 
+  it('classifies a body-read failure with a nonrecoverable status as unexpected', async () => {
+    const error = new Error('body read failed');
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(error, undefined, headers, false, undefined, 401),
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({
+      state: 'shutdown',
+      failureClass: 'unexpected',
+      errorInfo: expect.objectContaining({ statusCode: 401 }),
+    });
+    processor.close();
+  });
+
+  it('preserves the status on a fallback error after a body-read failure', async () => {
+    const error = new Error('body read failed');
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(error, undefined, headers, true, { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 }, 401),
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({
+      state: 'shutdown',
+      failureClass: 'unexpected',
+      fdv1Fallback: true,
+      fdv1FallbackTtlMs: 60000,
+      errorInfo: expect.objectContaining({ statusCode: 401 }),
+    });
+    processor.close();
+  });
+
   it('classifies a network failure as a network error on the orchestrator path', async () => {
     requestor.requestAllData = jest.fn((cb) =>
       cb(new Error('ECONNRESET'), undefined, undefined, false),

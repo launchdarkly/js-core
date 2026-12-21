@@ -133,11 +133,21 @@ export default class Requestor implements LDFeatureRequestor {
       // The shared parser requires a null-returning accessor, but some header
       // implementations (including Map-based test mocks) yield undefined for a
       // missing header.
-      const fallbackDirective = internal.readFallbackDirective({
-        get: (name) => res.headers.get(name) ?? null,
-      });
+      let fallbackDirective: internal.FallbackDirective = { fdv1Fallback: false };
+      let responseHeaders: Record<string, string> | undefined;
+      try {
+        fallbackDirective = internal.readFallbackDirective({
+          get: (name) => res.headers.get(name) ?? null,
+        });
+        responseHeaders = Object.fromEntries(res.headers.entries());
+      } catch (headerError) {
+        if (bodyError === undefined) {
+          throw headerError;
+        }
+        // A body-read error takes precedence over an inaccessible header record.
+        // Keep the original error and status even when metadata cannot be read.
+      }
       const fallbackToFDv1 = fallbackDirective.fdv1Fallback;
-      const responseHeaders = Object.fromEntries(res.headers.entries());
 
       if (bodyError !== undefined) {
         return cb(

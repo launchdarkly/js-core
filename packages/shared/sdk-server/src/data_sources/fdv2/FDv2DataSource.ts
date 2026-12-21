@@ -787,12 +787,14 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             lastReported = reported;
           }
 
-          // An unprompted shutdown is unexpected even when the source supplies
-          // a normal failure class. Parking prevents immediate reconstruction
-          // of a source that keeps returning terminal results.
+          // An unprompted shutdown without a directive is unexpected even when
+          // the source supplies a normal failure class. Parking prevents immediate
+          // reconstruction of a source that keeps returning terminal results.
+          // A directive-driven shutdown uses the reported failure class instead.
           const unexpected =
             result.type === 'status' &&
-            (result.state === 'shutdown' || result.failureClass === 'unexpected');
+            (result.failureClass === 'unexpected' ||
+              (result.state === 'shutdown' && !result.fdv1Fallback));
           // A terminal result always ends this source instance, whatever its
           // failure class. The error callback contract includes it.
           const terminal = result.type === 'status' && result.state === 'shutdown';

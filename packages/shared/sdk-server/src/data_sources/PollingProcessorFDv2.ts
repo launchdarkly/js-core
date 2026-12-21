@@ -194,7 +194,7 @@ export default class PollingProcessorFDv2
                 err
                   ? httpErrorMessage(error!, 'polling request', 'falling back to FDv1')
                   : `Response header indicates to fallback to FDv1`,
-                error?.status ?? httpStatusOf(err),
+                error?.status ?? httpStatusOf(err) ?? status,
                 fallbackTtlMs,
                 serverDirectedDelay,
               );
@@ -241,7 +241,7 @@ export default class PollingProcessorFDv2
 
         this._logger?.debug('Elapsed: %d ms, sleeping for %d ms', elapsed, sleepFor);
         if (err) {
-          const errorStatus = error?.status ?? httpStatusOf(err);
+          const errorStatus = error?.status ?? httpStatusOf(err) ?? status;
           if (serverDirectedDelay !== undefined) {
             this._retryState.applyServerDirectedRetry(serverDirectedDelay);
           }

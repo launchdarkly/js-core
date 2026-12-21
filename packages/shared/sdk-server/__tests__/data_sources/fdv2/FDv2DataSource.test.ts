@@ -1533,6 +1533,38 @@ it('waits the park failover delay before restarting a normal terminal FDv1 resul
   }
 });
 
+it('does not park a normal failure that carries a fallback directive', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 1000 };
+    const primaryCreate = jest.fn(() =>
+      onceThenPending(shutdown(errorInfoFromUnknown('fallback requested'), directive, 'normal')),
+    );
+    const fdv1Create = jest.fn(() => pendingSynchronizer('fdv1').create(() => undefined));
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [{ name: 'primary', create: primaryCreate }],
+      fdv1FallbackSynchronizer: { name: 'fdv1', create: fdv1Create },
+      conditions: { recoveryTimeoutMs: 0 },
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(fdv1Create).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(primaryCreate).toHaveBeenCalledTimes(2);
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it('keeps a normal interruption on the same synchronizer', async () => {
   let resolveRead: ((r: FDv2SourceResult) => void) | undefined;
   const next = jest

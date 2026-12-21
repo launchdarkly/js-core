@@ -24,6 +24,7 @@ describe('given a requestor', () => {
   let testStatus = 200;
   let testResponse: string | undefined;
   let testTextError: string | undefined;
+  let testHeaderGetError: string | undefined;
   let throwThis: string | undefined;
 
   const baseHeaders = { authorization: 'sdkKey' };
@@ -34,6 +35,7 @@ describe('given a requestor', () => {
     testStatus = 200;
     testResponse = undefined;
     testTextError = undefined;
+    testHeaderGetError = undefined;
     throwThis = undefined;
   }
 
@@ -48,6 +50,9 @@ describe('given a requestor', () => {
           }
           const headers: Headers = {
             get(name: string): string | null {
+              if (testHeaderGetError) {
+                throw new Error(testHeaderGetError);
+              }
               return testHeaders[name] || null;
             },
             keys(): Iterable<string> {
@@ -369,6 +374,29 @@ describe('given a requestor', () => {
     expect(res.headers).toEqual(testHeaders);
     expect(res.fallbackToFDv1).toBe(true);
     expect(res.directive).toEqual({ fdv1Fallback: true, fdv1FallbackTtlMs: 60000 });
+    expect(res.status).toBe(200);
+  });
+
+  it('preserves the original body-read error when header access fails', async () => {
+    testStatus = 200;
+    testTextError = 'body read failed';
+    testHeaderGetError = 'header read failed';
+
+    const res = await promisify<{
+      err: any;
+      headers: any;
+      fallbackToFDv1: boolean | undefined;
+      status: number | undefined;
+    }>((cb) => {
+      requestor.requestAllData((err, _body, headers, fallbackToFDv1, _directive, status) =>
+        cb({ err, headers, fallbackToFDv1, status }),
+      );
+    });
+
+    expect(res.err).toBeInstanceOf(Error);
+    expect(res.err.message).toBe('body read failed');
+    expect(res.headers).toBeUndefined();
+    expect(res.fallbackToFDv1).toBe(false);
     expect(res.status).toBe(200);
   });
 
