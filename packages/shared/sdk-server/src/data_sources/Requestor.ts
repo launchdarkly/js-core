@@ -54,7 +54,8 @@ export default class Requestor implements LDFeatureRequestor {
     options: Options,
   ): Promise<{
     res: Response;
-    body: string;
+    body?: string;
+    bodyError?: unknown;
   }> {
     const cacheEntry = this._eTagCache[requestUrl];
     const cachedETag = cacheEntry?.etag;
@@ -71,7 +72,12 @@ export default class Requestor implements LDFeatureRequestor {
     if (res.status === 304 && cacheEntry) {
       return { res, body: cacheEntry.body };
     }
-    const body = await res.text();
+    let body: string;
+    try {
+      body = await res.text();
+    } catch (bodyError) {
+      return { res, bodyError };
+    }
     if (res.status === 200) {
       // Each new payload replaces the cached entry. The basis query parameter
       // changes with each accepted payload, so older entries are obsolete and
@@ -115,8 +121,10 @@ export default class Requestor implements LDFeatureRequestor {
     this._logger?.debug(`Requestor making request to uri: ${uri}`);
 
     try {
-      const { res, body } = await this._requestWithETagCache(uri, options);
-      this._logger?.debug(`Requestor got (possibly cached) body: ${JSON.stringify(body)}`);
+      const { res, body, bodyError } = await this._requestWithETagCache(uri, options);
+      if (bodyError === undefined) {
+        this._logger?.debug(`Requestor got (possibly cached) body: ${JSON.stringify(body)}`);
+      }
 
       // x-ld-fd-fallback signals that the SDK should switch to FDv1 for a
       // bounded TTL. The signal can ride along on either a successful response
@@ -130,6 +138,17 @@ export default class Requestor implements LDFeatureRequestor {
       });
       const fallbackToFDv1 = fallbackDirective.fdv1Fallback;
       const responseHeaders = Object.fromEntries(res.headers.entries());
+
+      if (bodyError !== undefined) {
+        return cb(
+          bodyError,
+          undefined,
+          responseHeaders,
+          fallbackToFDv1,
+          fallbackDirective,
+          res.status,
+        );
+      }
 
       if (res.status !== 200 && res.status !== 304) {
         const serverDirectedDelay = readServerDirectedDelayMs(res.headers);

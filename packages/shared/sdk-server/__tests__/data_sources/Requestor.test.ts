@@ -23,6 +23,7 @@ describe('given a requestor', () => {
   let testHeaders: Record<string, string>;
   let testStatus = 200;
   let testResponse: string | undefined;
+  let testTextError: string | undefined;
   let throwThis: string | undefined;
 
   const baseHeaders = { authorization: 'sdkKey' };
@@ -32,6 +33,7 @@ describe('given a requestor', () => {
     testHeaders = {};
     testStatus = 200;
     testResponse = undefined;
+    testTextError = undefined;
     throwThis = undefined;
   }
 
@@ -66,6 +68,9 @@ describe('given a requestor', () => {
             headers,
             status: testStatus,
             async text(): Promise<string> {
+              if (testTextError) {
+                throw new Error(testTextError);
+              }
               return testResponse ?? '';
             },
             json(): Promise<any> {
@@ -330,6 +335,41 @@ describe('given a requestor', () => {
 
     expect(res.err).toBeInstanceOf(LDFlagDeliveryFallbackError);
     expect(res.err.serverDirectedDelay).toEqual(30000);
+  });
+
+  it('preserves fallback and retry headers when reading the body fails', async () => {
+    testStatus = 200;
+    testTextError = 'body read failed';
+    testHeaders = {
+      'x-ld-fd-fallback': 'true',
+      'x-ld-fd-fallback-ttl': '60',
+      'retry-after': '12',
+    };
+
+    const res = await promisify<{
+      err: any;
+      headers: any;
+      fallbackToFDv1: boolean | undefined;
+      directive: internal.FallbackDirective;
+      status: number | undefined;
+    }>((cb) => {
+      requestor.requestAllData((err, _body, headers, fallbackToFDv1, directive, status) =>
+        cb({
+          err,
+          headers,
+          fallbackToFDv1,
+          directive: directive ?? { fdv1Fallback: false },
+          status,
+        }),
+      );
+    });
+
+    expect(res.err).toBeInstanceOf(Error);
+    expect(res.err.message).toBe('body read failed');
+    expect(res.headers).toEqual(testHeaders);
+    expect(res.fallbackToFDv1).toBe(true);
+    expect(res.directive).toEqual({ fdv1Fallback: true, fdv1FallbackTtlMs: 60000 });
+    expect(res.status).toBe(200);
   });
 
   it('passes the configured timeout (converted to milliseconds) in the request options', async () => {
