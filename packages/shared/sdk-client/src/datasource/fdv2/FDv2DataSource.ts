@@ -1,15 +1,23 @@
-import { internal, LDLogger } from '@launchdarkly/js-sdk-common';
+import {
+  internal,
+  LDLogger,
+  monotonicNow,
+  type ChangeSetResult,
+} from '@launchdarkly/js-sdk-common';
 
 import { DataSourceStatusManager } from '../DataSourceStatusManager';
-import {
-  ConditionGroup,
-  ConditionType,
-  DEFAULT_FALLBACK_TIMEOUT_MS,
-  DEFAULT_RECOVERY_TIMEOUT_MS,
-  getConditions,
-} from './Conditions';
-import { ChangeSetResult, FDv2SourceResult, StatusResult } from './FDv2SourceResult';
-import { createSourceManager, InitializerFactory, SynchronizerSlot } from './SourceManager';
+
+const {
+  FALLBACK_TIMEOUT_MS,
+  RECOVERY_TIMEOUT_MS,
+  createAsyncQueue,
+  createConditionTracker,
+  createSourceManager,
+} = internal;
+type FDv2SourceResult = internal.FDv2SourceResult;
+type StatusResult = internal.StatusResult;
+
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
 /**
  * Callback invoked when the orchestrator produces a changeSet payload.
@@ -21,10 +29,10 @@ export type DataCallback = (payload: internal.Payload) => void;
  */
 export interface FDv2DataSourceConfig {
   /** Ordered list of initializer factories. */
-  initializerFactories: InitializerFactory[];
+  initializerFactories: internal.InitializerFactory[];
 
   /** Ordered list of synchronizer slots with state. */
-  synchronizerSlots: SynchronizerSlot[];
+  synchronizerSlots: internal.SynchronizerSlot[];
 
   /** Callback to deliver payloads to the consuming layer. */
   dataCallback: DataCallback;
@@ -66,9 +74,10 @@ export interface FDv2DataSource {
   close(): void;
 }
 
-type RaceResult =
-  | { source: 'sync'; value: FDv2SourceResult }
-  | { source: 'condition'; value: ConditionType };
+type SyncEvent =
+  | { type: 'result'; result: FDv2SourceResult }
+  | { type: 'tick' }
+  | { type: 'error'; error: unknown };
 
 /**
  * Creates an {@link FDv2DataSource} orchestrator.
@@ -81,8 +90,8 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     statusManager,
     selectorGetter,
     logger,
-    fallbackTimeoutMs = DEFAULT_FALLBACK_TIMEOUT_MS,
-    recoveryTimeoutMs = DEFAULT_RECOVERY_TIMEOUT_MS,
+    fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+    recoveryTimeoutMs = RECOVERY_TIMEOUT_MS,
   } = config;
 
   let initialized = false;
@@ -100,10 +109,17 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     initializerFactories.every((f) => f.isCache === true) &&
     synchronizerSlots.length === 0;
 
+  // Pass each slot through with its configured availability, so an
+  // initially-available FDv1 slot joins normal rotation.
   const sourceManager = createSourceManager(
     initializerFactories,
-    synchronizerSlots,
+    synchronizerSlots.map((slot) => ({
+      factory: slot.factory,
+      isFDv1Fallback: slot.isFDv1Fallback,
+      state: slot.state,
+    })),
     selectorGetter,
+    logger,
   );
 
   function markInitialized() {
@@ -120,24 +136,25 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     statusManager.requestStateUpdate('VALID');
   }
 
-  function reportStatusError(result: StatusResult) {
+  function reportStatusError(
+    result: StatusResult,
+    recoverable = result.state === 'interrupted' || result.state === 'shutdown',
+  ) {
     if (result.errorInfo) {
       statusManager.reportError(
         result.errorInfo.kind,
         result.errorInfo.message,
         result.errorInfo.statusCode,
-        result.state === 'interrupted',
+        recoverable,
       );
     }
   }
 
   function handleFdv1Fallback(result: FDv2SourceResult): boolean {
-    // Guard: if the FDv1 fallback synchronizer itself produces a result flagged
-    // fdv1Fallback, do not re-run the fallback machinery - we are already on FDv1.
-    if (sourceManager.isCurrentSynchronizerFDv1Fallback) {
+    if (sourceManager.isCurrentFDv1Fallback) {
       return false;
     }
-    if (result.fdv1Fallback && sourceManager.hasFDv1Fallback()) {
+    if (result.fdv1Fallback && sourceManager.hasFDv1Fallback) {
       sourceManager.fdv1Fallback();
       return true;
     }
@@ -153,7 +170,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     let errorReportedDuringInit = false;
 
     while (!closed) {
-      const initializer = sourceManager.getNextInitializerAndSetActive();
+      const initializer = sourceManager.getNextInitializer();
       if (initializer === undefined) {
         break;
       }
@@ -181,7 +198,12 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             errorReportedDuringInit = true;
             break;
           case 'shutdown':
-            return;
+            if (result.errorInfo) {
+              logger?.warn(`Initializer failed: ${result.errorInfo.message}`);
+              reportStatusError(result);
+              errorReportedDuringInit = true;
+            }
+            break;
           case 'goodbye':
             break;
           default:
@@ -197,6 +219,10 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       // synchronizer takes over.
       if (handleFdv1Fallback(result)) {
         break;
+      }
+
+      if (result.type === 'status' && result.state === 'shutdown' && !result.errorInfo) {
+        return;
       }
 
       if (result.type === 'changeSet' && result.payload.type !== 'none' && result.payload.state) {
@@ -238,8 +264,12 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   }
 
   async function runSynchronizers(): Promise<void> {
+    let selectPreferred = false;
     while (!closed) {
-      const synchronizer = sourceManager.getNextAvailableSynchronizerAndSetActive();
+      const synchronizer = selectPreferred
+        ? sourceManager.selectPreferredSynchronizer()
+        : sourceManager.getNextSynchronizer();
+      selectPreferred = false;
       if (synchronizer === undefined) {
         if (!initialized) {
           initReject?.(new Error('All data sources exhausted without receiving data.'));
@@ -249,93 +279,147 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         return;
       }
 
-      const conditions: ConditionGroup = getConditions(
-        sourceManager.getAvailableSynchronizerCount(),
-        sourceManager.isPrimeSynchronizer(),
+      const conditions = createConditionTracker(monotonicNow(), {
+        initFallbackTimeoutMs: false,
         fallbackTimeoutMs,
         recoveryTimeoutMs,
-      );
-
-      if (conditions.promise) {
-        logger?.debug('Fallback condition active for current synchronizer.');
-      }
-
-      // Conditions hold timers; close them even if the inner loop throws or breaks early.
+        recoveryRequiresValid: false,
+      });
+      const events = createAsyncQueue<SyncEvent>();
+      let conditionTimer: ReturnType<typeof setTimeout> | undefined;
+      let pendingNext: Promise<FDv2SourceResult> | undefined;
       let synchronizerRunning = true;
+
+      const clearConditionTimer = () => {
+        if (conditionTimer !== undefined) {
+          clearTimeout(conditionTimer);
+          conditionTimer = undefined;
+        }
+      };
+      const armConditionTimer = () => {
+        clearConditionTimer();
+        const deadline = conditions.nextDeadlineMs(
+          dataReceived,
+          sourceManager.eligibleCount,
+          sourceManager.hasMorePreferredEligible(),
+        );
+        if (deadline === undefined || !Number.isFinite(deadline)) {
+          return;
+        }
+        const delay = Math.min(Math.max(deadline - monotonicNow(), 0), MAX_TIMER_DELAY_MS);
+        if (!Number.isFinite(delay)) {
+          return;
+        }
+        conditionTimer = setTimeout(() => {
+          conditionTimer = undefined;
+          events.put({ type: 'tick' });
+        }, delay);
+      };
+
+      armConditionTimer();
       try {
         while (!closed && synchronizerRunning) {
-          const syncPromise: Promise<RaceResult> = synchronizer
-            .next()
-            .then((value) => ({ source: 'sync' as const, value }));
-
-          const racers: Promise<RaceResult>[] = [syncPromise];
-          if (conditions.promise !== undefined) {
-            racers.push(
-              conditions.promise.then((value) => ({ source: 'condition' as const, value })),
+          if (!pendingNext) {
+            pendingNext = synchronizer.next();
+            pendingNext.then(
+              (result) => events.put({ type: 'result', result }),
+              (error) => events.put({ type: 'error', error }),
             );
           }
-
           // eslint-disable-next-line no-await-in-loop
-          const winner = await Promise.race(racers);
+          const event = await events.take();
           if (closed) {
             return;
           }
 
-          if (winner.source === 'condition') {
-            const conditionType = winner.value as ConditionType;
+          if (event.type === 'error') {
+            throw event.error;
+          }
 
-            if (conditionType === 'fallback') {
-              logger?.warn('Fallback condition fired, moving to next synchronizer.');
-            } else if (conditionType === 'recovery') {
+          if (event.type === 'tick') {
+            if (
+              conditions.shouldRecover(monotonicNow(), sourceManager.hasMorePreferredEligible())
+            ) {
               logger?.info('Recovery condition fired, resetting to primary synchronizer.');
-              sourceManager.resetSourceIndex();
-            }
-
-            synchronizerRunning = false;
-          } else {
-            // Synchronizer produced a result.
-            const syncResult = winner.value as FDv2SourceResult;
-            conditions.inform(syncResult);
-
-            if (syncResult.type === 'changeSet') {
-              applyChangeSet(syncResult);
-              if (!initialized) {
-                markInitialized();
-              }
-            } else if (syncResult.type === 'status') {
-              switch (syncResult.state) {
-                case 'interrupted':
-                  logger?.warn(
-                    `Synchronizer interrupted: ${syncResult.errorInfo?.message ?? 'unknown error'}`,
-                  );
-                  reportStatusError(syncResult);
-                  break;
-                case 'terminal_error':
-                  logger?.error(
-                    `Synchronizer terminal error: ${syncResult.errorInfo?.message ?? 'unknown error'}`,
-                  );
-                  reportStatusError(syncResult);
-                  sourceManager.blockCurrentSynchronizer();
-                  synchronizerRunning = false;
-                  break;
-                case 'shutdown':
-                  return;
-                case 'goodbye':
-                  // The synchronizer will handle reconnection internally.
-                  break;
-                default:
-                  break;
-              }
-            }
-
-            // Check for FDv1 fallback after all result handling, in one place.
-            if (handleFdv1Fallback(syncResult)) {
+              selectPreferred = true;
+              synchronizerRunning = false;
+            } else if (
+              conditions.shouldFallback(monotonicNow(), dataReceived, sourceManager.eligibleCount)
+            ) {
+              logger?.warn('Fallback condition fired, moving to next synchronizer.');
               synchronizerRunning = false;
             }
+            if (synchronizerRunning) {
+              armConditionTimer();
+            }
+            continue;
+          }
+
+          pendingNext = undefined;
+          const syncResult = event.result;
+          conditions.inform(syncResult, monotonicNow());
+
+          if (syncResult.type === 'changeSet') {
+            applyChangeSet(syncResult);
+            if (!initialized) {
+              markInitialized();
+            }
+          } else if (syncResult.type === 'status') {
+            switch (syncResult.state) {
+              case 'interrupted':
+                logger?.warn(
+                  `Synchronizer interrupted: ${syncResult.errorInfo?.message ?? 'unknown error'}`,
+                );
+                reportStatusError(syncResult);
+                break;
+              case 'terminal_error':
+                logger?.error(
+                  `Synchronizer terminal error: ${syncResult.errorInfo?.message ?? 'unknown error'}`,
+                );
+                reportStatusError(syncResult);
+                sourceManager.blockCurrentSynchronizer();
+                synchronizerRunning = false;
+                break;
+              case 'valid':
+                statusManager.requestStateUpdate('VALID');
+                break;
+              case 'shutdown':
+                if (syncResult.errorInfo) {
+                  logger?.error(
+                    `Synchronizer stopped after failure: ${syncResult.errorInfo.message}`,
+                  );
+                  reportStatusError(syncResult, sourceManager.eligibleCount > 1);
+                  if (syncResult.failureClass !== 'normal') {
+                    sourceManager.blockCurrentSynchronizer();
+                  }
+                  synchronizerRunning = false;
+                }
+                break;
+              case 'goodbye':
+                break;
+              default:
+                break;
+            }
+          }
+
+          const fallbackRequested = handleFdv1Fallback(syncResult);
+          if (fallbackRequested) {
+            synchronizerRunning = false;
+          }
+          if (
+            syncResult.type === 'status' &&
+            syncResult.state === 'shutdown' &&
+            !syncResult.errorInfo &&
+            !fallbackRequested
+          ) {
+            return;
+          }
+          if (synchronizerRunning) {
+            armConditionTimer();
           }
         }
       } finally {
-        conditions.close();
+        clearConditionTimer();
       }
     }
   }
@@ -349,9 +433,14 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       return;
     }
 
-    await runInitializers();
-    if (!closed) {
-      await runSynchronizers();
+    try {
+      await runInitializers();
+      if (!closed) {
+        await runSynchronizers();
+      }
+    } catch (error) {
+      sourceManager.close();
+      throw error;
     }
   }
 

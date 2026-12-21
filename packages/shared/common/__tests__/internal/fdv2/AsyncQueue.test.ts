@@ -135,3 +135,27 @@ it('does not coalesce a non-status item that reports an interrupted state', asyn
   await expect(queue.take()).resolves.toBe(notStatus);
   await expect(queue.take()).resolves.toBe(failure);
 });
+
+it.each([
+  {
+    name: 'retained result',
+    first: interrupted(undefined, undefined, 'normal', false, 5000),
+    second: interrupted(undefined, undefined, 'normal'),
+  },
+  {
+    name: 'later result',
+    first: interrupted(undefined, undefined, 'normal'),
+    second: interrupted(undefined, undefined, 'normal', false, 5000),
+  },
+])(
+  'does not coalesce when the $name carries a server-directed delay',
+  async ({ first, second }) => {
+    const queue = createAsyncQueue<FDv2SourceResult>();
+
+    queue.put(first);
+    queue.put(second);
+
+    await expect(queue.take()).resolves.toBe(first);
+    await expect(queue.take()).resolves.toBe(second);
+  },
+);

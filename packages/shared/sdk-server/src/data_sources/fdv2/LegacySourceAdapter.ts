@@ -31,12 +31,14 @@
 
 import {
   DataSourceErrorKind,
+  HttpErrorResponse,
   internal,
   isHttpRecoverable,
   LDFlagDeliveryFallbackError,
   LDLogger,
   LDPollingError,
   LDStreamingError,
+  readErrorServerDirectedDelayMs,
   subsystem,
 } from '@launchdarkly/js-sdk-common';
 
@@ -72,6 +74,47 @@ type LegacyData = {
   fdv1FallbackTtlMs?: number;
 };
 
+/** Captures transport error fields without propagating accessor failures. */
+export function snapshotHttpError(err: unknown): HttpErrorResponse {
+  const snapshot: HttpErrorResponse = { message: 'unknown error' };
+  try {
+    const message = (err as { message?: unknown } | null | undefined)?.message;
+    if (typeof message === 'string') {
+      snapshot.message = message;
+    }
+  } catch {
+    // The default message remains available.
+  }
+  try {
+    const status = (err as { status?: unknown } | null | undefined)?.status;
+    if (typeof status === 'number') {
+      snapshot.status = status;
+    }
+  } catch {
+    // A missing status follows transport-failure classification.
+  }
+  if (snapshot.status === undefined) {
+    try {
+      // A typed streaming error carries its HTTP status in code.
+      const code = (err as { code?: unknown } | null | undefined)?.code;
+      if (typeof code === 'number') {
+        snapshot.status = code;
+      }
+    } catch {
+      // A missing code follows transport-failure classification.
+    }
+  }
+  try {
+    const headers = (err as { headers?: Record<string, string> } | null | undefined)?.headers;
+    if (headers !== undefined) {
+      snapshot.headers = headers;
+    }
+  } catch {
+    // A missing header record carries no response metadata.
+  }
+  return snapshot;
+}
+
 function normalizedFallback(
   requested: boolean | undefined,
   ttlMs: number | undefined,
@@ -96,17 +139,6 @@ function errorFallback(error: Error): internal.FallbackDirective {
     return normalizedFallback(true, error.fdv1FallbackTtlMs);
   }
   return NO_FALLBACK;
-}
-
-function serverDirectedDelayOf(error: Error | undefined): number | undefined {
-  if (!error) {
-    return undefined;
-  }
-  const delay = (error as { serverDirectedDelay?: unknown }).serverDirectedDelay;
-  if (typeof delay !== 'number' || !Number.isFinite(delay) || delay < 0) {
-    return undefined;
-  }
-  return Math.min(delay, internal.MAX_SERVER_DIRECTED_DELAY_MS);
 }
 
 /**
@@ -144,12 +176,16 @@ function asError(value: unknown): Error {
  * the response carried no fallback directive.
  */
 export function readFallbackTtlMs(headers: Record<string, string> | undefined): number | undefined {
-  if (!headers) {
+  try {
+    if (!headers) {
+      return undefined;
+    }
+    return internal.readFallbackDirective({
+      get: (name: string) => headers[name] ?? null,
+    }).fdv1FallbackTtlMs;
+  } catch {
     return undefined;
   }
-  return internal.readFallbackDirective({
-    get: (name: string) => headers[name] ?? null,
-  }).fdv1FallbackTtlMs;
 }
 
 /**
@@ -167,13 +203,20 @@ function transportKind(error: { status?: number } | undefined): DataSourceErrorK
  * HTTP status. The legacy callback path reports these failures without an
  * error, so the raw value can be a plain object or an Error.
  */
-export function asPollingError(error: unknown): LDPollingError {
+export function asPollingError(err: unknown, serverDirectedDelay?: number): LDPollingError {
   try {
-    if (error instanceof LDPollingError) {
-      return error;
+    if (err instanceof LDPollingError) {
+      const delay = serverDirectedDelay ?? readErrorServerDirectedDelayMs(err);
+      return new LDPollingError(err.kind, err.message, err.status, err.recoverable, delay);
     }
-    const raw = error as { message?: string; status?: number } | undefined;
-    return new LDPollingError(transportKind(raw), raw?.message ?? String(error), raw?.status);
+    const raw = err as { message?: string; status?: number } | undefined;
+    return new LDPollingError(
+      transportKind(raw),
+      raw?.message ?? String(err),
+      raw?.status,
+      true,
+      serverDirectedDelay,
+    );
   } catch {
     // A custom platform can reject with a value whose accessors throw. That
     // must not throw while a failure is being reported.
@@ -186,15 +229,16 @@ export function asPollingError(error: unknown): LDPollingError {
  * HTTP status. The streaming error filter reports a plain HttpErrorResponse,
  * which is not an Error subclass.
  */
-export function asStreamingError(error: unknown, serverDirectedDelay?: number): LDStreamingError {
+export function asStreamingError(err: unknown, serverDirectedDelay?: number): LDStreamingError {
   try {
-    if (error instanceof LDStreamingError) {
-      return error;
+    if (err instanceof LDStreamingError) {
+      const delay = serverDirectedDelay ?? readErrorServerDirectedDelayMs(err);
+      return new LDStreamingError(err.kind, err.message, err.code, err.recoverable, delay);
     }
-    const raw = error as { message?: string; status?: number } | undefined;
+    const raw = err as { message?: string; status?: number } | undefined;
     return new LDStreamingError(
       transportKind(raw),
-      raw?.message ?? String(error),
+      raw?.message ?? String(err),
       raw?.status,
       true,
       serverDirectedDelay,
@@ -264,7 +308,7 @@ export function createLegacyInitializer(
                     error ? errorFallback(error) : NO_FALLBACK,
                     failureClassOf(error),
                     false,
-                    serverDirectedDelayOf(error),
+                    readErrorServerDirectedDelayMs(error),
                   ),
                 );
               } else if (state === subsystem.DataSourceState.Closed) {
@@ -276,7 +320,7 @@ export function createLegacyInitializer(
                       errorInfoFromError(error),
                       errorFallback(error),
                       failureClassOf(error, true),
-                      serverDirectedDelayOf(error),
+                      readErrorServerDirectedDelayMs(error),
                     ),
                   );
                 } else if (gotData) {
@@ -461,7 +505,7 @@ export function createLegacySynchronizer(
                   error ? errorFallback(error) : NO_FALLBACK,
                   failureClassOf(error),
                   due,
-                  serverDirectedDelayOf(error),
+                  readErrorServerDirectedDelayMs(error),
                 ),
               );
               break;
@@ -479,7 +523,7 @@ export function createLegacySynchronizer(
                       errorInfoFromError(error),
                       errorFallback(error),
                       failureClassOf(error, true),
-                      serverDirectedDelayOf(error),
+                      readErrorServerDirectedDelayMs(error),
                     )
                   : shutdown(),
               );

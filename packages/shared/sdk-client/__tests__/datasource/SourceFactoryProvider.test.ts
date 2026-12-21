@@ -14,7 +14,6 @@ import { FDv2Requestor, makeFDv2Requestor } from '../../src/datasource/fdv2/FDv2
 import { poll as fdv2Poll } from '../../src/datasource/fdv2/PollingBase';
 import { createPollingInitializer } from '../../src/datasource/fdv2/PollingInitializer';
 import { createPollingSynchronizer } from '../../src/datasource/fdv2/PollingSynchronizer';
-import { createSynchronizerSlot } from '../../src/datasource/fdv2/SourceManager';
 import { createStreamingBase } from '../../src/datasource/fdv2/StreamingFDv2Base';
 import { createStreamingInitializer } from '../../src/datasource/fdv2/StreamingInitializerFDv2';
 import { createStreamingSynchronizer } from '../../src/datasource/fdv2/StreamingSynchronizerFDv2';
@@ -39,16 +38,7 @@ const mockCreateStreamingInitializer = createStreamingInitializer as jest.Mock;
 const mockCreateStreamingSynchronizer = createStreamingSynchronizer as jest.Mock;
 const mockCreateCacheInitializerFactory = createCacheInitializerFactory as jest.Mock;
 const mockMakeFDv2Requestor = makeFDv2Requestor as jest.Mock;
-const mockCreateSynchronizerSlot = createSynchronizerSlot as jest.Mock;
 const mockFdv2Poll = fdv2Poll as jest.Mock;
-
-jest.mock('../../src/datasource/fdv2/SourceManager', () => ({
-  createSynchronizerSlot: jest.fn((factory: any) => ({
-    factory,
-    isFDv1Fallback: false,
-    state: 'available',
-  })),
-}));
 
 function makeContext(): Context {
   return Context.fromLDContext({ kind: 'user', key: 'test-user' });
@@ -249,20 +239,16 @@ it('returns undefined for an unknown initializer entry type', () => {
 
 // --- createSynchronizerSlot ---
 
-it('creates a PollingSynchronizer slot for a polling synchronizer entry', () => {
+it('creates a PollingSynchronizer factory for a polling synchronizer entry', () => {
   const provider = createDefaultSourceFactoryProvider();
   const ctx = makeSourceFactoryContext();
   const entry: SynchronizerEntry = { type: 'polling' };
 
   const slot = provider.createSynchronizerSlot(entry, ctx);
-
-  expect(slot).toBeDefined();
-  expect(mockCreateSynchronizerSlot).toHaveBeenCalled();
-
-  // Invoke the factory that was passed to createSynchronizerSlot
-  const factoryArg = mockCreateSynchronizerSlot.mock.calls[0][0];
   const selectorGetter = () => 'sel';
-  factoryArg.create(selectorGetter);
+  slot!.factory.create(selectorGetter);
+
+  expect(slot!.state).toBe('available');
   expect(mockCreatePollingSynchronizer).toHaveBeenCalledWith(
     ctx.requestor,
     ctx.logger,
@@ -271,20 +257,16 @@ it('creates a PollingSynchronizer slot for a polling synchronizer entry', () => 
   );
 });
 
-it('creates a StreamingSynchronizer slot for a streaming synchronizer entry', () => {
+it('creates a StreamingSynchronizer factory for a streaming synchronizer entry', () => {
   const provider = createDefaultSourceFactoryProvider();
   const ctx = makeSourceFactoryContext();
   const entry: SynchronizerEntry = { type: 'streaming' };
 
   const slot = provider.createSynchronizerSlot(entry, ctx);
-
-  expect(slot).toBeDefined();
-  expect(mockCreateSynchronizerSlot).toHaveBeenCalled();
-
-  // Invoke the factory that was passed to createSynchronizerSlot
-  const factoryArg = mockCreateSynchronizerSlot.mock.calls[0][0];
   const selectorGetter = () => 'sel';
-  factoryArg.create(selectorGetter);
+  slot!.factory.create(selectorGetter);
+
+  expect(slot!.state).toBe('available');
   expect(mockCreateStreamingBase).toHaveBeenCalledWith(
     expect.objectContaining({
       requests: ctx.requests,
@@ -374,11 +356,9 @@ it('uses per-entry pollInterval override for polling synchronizer', () => {
   const ctx = makeSourceFactoryContext({ polling: { paths: makePaths(), intervalSeconds: 30 } });
   const entry: SynchronizerEntry = { type: 'polling', pollInterval: 60 };
 
-  provider.createSynchronizerSlot(entry, ctx);
-
-  const factoryArg = mockCreateSynchronizerSlot.mock.calls[0][0];
+  const slot = provider.createSynchronizerSlot(entry, ctx);
   const selectorGetter = () => undefined;
-  factoryArg.create(selectorGetter);
+  slot!.factory.create(selectorGetter);
 
   expect(mockCreatePollingSynchronizer).toHaveBeenCalledWith(
     ctx.requestor,

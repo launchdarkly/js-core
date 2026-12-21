@@ -43,6 +43,21 @@ it('keeps payload metadata and fallback timing on a change set', () => {
   expect(hasPayloadData(result)).toBe(true);
 });
 
+it('retains environment and freshness metadata on a change set', () => {
+  const result = changeSet(payload, undefined, noFallback, false, {
+    environmentId: 'env-client',
+    freshness: 12345,
+  });
+
+  expect(result).toMatchObject({
+    type: 'changeSet',
+    payload,
+    environmentId: 'env-client',
+    freshness: 12345,
+    retryReset: false,
+  });
+});
+
 it('does not treat an unchanged payload as initialization data', () => {
   const result = changeSet({ version: 0, type: 'none', updates: [] }, undefined, noFallback);
 
@@ -97,6 +112,46 @@ it('omits the server-directed delay when no failure reports one', () => {
 
   expect(interrupted(errorInfo, noFallback, 'normal')).not.toHaveProperty('serverDirectedDelay');
   expect(terminalError(errorInfo, noFallback)).not.toHaveProperty('serverDirectedDelay');
+});
+
+it('preserves failure metadata on shutdown and keeps the graceful result shape', () => {
+  const errorInfo = errorInfoFromUnknown('source failed');
+  const fallback = { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 };
+
+  expect(shutdown(errorInfo, fallback, 'unexpected')).toEqual({
+    type: 'status',
+    state: 'shutdown',
+    errorInfo,
+    fdv1Fallback: true,
+    fdv1FallbackTtlMs: 60000,
+    failureClass: 'unexpected',
+    retryReset: false,
+  });
+  expect(shutdown()).toStrictEqual({
+    type: 'status',
+    state: 'shutdown',
+    fdv1Fallback: false,
+    retryReset: false,
+  });
+});
+
+it('carries fallback metadata on a goodbye result, including a zero TTL', () => {
+  expect(goodbye('migrate', { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 })).toEqual({
+    type: 'status',
+    state: 'goodbye',
+    reason: 'migrate',
+    fdv1Fallback: true,
+    fdv1FallbackTtlMs: 60000,
+    retryReset: false,
+  });
+  expect(goodbye('migrate', { fdv1Fallback: true, fdv1FallbackTtlMs: 0 })).toEqual({
+    type: 'status',
+    state: 'goodbye',
+    reason: 'migrate',
+    fdv1Fallback: true,
+    fdv1FallbackTtlMs: 0,
+    retryReset: false,
+  });
 });
 
 it('builds an HTTP error info with the status code', () => {

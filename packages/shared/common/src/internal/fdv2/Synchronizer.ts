@@ -1,15 +1,23 @@
 import type { FDv2SourceResult } from './FDv2SourceResult';
 
-/**
- * A consumer that stops reading must call {@link close}, even when it has not
- * read a terminal result.
- */
+/** A pull-style source. The orchestrator awaits `next()` in a loop. */
 export interface Synchronizer {
   next(): Promise<FDv2SourceResult>;
+
+  /**
+   * Stops the source. Any pending `next()` must settle with a shutdown
+   * result. A source that leaves the read pending delays shutdown until the read
+   * settles.
+   */
   close(): void;
 }
 
+/**
+ * Creates sources for the orchestrator. The selector getter returns the
+ * current payload selector, which a source sends so the server can skip
+ * data it already delivered.
+ */
 export interface SynchronizerFactory {
-  readonly name: string;
+  readonly name?: string;
   create(selectorGetter: () => string | undefined): Synchronizer;
 }

@@ -2,6 +2,7 @@ import {
   DataSourceErrorKind,
   httpErrorMessage,
   internal,
+  readServerDirectedDelayMs,
   LDFlagDeliveryFallbackError,
   LDLogger,
   LDPollingError,
@@ -41,7 +42,7 @@ export default class OneShotInitializerFDv2
       }
 
       const fallbackTtlMs = fallbackToFDv1 ? readFallbackTtlMs(headers) : undefined;
-      const serverDirectedDelay = internal.readServerDirectedDelayMs(headers);
+      const serverDirectedDelay = readServerDirectedDelayMs(headers);
 
       // Helper used to emit the FDv1 fallback signal once any accompanying payload has been
       // applied. Callers should `return` immediately after invoking it.

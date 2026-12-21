@@ -399,10 +399,26 @@ describe('given a stream processor with mock event source', () => {
     expect(strategy.nextRetryDelay(0)).toEqual(0);
   });
 
-  it('applies a server-directed retry time as the backoff base', () => {
+  it('applies a server-directed retry time as the backoff base for later failures', () => {
     const strategy = mockEventSource.options.retryDelayStrategy;
     strategy.setBaseDelay(2500);
     simulateError({ status: 500, message: 'transient' });
+    const firstDelay = strategy.nextRetryDelay(0);
+    expect(firstDelay).toBeGreaterThan(1250);
+    expect(firstDelay).toBeLessThanOrEqual(2500);
+
+    simulateError({ status: 500, message: 'transient again' });
+    const secondDelay = strategy.nextRetryDelay(0);
+    expect(secondDelay).toBeGreaterThan(2500);
+    expect(secondDelay).toBeLessThanOrEqual(5000);
+  });
+
+  it('restarts the backoff sequence when a new SSE base arrives after failures', () => {
+    const strategy = mockEventSource.options.retryDelayStrategy;
+    simulateError({ status: 500, message: 'transient' });
+    simulateError({ status: 500, message: 'transient again' });
+    strategy.setBaseDelay(2500);
+    simulateError({ status: 500, message: 'transient after base' });
     const delay = strategy.nextRetryDelay(0);
     expect(delay).toBeGreaterThan(1250);
     expect(delay).toBeLessThanOrEqual(2500);
