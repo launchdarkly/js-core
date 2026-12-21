@@ -45,8 +45,8 @@ function convertAttributes(
   }
   if (value instanceof Date) {
     object[key] = value.toISOString();
-  } else if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-    object[key] = {};
+  } else if (typeof value === 'object' && value !== null) {
+    object[key] = Array.isArray(value) ? [] : {};
     Object.entries(value).forEach(([objectKey, objectValue]) => {
       convertAttributes(logger, objectKey, objectValue, object[key], [...visited, value]);
     });

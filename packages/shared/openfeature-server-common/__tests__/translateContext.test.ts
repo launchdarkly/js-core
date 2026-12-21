@@ -93,6 +93,25 @@ it('accepts string/boolean/number arrays', () => {
   expect(logger.logs.length).toEqual(0);
 });
 
+it('recursively converts array items without changing the input', () => {
+  const date = new Date('2026-12-21T00:00:00Z');
+  const items = [date, { dates: [date] }, [date, null, []], []];
+  const logger = new TestLogger();
+
+  expect(translateContext(logger, { targetingKey: 'the-key', items })).toEqual({
+    key: 'the-key',
+    kind: 'user',
+    items: [
+      date.toISOString(),
+      { dates: [date.toISOString()] },
+      [date.toISOString(), null, []],
+      [],
+    ],
+  });
+  expect(items[0]).toBe(date);
+  expect(logger.logs).toEqual([]);
+});
+
 it('converts date to ISO strings', () => {
   const date = new Date();
   const logger = new TestLogger();
