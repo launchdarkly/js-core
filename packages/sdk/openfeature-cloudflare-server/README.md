@@ -123,7 +123,7 @@ Do not wait indefinitely. If initialization stalls, every request awaiting the s
 
 Unlike the [LaunchDarkly OpenFeature provider for Node.js](https://github.com/launchdarkly/js-core/tree/main/packages/sdk/openfeature-node-server), this provider does not emit the OpenFeature `ConfigurationChanged` event.
 
-The Cloudflare SDK reads flag data out of a Cloudflare KV namespace via its `EdgeFeatureStore` on each evaluation; that store's `upsert` and `delete` methods -- which a streaming, long-lived SDK client would use to react to flag changes -- are hardcoded no-ops on this platform. There is no persistent connection to LaunchDarkly and no local cache that receives update notifications, so there is no underlying event for the provider to translate into `ConfigurationChanged`. Because Cloudflare Workers are short-lived and re-read the latest flag data from KV on every request, you do not need a change notification to see up-to-date flag values -- simply re-evaluate the flag on the next request.
+The Cloudflare SDK reads flag data out of a Cloudflare KV namespace via its `EdgeFeatureStore` during evaluation, unless the optional `cache` option supplies an unexpired TTL-cached payload; that store's `upsert` and `delete` methods -- which a streaming, long-lived SDK client would use to react to flag changes -- are hardcoded no-ops on this platform. There is no persistent connection to LaunchDarkly and no local cache that receives update notifications, so there is no underlying event for the provider to translate into `ConfigurationChanged`. Re-evaluate the flag on the next request to read updated data from KV, or after the cached payload expires if `cache` is configured.
 
 ## OpenFeature Specific Considerations
 
