@@ -1,4 +1,4 @@
-import { MAX_TIMER_DELAY_MS } from '../../utils/time';
+import { MAX_TIMER_DELAY_MS } from './time';
 
 /** A delay promise that settles as elapsed or cancelled. */
 export interface CancelableDelay {

@@ -1,12 +1,11 @@
+import { jitteredDelayMs } from '../../utils/jitter';
+
 /**
  * Default time to remain on FDv1 after a fallback directive that carried no
  * usable TTL: 1 hour. This is also the upper bound of the range the server may
  * ask for; anything larger is replaced with this default.
  */
 export const DEFAULT_FDV1_FALLBACK_TTL_MS = 60 * 60 * 1000;
-
-/** Jitter is subtracted from the default TTL, up to half of it. */
-const DEFAULT_TTL_JITTER_RATIO = 0.5;
 
 /**
  * A TTL header value must be one decimal number of seconds, and nothing
@@ -40,9 +39,7 @@ export function resolveFallbackTtlMs(
   ttlSeconds: number | undefined,
   random: () => number = Math.random,
 ): number {
-  const jitteredDefault = () =>
-    DEFAULT_FDV1_FALLBACK_TTL_MS -
-    Math.trunc(random() * DEFAULT_TTL_JITTER_RATIO * DEFAULT_FDV1_FALLBACK_TTL_MS);
+  const jitteredDefault = () => jitteredDelayMs(DEFAULT_FDV1_FALLBACK_TTL_MS, random);
 
   if (ttlSeconds === undefined || !Number.isFinite(ttlSeconds)) {
     return jitteredDefault();

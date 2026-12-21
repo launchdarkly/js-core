@@ -1,3 +1,5 @@
+import { createCancelableDelay } from '../../utils/timers';
+import type { CancelableDelay } from '../../utils/timers';
 import { createAsyncQueue } from './AsyncQueue';
 import type { AsyncQueue } from './AsyncQueue';
 import {
@@ -69,8 +71,6 @@ import type { SourceManager } from './SourceManager';
 import type { Synchronizer, SynchronizerFactory } from './Synchronizer';
 import { createSynchronizerSlot } from './SynchronizerSlot';
 import type { SynchronizerSlot, SynchronizerSlotState } from './SynchronizerSlot';
-import { createCancelableDelay } from './timers';
-import type { CancelableDelay } from './timers';
 
 export {
   changeSet,

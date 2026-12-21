@@ -1,5 +1,6 @@
 import { LDLogger } from '../../api/logging/LDLogger';
 import { FailureKind } from '../../errors';
+import { jitterAmountMs } from '../../utils/jitter';
 import { createAfterConsecutiveSuccesses, createAfterHealthyFor, ResetPolicy } from './ResetPolicy';
 
 // The delay bounds of the extended regime, in milliseconds. A component enters
@@ -238,8 +239,7 @@ export function createRetryState(config: RetryStateConfig): RetryState {
       if (base > 0) {
         target = base >= maxDelayMs / 2 ** exponent ? maxDelayMs : base * 2 ** exponent;
       }
-      const jitter = (random() * target) / 2;
-      nextDelayMs = Math.max(target - jitter, operatingCadenceMs);
+      nextDelayMs = Math.max(target - jitterAmountMs(target, random), operatingCadenceMs);
 
       if (directedDelayMs !== undefined) {
         nextDelayMs = Math.max(directedDelayMs, operatingCadenceMs);
