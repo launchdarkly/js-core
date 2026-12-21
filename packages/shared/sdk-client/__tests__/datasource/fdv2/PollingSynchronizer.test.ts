@@ -266,3 +266,56 @@ it('applies a normal Retry-After without shortening the poll cadence', async () 
   expect((await synchronizer.next()).type).toBe('changeSet');
   synchronizer.close();
 });
+
+it('backs off exponentially on consecutive normal failures', async () => {
+  const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+  const requestor: FDv2Requestor = {
+    poll: jest.fn().mockResolvedValue({ status: 500, headers: makeHeaders(), body: null }),
+  };
+  const synchronizer = createPollingSynchronizer(requestor, logger, () => undefined, 1000);
+
+  try {
+    await jest.advanceTimersByTimeAsync(0);
+    expect(await synchronizer.next()).toMatchObject({ state: 'interrupted' });
+    expect(requestor.poll).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(999);
+    expect(requestor.poll).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(requestor.poll).toHaveBeenCalledTimes(2);
+    expect(await synchronizer.next()).toMatchObject({ state: 'interrupted' });
+
+    await jest.advanceTimersByTimeAsync(1999);
+    expect(requestor.poll).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(requestor.poll).toHaveBeenCalledTimes(3);
+  } finally {
+    synchronizer.close();
+    random.mockRestore();
+  }
+});
+
+it('does not count basis-less up-to-date responses toward retryReset', async () => {
+  const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+  const requestor: FDv2Requestor = {
+    poll: jest.fn().mockResolvedValue({ status: 304, headers: makeHeaders(), body: null }),
+  };
+  const synchronizer = createPollingSynchronizer(requestor, logger, () => undefined, 1000);
+
+  try {
+    await jest.advanceTimersByTimeAsync(0);
+    expect(await synchronizer.next()).toMatchObject({
+      state: 'interrupted',
+      retryReset: false,
+    });
+
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(await synchronizer.next()).toMatchObject({
+      state: 'interrupted',
+      retryReset: false,
+    });
+  } finally {
+    synchronizer.close();
+    random.mockRestore();
+  }
+});

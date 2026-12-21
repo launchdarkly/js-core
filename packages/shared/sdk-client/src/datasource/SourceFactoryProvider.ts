@@ -245,6 +245,7 @@ export function createDefaultSourceFactoryProvider(): SourceFactoryProvider {
           return internal.createSynchronizerSlot({
             name: 'FDv2 Polling',
             create: (sg) => createPollingSynchronizer(requestor, ctx.logger, sg, intervalMs),
+            operatingCadenceMs: intervalMs,
           });
         }
 

@@ -28,10 +28,10 @@ function getEnvironmentId(headers: { get(name: string): string | null }): string
 /**
  * Processes FDv2 events using the protocol handler directly.
  *
- * A poll response must collapse every protocol action into a single result
- * that carries the response's fallback directive: a payload becomes a change
- * set with the directive, a goodbye paired with the directive is a failed
- * shutdown, and a server error is an interruption with the server's reason.
+ * A poll response collapses every protocol action into one result that
+ * carries the response's fallback directive. A payload becomes a change set.
+ * A goodbye keeps its reason and the effective directive. A server error
+ * becomes an interruption with the server's reason.
  * PayloadProcessor dispatches a separate callback per action. It does not
  * collapse a whole response into one result, and it does not attach response
  * metadata to the payload listener.
@@ -130,10 +130,18 @@ export async function poll(
     directive = internal.readFallbackDirective(response.headers);
     environmentId = getEnvironmentId(response.headers);
 
-    // A 304 means nothing changed since the last poll. Synthesize a 'none'
-    // payload so the orchestrator's changeSet path runs normally without
-    // touching stored flags.
+    // A 304 means nothing changed since the last poll. It is valid only when
+    // the request carried a basis.
     if (response.status === 304) {
+      if (!basis) {
+        return interrupted(
+          errorInfoFromInvalidData('Received an up-to-date response without a basis'),
+          directive,
+          'normal',
+        );
+      }
+      // Synthesize a 'none' payload so the orchestrator's changeSet path runs
+      // normally without touching stored flags.
       const nonePayload: internal.Payload = {
         version: 0,
         type: 'none',
@@ -176,7 +184,15 @@ export async function poll(
       return interrupted(errorInfo, directive, 'normal');
     }
 
-    return processEvents(parsed.events, directive, environmentId, logger);
+    const result = processEvents(parsed.events, directive, environmentId, logger);
+    if (!basis && result.type === 'changeSet' && result.payload.type !== 'full') {
+      return interrupted(
+        errorInfoFromInvalidData('Received a delta or up-to-date response without a basis'),
+        directive,
+        'normal',
+      );
+    }
+    return result;
   } catch (err: any) {
     const message = err?.message ?? String(err);
     logger?.error(`Polling request failed with network error: ${message}`);

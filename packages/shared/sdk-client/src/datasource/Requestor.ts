@@ -86,23 +86,23 @@ export function makeRequestor(
 
   async function fetchPayload(): Promise<RequestorSuccess> {
     let status: number | undefined;
-    let errorHeaders: { get(name: string): string | null } | undefined;
+    let responseHeaders: { get(name: string): string | null } | undefined;
     try {
       const res = await requests.fetch(uri, {
         method,
         headers,
         body,
       });
+      responseHeaders = res.headers;
       if (isOk(res.status)) {
         return { body: await res.text(), headers: res.headers };
       }
       // Assigned here so it can be thrown after the try/catch.
       status = res.status;
-      errorHeaders = res.headers;
     } catch (err: any) {
-      throw new LDRequestError(err?.message);
+      throw new LDRequestError(err?.message, status, responseHeaders);
     }
-    throw new LDRequestError(`Unexpected status code: ${status}`, status, errorHeaders);
+    throw new LDRequestError(`Unexpected status code: ${status}`, status, responseHeaders);
   }
 
   return {

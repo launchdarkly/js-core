@@ -1197,6 +1197,7 @@ it('uses per-mode fdv1Fallback pollInterval from MODE_TABLE for background mode'
   fdv1Slot.factory.create(() => undefined);
 
   // The FDv1 fallback synchronizer should use background's default (3600s = 3600000ms).
+  expect(fdv1Slot.factory.operatingCadenceMs).toBe(3600 * 1000);
   expect(createFDv1PollingSynchronizer).toHaveBeenCalledWith(
     expect.anything(),
     3600 * 1000,

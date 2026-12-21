@@ -321,6 +321,7 @@ export function createFDv2DataManagerBase(
         name: 'FDv1 Polling Fallback',
         create: () =>
           createFDv1PollingSynchronizer(fdv1RequestorFactory(), fallbackPollIntervalMs, logger),
+        operatingCadenceMs: fallbackPollIntervalMs,
       };
 
       synchronizerSlots.push(

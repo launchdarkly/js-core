@@ -282,14 +282,14 @@ it('rejects when a cache initializer is followed by a non-cache initializer and 
   ds.close();
 });
 
-it('rejects when a cache initializer returns transfer-none but synchronizers exist', async () => {
+it('keeps initialization pending when a cache initializer returns transfer-none and synchronizers are parked', async () => {
   jest.useFakeTimers();
   const dataCallback = jest.fn();
   const statusManager = makeStatusManager();
   const nonePayload = makePayload({ type: 'none' });
 
-  // A synchronizer that produces an unexpected shutdown immediately, so no data is
-  // delivered and the orchestrator exhausts all sources and rejects.
+  // A synchronizer that produces an unexpected failure immediately. It parks
+  // with a bounded retry, so initialization stays pending without data.
   const sync = makeMockSynchronizer([
     shutdown(makeErrorInfo(), { fdv1Fallback: false }, 'unexpected'),
   ]);
@@ -310,9 +310,10 @@ it('rejects when a cache initializer returns transfer-none but synchronizers exi
 
   try {
     const start = ds.start();
-    start.catch(() => {});
+    const settled = jest.fn();
+    start.then(settled, settled);
     await jest.advanceTimersByTimeAsync(1000);
-    await expect(start).rejects.toThrow('All data sources exhausted');
+    expect(settled).not.toHaveBeenCalled();
   } finally {
     ds.close();
     jest.useRealTimers();
@@ -537,7 +538,7 @@ it('continues on goodbye results from synchronizer', async () => {
   ds.close();
 });
 
-it('rejects start() when all synchronizers are exhausted without data', async () => {
+it('keeps start() pending when all synchronizers are parked without data', async () => {
   jest.useFakeTimers();
   const dataCallback = jest.fn();
   const statusManager = makeStatusManager();
@@ -560,9 +561,10 @@ it('rejects start() when all synchronizers are exhausted without data', async ()
 
   try {
     const start = ds.start();
-    start.catch(() => {});
+    const settled = jest.fn();
+    start.then(settled, settled);
     await jest.advanceTimersByTimeAsync(1000);
-    await expect(start).rejects.toThrow('All data sources exhausted');
+    expect(settled).not.toHaveBeenCalled();
   } finally {
     ds.close();
     jest.useRealTimers();
@@ -574,8 +576,8 @@ it('reports VALID when a synchronizer emits a valid status', async () => {
   const dataCallback = jest.fn();
   const statusManager = makeStatusManager();
 
-  // A valid status carries no payload; the following shutdown parks the
-  // source and the orchestrator exhausts without initialization data.
+  // A valid status carries no payload. The following shutdown parks the
+  // source, and initialization stays pending without initialization data.
   const sync = makeMockSynchronizer([valid(), shutdown()]);
   const slots: internal.SynchronizerSlot[] = [
     internal.createSynchronizerSlot({ create: () => sync }),
@@ -592,9 +594,10 @@ it('reports VALID when a synchronizer emits a valid status', async () => {
 
   try {
     const start = ds.start();
-    start.catch(() => {});
+    const settled = jest.fn();
+    start.then(settled, settled);
     await jest.advanceTimersByTimeAsync(1000);
-    await expect(start).rejects.toThrow('All data sources exhausted');
+    expect(settled).not.toHaveBeenCalled();
 
     expect(statusManager.requestStateUpdate).toHaveBeenCalledWith('VALID');
     expect(dataCallback).not.toHaveBeenCalled();
@@ -1166,12 +1169,13 @@ it('blocks a failed synchronizer shutdown and moves to the next source', async (
   const errorInfo = makeErrorInfo();
   const first = makeMockSynchronizer([shutdown(errorInfo, { fdv1Fallback: false }, 'normal')]);
   const second = makeMockSynchronizer([changeSet(payload, { fdv1Fallback: false })]);
+  const slots = [
+    internal.createSynchronizerSlot({ create: () => first }),
+    internal.createSynchronizerSlot({ create: () => second }),
+  ];
   const ds = createFDv2DataSource({
     initializerFactories: [],
-    synchronizerSlots: [
-      internal.createSynchronizerSlot({ create: () => first }),
-      internal.createSynchronizerSlot({ create: () => second }),
-    ],
+    synchronizerSlots: slots,
     dataCallback,
     statusManager,
     selectorGetter: noSelector,
@@ -1186,6 +1190,8 @@ it('blocks a failed synchronizer shutdown and moves to the next source', async (
     true,
   );
   expect(dataCallback).toHaveBeenCalledWith(payload);
+  expect(slots[0].parkCount ?? 0).toBe(0);
+  expect(slots[0].parkedUntil).toBeUndefined();
   ds.close();
 });
 
@@ -1877,22 +1883,40 @@ it('clears the condition timer when close settles the pending read', async () =>
 });
 
 it('parks a synchronizer whose direct read rejects before initialization', async () => {
+  jest.useFakeTimers();
   const statusManager = makeStatusManager();
   const sync: Synchronizer = {
     next: jest.fn().mockRejectedValue(new Error('read failed')),
     close: jest.fn(),
   };
+  const slots = [internal.createSynchronizerSlot({ create: () => sync })];
   const ds = createFDv2DataSource({
     initializerFactories: [],
-    synchronizerSlots: [internal.createSynchronizerSlot({ create: () => sync })],
+    synchronizerSlots: slots,
     dataCallback: jest.fn(),
     statusManager,
     selectorGetter: noSelector,
+    random: () => 0,
   });
 
-  await expect(ds.start()).rejects.toThrow('All data sources exhausted');
-  expect(statusManager.reportError).toHaveBeenCalledWith('UNKNOWN', 'read failed', undefined, true);
-  ds.close();
+  try {
+    const start = ds.start();
+    const settled = jest.fn();
+    start.then(settled, settled);
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(settled).not.toHaveBeenCalled();
+    expect(slots[0].parkCount).toBe(1);
+    expect(statusManager.reportError).toHaveBeenCalledWith(
+      'UNKNOWN',
+      'read failed',
+      undefined,
+      true,
+    );
+  } finally {
+    ds.close();
+    jest.useRealTimers();
+  }
 });
 
 it('parks a synchronizer whose direct read rejects after initialization', async () => {

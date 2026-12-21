@@ -378,7 +378,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     // Results, ticks, and failures flow through one queue. A pending next()
     // keeps its single subscription until it settles, so a tick arriving
     // first cannot drop or duplicate the read. The timer targets the next
-    // active condition deadline instead of polling on a fixed cadence.
+    // condition or unpark deadline instead of polling on a fixed cadence.
     const events = createAsyncQueue<SyncEvent>();
     let conditionTimer: ReturnType<typeof setTimeout> | undefined;
     const clearConditionTimer = () => {
@@ -389,11 +389,18 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     };
     const armConditionTimer = () => {
       clearConditionTimer();
-      const deadline = conditions.nextDeadlineMs(
+      const conditionDeadline = conditions.nextDeadlineMs(
         dataReceived,
         sourceManager.eligibleCount,
         sourceManager.hasMorePreferredEligible(),
       );
+      const unparkDeadline = sourceManager.earliestUnpark();
+      const deadline =
+        conditionDeadline === undefined
+          ? unparkDeadline
+          : unparkDeadline === undefined
+            ? conditionDeadline
+            : Math.min(conditionDeadline, unparkDeadline);
       if (deadline === undefined) {
         return;
       }
@@ -506,6 +513,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         conditions.inform(result, monotonicNow());
 
         let unexpected = false;
+        let terminal = false;
         let reported: 'VALID' | 'INTERRUPTED' | undefined;
 
         if (result.type === 'changeSet') {
@@ -540,7 +548,8 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
                 `Synchronizer shut down: ${failure.errorInfo?.message ?? 'unknown error'}`,
               );
               reportStatusError(failure, true);
-              unexpected = true;
+              unexpected = result.errorInfo ? result.failureClass === 'unexpected' : true;
+              terminal = true;
               reported = 'INTERRUPTED';
               break;
             }
@@ -566,8 +575,12 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           }
           if (wasFDv1) {
             scheduleFdv2Recovery(result);
-            if (unexpected) {
+            if (unexpected || terminal) {
+              // A normal terminal result also waits before FDv1 is selected
+              // again, so a sticky result cannot rebuild it at zero elapsed
+              // time.
               active = false;
+              failoverAfterPark = true;
             }
           } else {
             handleFdv1Fallback(result);
@@ -578,6 +591,10 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           // backoff instead of retiring it permanently.
           parkCurrentSynchronizer(result);
           failoverAfterPark = !wasFDv1;
+          active = false;
+        } else if (terminal) {
+          // A normal terminal result ends only this source instance. The
+          // source is not parked, so the next eligible source starts at once.
           active = false;
         }
 
@@ -660,6 +677,11 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         const earliestUnpark = sourceManager.earliestUnpark();
         const recoverySource = recoveryTimer.promise;
         if (earliestUnpark === undefined && recoverySource === undefined) {
+          if (!initialized) {
+            initReject?.(new Error('All data sources exhausted without receiving data.'));
+            initResolve = undefined;
+            initReject = undefined;
+          }
           return;
         }
 

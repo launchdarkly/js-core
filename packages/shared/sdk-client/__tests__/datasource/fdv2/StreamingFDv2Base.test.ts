@@ -134,7 +134,7 @@ it('produces a partial changeSet for incremental updates', async () => {
 it('produces a changeSet with type none for intent code none', async () => {
   const mockEventSource = createMockEventSource();
   const mockRequests = createMockRequests(mockEventSource);
-  const base = createBase(mockRequests, logger);
+  const base = createBase(mockRequests, logger, { selectorGetter: () => '(p:test:1)' });
   base.start();
 
   simulateEvent(mockEventSource, 'server-intent', {
@@ -147,6 +147,27 @@ it('produces a changeSet with type none for intent code none', async () => {
 
   expect(result.payload.type).toBe('none');
   expect(result.payload.updates).toHaveLength(0);
+
+  base.close();
+});
+
+it('interrupts on an up-to-date response when the request had no basis', async () => {
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+
+  simulateEvent(mockEventSource, 'server-intent', {
+    payloads: [{ intentCode: 'none', id: 'p1', target: 1, reason: 'up-to-date' }],
+  });
+
+  const result = await base.takeResult();
+  expect(result).toMatchObject({
+    type: 'status',
+    state: 'interrupted',
+    failureClass: 'normal',
+    errorInfo: { kind: 'INVALID_DATA' },
+  });
 
   base.close();
 });

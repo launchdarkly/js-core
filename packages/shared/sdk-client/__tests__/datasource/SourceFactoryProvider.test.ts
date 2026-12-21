@@ -249,6 +249,7 @@ it('creates a PollingSynchronizer factory for a polling synchronizer entry', () 
   slot!.factory.create(selectorGetter);
 
   expect(slot!.state).toBe('available');
+  expect(slot!.factory.operatingCadenceMs).toBe(ctx.polling.intervalSeconds * 1000);
   expect(mockCreatePollingSynchronizer).toHaveBeenCalledWith(
     ctx.requestor,
     ctx.logger,
@@ -360,6 +361,7 @@ it('uses per-entry pollInterval override for polling synchronizer', () => {
   const selectorGetter = () => undefined;
   slot!.factory.create(selectorGetter);
 
+  expect(slot!.factory.operatingCadenceMs).toBe(60000);
   expect(mockCreatePollingSynchronizer).toHaveBeenCalledWith(
     ctx.requestor,
     ctx.logger,

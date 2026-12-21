@@ -61,9 +61,17 @@ it('reports all-parked as interrupted and restarts at the earliest unpark', asyn
   });
 
   const start = ds.start();
-  start.catch(() => {});
+  let settled = false;
+  start.then(
+    () => {
+      settled = true;
+    },
+    () => {
+      settled = true;
+    },
+  );
   await jest.advanceTimersByTimeAsync(1000);
-  await expect(start).rejects.toThrow('All data sources exhausted');
+  expect(settled).toBe(false);
   expect(statusManager.requestStateUpdate).toHaveBeenCalledWith('INTERRUPTED');
   expect(logger.warn).toHaveBeenCalledWith(
     expect.stringContaining('All synchronizers are backing off'),
@@ -75,6 +83,45 @@ it('reports all-parked as interrupted and restarts at the earliest unpark', asyn
   now = 300000;
   await jest.advanceTimersByTimeAsync(1);
   expect(factory).toHaveBeenCalledTimes(2);
+  await expect(start).resolves.toBeUndefined();
+  ds.close();
+});
+
+it('recovers to the preferred source when its park expires during a quiet fallback', async () => {
+  let now = 0;
+  mockMonotonicNow.mockImplementation(() => now);
+  let primaryCreations = 0;
+  const primaryFactory = jest.fn(() => {
+    primaryCreations += 1;
+    return primaryCreations === 1
+      ? makeMockSynchronizer([shutdown(makeErrorInfo(), { fdv1Fallback: false }, 'unexpected')])
+      : makeMockSynchronizer([
+          changeSet(makePayload({ state: 'recovered' }), { fdv1Fallback: false }),
+        ]);
+  });
+  const fallback = makeMockSynchronizer([
+    changeSet(makePayload({ state: 'fallback' }), { fdv1Fallback: false }),
+  ]);
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [
+      createSynchronizerSlot({ name: 'primary', create: primaryFactory }),
+      createSynchronizerSlot({ name: 'fallback', create: () => fallback }),
+    ],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    random: () => 0,
+  });
+
+  const start = ds.start();
+  await jest.advanceTimersByTimeAsync(1000);
+  await expect(start).resolves.toBeUndefined();
+  expect(primaryCreations).toBe(1);
+
+  now = 300000;
+  await jest.advanceTimersByTimeAsync(300000);
+  expect(primaryCreations).toBe(2);
   ds.close();
 });
 

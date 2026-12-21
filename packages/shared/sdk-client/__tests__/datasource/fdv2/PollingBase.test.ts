@@ -70,6 +70,23 @@ describe('given a 304 Not Modified response', () => {
       expect(result.payload.updates).toEqual([]);
     }
   });
+
+  it('returns interrupted when the request had no basis', async () => {
+    const requestor = makeRequestor({
+      status: 304,
+      headers: makeHeaders(),
+      body: null,
+    });
+
+    const result = await poll(requestor, undefined, logger);
+
+    expect(result).toMatchObject({
+      type: 'status',
+      state: 'interrupted',
+      failureClass: 'normal',
+      errorInfo: { kind: 'INVALID_DATA' },
+    });
+  });
 });
 
 describe('given a network error', () => {
@@ -394,12 +411,37 @@ describe('given an intent with code none', () => {
       body,
     });
 
-    const result = await poll(requestor, undefined, logger);
+    const result = await poll(requestor, 'some-basis', logger);
 
     expect(result.type).toBe('changeSet');
     if (result.type === 'changeSet') {
       expect(result.payload.type).toBe('none');
     }
+  });
+
+  it('returns interrupted when the request had no basis', async () => {
+    const body = makeFDv2Body([
+      {
+        event: 'server-intent',
+        data: {
+          payloads: [{ id: 'test-payload', target: 1, intentCode: 'none', reason: 'up-to-date' }],
+        },
+      },
+    ]);
+    const requestor = makeRequestor({
+      status: 200,
+      headers: makeHeaders(),
+      body,
+    });
+
+    const result = await poll(requestor, undefined, logger);
+
+    expect(result).toMatchObject({
+      type: 'status',
+      state: 'interrupted',
+      failureClass: 'normal',
+      errorInfo: { kind: 'INVALID_DATA' },
+    });
   });
 });
 

@@ -104,10 +104,12 @@ export function createStreamingBase(config: {
   );
 
   const headers: { [key: string]: string | string[] } = { ...config.headers };
+  let connectionHasBasis = false;
 
   function buildStreamUri(): string {
     const params = [...config.parameters];
     const basis = config.selectorGetter?.();
+    connectionHasBasis = !!basis;
     if (basis) {
       params.push({ key: 'basis', value: encodeURIComponent(basis) });
     }
@@ -227,6 +229,21 @@ export function createStreamingBase(config: {
   function handleAction(action: internal.ProtocolAction, rawData?: unknown): void {
     switch (action.type) {
       case 'payload':
+        if (!connectionHasBasis && action.payload.type !== 'full') {
+          noteStreamFailure();
+          logConnectionResult(false);
+          putWithFallback((fallback) =>
+            interrupted(
+              errorInfoFromInvalidData('Received a delta or up-to-date response without a basis'),
+              fallback,
+              'normal',
+            ),
+          );
+          break;
+        }
+        if (action.payload.type === 'full') {
+          connectionHasBasis = true;
+        }
         noteStreamValid();
         logConnectionResult(true);
         putWithFallback((fallback) => changeSet(action.payload, undefined, fallback));

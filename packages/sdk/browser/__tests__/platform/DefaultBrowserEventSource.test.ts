@@ -129,21 +129,52 @@ describe('given a DefaultBrowserEventSource', () => {
     expect(FakeEventSource.instances).toHaveLength(2);
   });
 
-  it('uses the built-in backoff (not the strategy) for a statusless error even when a strategy is injected', () => {
+  it('uses the injected strategy and error filter for a statusless error', () => {
+    const errorFilter = jest.fn(() => true);
     const retryDelayStrategy = makeStrategy(5 * 60 * 1000);
-    makeEventSource({ retryDelayStrategy });
+    const es = makeEventSource({ errorFilter, retryDelayStrategy });
+
+    let retryingDelay: number | undefined;
+    es.onretrying = (e) => {
+      retryingDelay = e.delayMillis;
+    };
 
     const first = FakeEventSource.instances[0];
     first.onerror?.(new Event('error')); // no status
 
-    // The strategy is not advanced by a statusless error, so it must not be
-    // consulted for the delay (otherwise native would never back off).
-    expect(retryDelayStrategy.nextRetryDelay).not.toHaveBeenCalled();
+    expect(errorFilter).toHaveBeenCalledTimes(1);
+    expect(retryDelayStrategy.nextRetryDelay).toHaveBeenCalledTimes(1);
+    expect(retryingDelay).toBe(5 * 60 * 1000);
 
-    // It reconnects on the built-in backoff's sub-minute schedule, not the
-    // strategy's 5-minute delay.
-    jest.advanceTimersByTime(60 * 1000);
-    expect(FakeEventSource.instances.length).toBeGreaterThanOrEqual(2);
+    jest.advanceTimersByTime(5 * 60 * 1000 - 1000);
+    expect(FakeEventSource.instances).toHaveLength(1);
+    jest.advanceTimersByTime(2000);
+    expect(FakeEventSource.instances).toHaveLength(2);
+  });
+
+  it('stops on a statusless error when the injected error filter rejects it', () => {
+    const errorFilter = jest.fn(() => false);
+    const retryDelayStrategy = makeStrategy(5 * 60 * 1000);
+    makeEventSource({ errorFilter, retryDelayStrategy });
+
+    const first = FakeEventSource.instances[0];
+    first.onerror?.(new Event('error'));
+
+    expect(errorFilter).toHaveBeenCalledTimes(1);
+    expect(retryDelayStrategy.nextRetryDelay).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(10 * 60 * 1000);
+    expect(FakeEventSource.instances).toHaveLength(1);
+  });
+
+  it('does not reset the legacy backoff on open when a strategy is injected', () => {
+    const retryDelayStrategy = makeStrategy(1000);
+    const es = makeEventSource({ retryDelayStrategy });
+    // eslint-disable-next-line no-underscore-dangle
+    const success = jest.spyOn((es as any)._backoff, 'success');
+
+    FakeEventSource.instances[0].onopen?.();
+
+    expect(success).not.toHaveBeenCalled();
   });
 
   it('falls back to the built-in backoff when a status is present but no strategy was injected', () => {

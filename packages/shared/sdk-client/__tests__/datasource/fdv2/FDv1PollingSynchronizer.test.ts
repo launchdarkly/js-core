@@ -476,3 +476,32 @@ it('stamps a fallback directive from an error response onto the interruption', a
 
   synchronizer.close();
 });
+
+it('backs off exponentially on consecutive normal FDv1 failures', async () => {
+  const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+  const requestor: Requestor = {
+    requestPayload: jest.fn().mockRejectedValue(new LDRequestError('Server error', 503)),
+  };
+  const synchronizer = createFDv1PollingSynchronizer(requestor, 1000, logger);
+
+  try {
+    const first = synchronizer.next();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(await first).toMatchObject({ state: 'interrupted' });
+    expect(requestor.requestPayload).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(999);
+    expect(requestor.requestPayload).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(requestor.requestPayload).toHaveBeenCalledTimes(2);
+    expect(await synchronizer.next()).toMatchObject({ state: 'interrupted' });
+
+    await jest.advanceTimersByTimeAsync(1999);
+    expect(requestor.requestPayload).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(requestor.requestPayload).toHaveBeenCalledTimes(3);
+  } finally {
+    synchronizer.close();
+    random.mockRestore();
+  }
+});

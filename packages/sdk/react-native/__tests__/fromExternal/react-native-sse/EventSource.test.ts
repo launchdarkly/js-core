@@ -242,6 +242,29 @@ describe('EventSource', () => {
     expect(es.onretrying).toHaveBeenCalled();
   });
 
+  test('records one terminal failure when onreadystatechange and onerror both fire', () => {
+    (window.XMLHttpRequest as any).DONE = 4;
+    eventSource.close();
+
+    const retryAndHandleError = jest.fn(() => true);
+    const es = new EventSource<EventName>(uri, { logger, retryAndHandleError });
+    es.onretrying = jest.fn();
+
+    jest.runAllTimers();
+    mockXhr.status = 0;
+    mockXhr.readyState = 4;
+    mockXhr.responseText = '';
+    mockXhr.onreadystatechange();
+    mockXhr.onerror();
+
+    expect(retryAndHandleError).toHaveBeenCalledTimes(1);
+    expect(es.onretrying).toHaveBeenCalledTimes(1);
+
+    es.close();
+    jest.runAllTimers();
+    expect(mockXhr.open).toHaveBeenCalledTimes(1);
+  });
+
   test('passes response headers to the open event and error filter', () => {
     (window.XMLHttpRequest as any).DONE = 4;
 

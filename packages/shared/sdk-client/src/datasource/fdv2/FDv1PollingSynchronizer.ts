@@ -2,11 +2,11 @@ import {
   classifyHttpStatus,
   classifyTransportFailure,
   createAfterConsecutiveSuccesses,
+  createRetryState,
   httpErrorMessage,
   HttpErrorResponse,
   internal,
   LDLogger,
-  MAX_SERVER_DIRECTED_DELAY_MS,
   readServerDirectedDelayMs,
 } from '@launchdarkly/js-sdk-common';
 
@@ -48,8 +48,8 @@ function flagsToPayload(flags: Flags): internal.Payload {
  * The synchronizer sets `retryReset` after two consecutive successful polls.
  * It emits the reset signal only once, until the next failure.
  *
- * The synchronizer parks after an unexpected failure. A parked synchronizer
- * stops scheduling new polls.
+ * The synchronizer stops after an unexpected failure. It does not schedule
+ * new polls after that failure.
  *
  * `close()` stops polling. The next `next()` call returns a shutdown result.
  *
@@ -64,7 +64,14 @@ export function createFDv1PollingSynchronizer(
   logger?: LDLogger,
 ): Synchronizer {
   const resultQueue = createAsyncQueue<FDv2SourceResult>();
-  const resetPolicy = createAfterConsecutiveSuccesses(2);
+  const retryState = createRetryState({
+    normalInitialDelayMs: 1000,
+    normalCeilingMs: 30 * 1000,
+    extendedInitialDelayMs: 5 * 60 * 1000,
+    extendedCeilingMs: 60 * 60 * 1000,
+    resetPolicy: createAfterConsecutiveSuccesses(2),
+    operatingCadenceMs: pollIntervalMs,
+  });
   let resetEmitted = false;
   let shutdownResolve: ((result: FDv2SourceResult) => void) | undefined;
   const shutdownPromise = new Promise<FDv2SourceResult>((resolve) => {
@@ -76,31 +83,25 @@ export function createFDv1PollingSynchronizer(
 
   function withRetryReset(result: FDv2SourceResult): FDv2SourceResult {
     if (result.type !== 'changeSet' && result.state !== 'valid') {
-      resetPolicy.noteFailure();
       resetEmitted = false;
       return result;
     }
-    resetPolicy.noteHealthy();
-    const retryReset = result.retryReset || (resetPolicy.isSatisfied() && !resetEmitted);
+    const retryReset = result.retryReset || (retryState.resetSatisfied && !resetEmitted);
     if (retryReset) {
       resetEmitted = true;
     }
     return { ...result, retryReset };
   }
 
-  function scheduleNextPoll(startTime: number, serverDirectedDelay?: number): void {
+  function scheduleNextPoll(startTime: number, failed: boolean): void {
     if (stopped) {
       return;
     }
     const elapsed = Date.now() - startTime;
     const cadenceDelay = Math.min(Math.max(pollIntervalMs - elapsed, 0), pollIntervalMs);
-    const directedDelay =
-      serverDirectedDelay === undefined
-        ? 0
-        : Math.min(serverDirectedDelay, MAX_SERVER_DIRECTED_DELAY_MS);
     // The timer callback enters the same sequential polling loop.
     // eslint-disable-next-line @typescript-eslint/no-use-before-define
-    timeoutHandle = setTimeout(doPoll, Math.max(cadenceDelay, directedDelay));
+    timeoutHandle = setTimeout(doPoll, failed ? retryState.nextDelay : cadenceDelay);
   }
 
   async function fetchPoll(): Promise<{
@@ -130,9 +131,12 @@ export function createFDv1PollingSynchronizer(
       const directive = internal.readFallbackDirective(headers);
       try {
         const flags: Flags = JSON.parse(body);
+        retryState.recordSuccess();
         resultQueue.put(withRetryReset(changeSet(flagsToPayload(flags), undefined, directive)));
+        scheduleNextPoll(startTime, false);
       } catch {
         logger?.error('FDv1 polling received malformed data');
+        retryState.recordFailure('normal');
         resultQueue.put(
           withRetryReset(
             interrupted(
@@ -141,8 +145,8 @@ export function createFDv1PollingSynchronizer(
             ),
           ),
         );
+        scheduleNextPoll(startTime, true);
       }
-      scheduleNextPoll(startTime);
     } catch (err) {
       if (stopped) {
         return;
@@ -162,6 +166,11 @@ export function createFDv1PollingSynchronizer(
         ? errorInfoFromHttpError(requestError.status)
         : errorInfoFromNetworkError(requestError.message);
 
+      if (serverDirectedDelay !== undefined) {
+        retryState.applyServerDirectedRetry(serverDirectedDelay);
+      }
+      retryState.recordFailure(failureClass);
+
       if (failureClass === 'unexpected') {
         logger?.error(httpErrorMessage(err as HttpErrorResponse, 'FDv1 polling request'));
         stopped = true;
@@ -176,7 +185,7 @@ export function createFDv1PollingSynchronizer(
       resultQueue.put(
         withRetryReset(interrupted(errorInfo, directive, 'normal', false, serverDirectedDelay)),
       );
-      scheduleNextPoll(startTime, serverDirectedDelay);
+      scheduleNextPoll(startTime, true);
     }
   }
 

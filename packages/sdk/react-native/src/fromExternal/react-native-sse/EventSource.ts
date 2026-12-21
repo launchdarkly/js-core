@@ -97,6 +97,7 @@ export default class EventSource<E extends string = never> {
   private _logger?: any;
   private _urlBuilder?: () => string;
   private _retryDelayStrategy?: EventSourceRetryDelayStrategy;
+  private _terminalFailureHandled = false;
 
   // Whether at least one event has been received on the current connection.
   // Used to anchor the retry strategy's healthy-reset on first data.
@@ -132,8 +133,20 @@ export default class EventSource<E extends string = never> {
     return delay;
   }
 
+  private _markTerminalFailure(): boolean {
+    if (this._terminalFailureHandled) {
+      return false;
+    }
+    this._terminalFailureHandled = true;
+    return true;
+  }
+
   private _tryConnect(initialConnection: boolean = false) {
-    let delay = initialConnection ? 0 : this._getNextRetryDelay();
+    if (this._status === this.CLOSED) {
+      return;
+    }
+    clearTimeout(this._connectTimer);
+    const delay = initialConnection ? 0 : this._getNextRetryDelay();
     if (initialConnection) {
       this._logger?.debug(`[EventSource] opening new connection.`);
     } else {
@@ -142,6 +155,10 @@ export default class EventSource<E extends string = never> {
     }
 
     this._connectTimer = setTimeout(() => {
+      this._connectTimer = undefined;
+      if (this._status === this.CLOSED) {
+        return;
+      }
       if (!initialConnection) {
         this.close();
       }
@@ -153,6 +170,7 @@ export default class EventSource<E extends string = never> {
   private _open() {
     try {
       this._lastIndexProcessed = 0;
+      this._terminalFailureHandled = false;
       this._status = this.CONNECTING;
       // Re-arm so the retry strategy's healthy-reset is measured per connection.
       this._firstEventAnchored = false;
@@ -241,6 +259,9 @@ export default class EventSource<E extends string = never> {
 
           if (this._xhr.readyState === XMLHttpRequest.DONE) {
             this._logger?.debug('[EventSource][onreadystatechange][DONE] Operation done.');
+            if (!this._markTerminalFailure()) {
+              return;
+            }
 
             // A clean server close (2xx, stream ended) is still a connection
             // failure that must be recorded before reconnecting. Route it through
@@ -274,6 +295,9 @@ export default class EventSource<E extends string = never> {
 
           if (this._xhr.readyState === XMLHttpRequest.DONE) {
             this._logger?.debug('[EventSource][onreadystatechange][ERROR] Response status error.');
+            if (!this._markTerminalFailure()) {
+              return;
+            }
 
             if (!this._retryAndHandleError) {
               // by default just try and reconnect if there's an error.
@@ -296,7 +320,7 @@ export default class EventSource<E extends string = never> {
       };
 
       this._xhr.onerror = () => {
-        if (this._status === this.CLOSED) {
+        if (this._status === this.CLOSED || !this._markTerminalFailure()) {
           return;
         }
 
