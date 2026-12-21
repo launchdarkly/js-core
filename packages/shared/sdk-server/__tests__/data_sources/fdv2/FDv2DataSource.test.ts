@@ -1565,6 +1565,47 @@ it('does not park a normal failure that carries a fallback directive', async () 
   }
 });
 
+it('does not repeat a sticky normal terminal FDv1 directive or move its recovery deadline', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 1000 };
+    const terminal = shutdown(errorInfoFromUnknown('terminal'), directive, 'normal');
+    const primaryCreate = jest.fn(() => onceThenPending(changeSet(payload, undefined, directive)));
+    let reads = 0;
+    const fdv1Create = jest.fn(() => ({
+      next: jest.fn(() => {
+        reads += 1;
+        if (reads <= 20) {
+          jest.setSystemTime(reads * 100);
+          return Promise.resolve(terminal);
+        }
+        return new Promise<FDv2SourceResult>(() => undefined);
+      }),
+      close: jest.fn(),
+    }));
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [{ name: 'primary', create: primaryCreate }],
+      fdv1FallbackSynchronizer: { name: 'fdv1', create: fdv1Create },
+      conditions: { recoveryTimeoutMs: 0 },
+      now: () => Date.now(),
+      random: () => 0,
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(reads).toBe(1);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(primaryCreate).toHaveBeenCalledTimes(2);
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it('keeps a normal interruption on the same synchronizer', async () => {
   let resolveRead: ((r: FDv2SourceResult) => void) | undefined;
   const next = jest

@@ -795,15 +795,15 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             result.type === 'status' &&
             (result.failureClass === 'unexpected' ||
               (result.state === 'shutdown' && !result.fdv1Fallback));
-          // A terminal result always ends this source instance, whatever its
+          // A shutdown result always ends this source instance, whatever its
           // failure class. The error callback contract includes it.
-          const terminal = result.type === 'status' && result.state === 'shutdown';
+          const isShutdownResult = result.type === 'status' && result.state === 'shutdown';
           const serverDirectedDelay =
             result.type === 'status' ? result.serverDirectedDelay : undefined;
           const errorInfo = status?.errorInfo;
 
           if (
-            (unexpected || terminal) &&
+            (unexpected || isShutdownResult) &&
             errorInfo !== undefined &&
             (!result.fdv1Fallback || manager.hasFDv1Fallback)
           ) {
@@ -827,6 +827,12 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
               if (unexpected) {
                 active = false;
                 failoverAfterPark = true;
+              } else if (isShutdownResult) {
+                // A shutdown FDv1 result must not be read again. Block the
+                // closed slot so recovery waits for the existing deadline
+                // instead of reconstructing FDv1 from a sticky result.
+                manager.blockCurrentSynchronizer();
+                active = false;
               }
             } else {
               // Close the synchronizer before the manager updates the source
