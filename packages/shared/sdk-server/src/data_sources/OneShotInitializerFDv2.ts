@@ -13,6 +13,8 @@ import {
 import { Flag } from '../evaluation/data/Flag';
 import { Segment } from '../evaluation/data/Segment';
 import { processFlag, processSegment } from '../store/serialization';
+import { processProtocolEvent } from './fdv2/ProtocolEvents';
+import type { ProtocolEventResult } from './fdv2/ProtocolEvents';
 import { resolveRequestorResponse } from './fdv2/RequestorResponse';
 import { asError, errorFallback, failureClassOf, normalizedFallback } from './fdv2/SourceHelpers';
 import Requestor from './Requestor';
@@ -174,7 +176,7 @@ export default class OneShotInitializerFDv2 implements internal.Initializer {
 
         const initMetadata = internal.initMetadataFromHeaders(headers);
 
-        const payloadProcessor = internal.createPayloadProcessor(
+        const protocolHandler = internal.createProtocolHandler(
           {
             flag: (flag: Flag) => {
               processFlag(flag);
@@ -188,19 +190,47 @@ export default class OneShotInitializerFDv2 implements internal.Initializer {
           this._logger,
         );
 
-        let outcome: internal.PayloadEventResult = { type: 'none' };
+        let outcome: ProtocolEventResult = 'none';
+        let payload: internal.Payload | undefined;
+        let protocolError: LDPollingError | undefined;
+        const currentOutcome = (): ProtocolEventResult => outcome;
+        const currentPayload = (): internal.Payload | undefined => payload;
+        const currentError = (): LDPollingError | undefined => protocolError;
         try {
           const parsed = JSON.parse(body) as internal.FDv2EventsCollection;
           // A result-producing event ends processing. Later events, including
           // errors, are ignored. A goodbye does not terminate a one-shot
           // initializer. A goodbye-carried directive applies to Synchronizers only.
           for (const event of parsed.events) {
-            outcome = payloadProcessor.processEvent(event);
-            if (
-              outcome.type === 'payload' ||
-              outcome.type === 'error' ||
-              outcome.type === 'serverError'
-            ) {
+            outcome = processProtocolEvent(
+              protocolHandler,
+              event,
+              {
+                onPayload: (resultPayload) => {
+                  payload = resultPayload;
+                },
+                onError: (errorKind, message) => {
+                  protocolError = new LDPollingError(
+                    errorKind,
+                    message,
+                    undefined,
+                    true,
+                    serverDirectedDelay,
+                  );
+                },
+                onServerError: (_id, reason) => {
+                  protocolError = new LDPollingError(
+                    DataSourceErrorKind.Unknown,
+                    reason,
+                    undefined,
+                    true,
+                    serverDirectedDelay,
+                  );
+                },
+              },
+              this._logger,
+            );
+            if (outcome === 'payload' || outcome === 'error' || outcome === 'serverError') {
               break;
             }
           }
@@ -227,7 +257,8 @@ export default class OneShotInitializerFDv2 implements internal.Initializer {
           return;
         }
 
-        if (outcome.type === 'error' || outcome.type === 'serverError') {
+        const finalOutcome: ProtocolEventResult = currentOutcome();
+        if (finalOutcome === 'error' || finalOutcome === 'serverError') {
           // If a per-event error fires while the fallback directive is in flight, route it
           // through the LDFlagDeliveryFallbackError path so the orchestrator still engages
           // FDv1. An ordinary LDPollingError reports a plain interruption, so the
@@ -236,32 +267,28 @@ export default class OneShotInitializerFDv2 implements internal.Initializer {
             emitFallback();
             return;
           }
-          this._interruptedWith(
-            outcome.type === 'error'
-              ? new LDPollingError(
-                  outcome.errorKind,
-                  outcome.message,
-                  undefined,
-                  true,
-                  serverDirectedDelay,
-                )
-              : new LDPollingError(
-                  DataSourceErrorKind.Unknown,
-                  outcome.reason,
-                  undefined,
-                  true,
-                  serverDirectedDelay,
-                ),
-          );
+          const protocolErrorResult = currentError();
+          if (protocolErrorResult) {
+            this._interruptedWith(protocolErrorResult);
+          } else {
+            this._settleWith(
+              interrupted(
+                errorInfoFromInvalidData('The initializer returned no data.'),
+                NO_FALLBACK,
+                'normal',
+              ),
+            );
+          }
           return;
         }
 
-        if (outcome.type === 'payload') {
+        const confirmedPayload = currentPayload();
+        if (finalOutcome === 'payload' && confirmedPayload) {
           const fallback = normalizedFallback(fallbackToFDv1, fallbackDirective.fdv1FallbackTtlMs);
           if (fallback.fdv1Fallback) {
             this._logger?.warn(`Response header indicates to fallback to FDv1`);
           }
-          this._settleWith(changeSet(outcome.payload, initMetadata, fallback));
+          this._settleWith(changeSet(confirmedPayload, initMetadata, fallback));
           return;
         }
 

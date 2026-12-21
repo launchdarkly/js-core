@@ -12,6 +12,7 @@ import { FileSystemDataSourceConfiguration } from '../api';
 import { Flag } from '../evaluation/data/Flag';
 import { Segment } from '../evaluation/data/Segment';
 import { processFlag, processSegment } from '../store/serialization';
+import { fdv1FullTransferEvents, processProtocolEvents } from './fdv2/ProtocolEvents';
 import { asError, errorFallback, failureClassOf } from './fdv2/SourceHelpers';
 import {
   FileDataPolicy,
@@ -141,7 +142,7 @@ export default class FileDataInitializerFDv2 implements internal.Initializer {
   private _performLoad(): void {
     const initMetadata = internal.initMetadataFromHeaders(undefined);
 
-    const payloadProcessor = internal.createPayloadProcessor(
+    const protocolHandler = internal.createProtocolHandler(
       {
         flag: (flag: Flag) => {
           processFlag(flag);
@@ -155,22 +156,28 @@ export default class FileDataInitializerFDv2 implements internal.Initializer {
       this._logger,
     );
 
-    const adaptor = internal.FDv1PayloadAdaptor(payloadProcessor);
-
     const apply = (result: ReloadResult) => {
-      const outcome = adaptor.processFullTransfer({
-        segments: byKey(result.segments),
-        flags: byKey(result.flags),
-      });
+      let producedPayload = false;
+      processProtocolEvents(
+        protocolHandler,
+        fdv1FullTransferEvents({
+          segments: byKey(result.segments),
+          flags: byKey(result.flags),
+        }),
+        {
+          onPayload: (payload) => {
+            producedPayload = true;
+            // File data has no payload selector, so it never establishes a basis.
+            this._settleWith(changeSet(payload, initMetadata, NO_FALLBACK));
+          },
+          onError: (errorKind, message) => {
+            this._interruptedWith(new LDPollingError(errorKind, message));
+          },
+        },
+        this._logger,
+      );
 
-      if (outcome.type === 'payload') {
-        // File data has no payload selector, so it never establishes a basis.
-        this._settleWith(changeSet(outcome.payload, initMetadata, NO_FALLBACK));
-      } else if (outcome.type === 'error') {
-        this._interruptedWith(new LDPollingError(outcome.errorKind, outcome.message));
-      } else if (outcome.type === 'serverError') {
-        this._interruptedWith(new LDPollingError(DataSourceErrorKind.Unknown, outcome.reason));
-      } else {
+      if (!producedPayload) {
         this._settleWith(
           interrupted(
             errorInfoFromInvalidData('The initializer returned no data.'),

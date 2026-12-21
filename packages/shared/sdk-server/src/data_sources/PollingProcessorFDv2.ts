@@ -20,6 +20,11 @@ import {
 import { Flag } from '../evaluation/data/Flag';
 import { Segment } from '../evaluation/data/Segment';
 import { FlagsAndSegments, processFlag, processSegment } from '../store/serialization';
+import {
+  fdv1FullTransferEvents,
+  processProtocolEvent,
+  processProtocolEvents,
+} from './fdv2/ProtocolEvents';
 import { resolveRequestorResponse } from './fdv2/RequestorResponse';
 import {
   asError,
@@ -80,17 +85,12 @@ function fallbackTtlOf(error: unknown): number | undefined {
   }
 }
 
-// helper function to transform FDv1 response data into events the PayloadProcessor can parse
-function processFDv1FlagsAndSegments(
-  payloadProcessor: internal.PayloadProcessor,
-  data: FlagsAndSegments,
-): internal.PayloadEventResult {
-  const adaptor = internal.FDv1PayloadAdaptor(payloadProcessor);
-
-  // FDv1 has no payload selector. An empty selector keeps a later FDv2 recovery
-  // from resuming against a basis the FDv2 service never issued.
-  return adaptor.processFullTransfer(data);
-}
+type PollingOutcome =
+  | { type: 'none' }
+  | { type: 'payload'; payload: internal.Payload }
+  | { type: 'error'; errorKind: DataSourceErrorKind; message: string }
+  | { type: 'serverError'; reason: string }
+  | { type: 'goodbye'; reason: string; fallback: internal.FallbackDirective };
 
 /**
  * Polls for FDv2 data and produces orchestrator results through `next()`.
@@ -390,7 +390,7 @@ export default class PollingProcessorFDv2 implements internal.Synchronizer {
 
         if (body) {
           const bufferDirectivePayloads = fallbackToFDv1 && !this._processResponseAsFDv1;
-          const payloadProcessor = internal.createPayloadProcessor(
+          const protocolHandler = internal.createProtocolHandler(
             {
               flag: (flag: Flag) => {
                 processFlag(flag);
@@ -404,20 +404,45 @@ export default class PollingProcessorFDv2 implements internal.Synchronizer {
             this._logger,
           );
 
-          let outcome: internal.PayloadEventResult = { type: 'none' };
+          let outcome: PollingOutcome = { type: 'none' };
           let parseFailed = false;
+          const protocolEventHandlers = {
+            onPayload: (payload: internal.Payload) => {
+              outcome = { type: 'payload', payload };
+            },
+            onGoodbye: (reason: string, fallback: internal.FallbackDirective) => {
+              outcome = { type: 'goodbye', reason, fallback };
+            },
+            onServerError: (_id: string | undefined, reason: string) => {
+              outcome = { type: 'serverError', reason };
+            },
+            onError: (errorKind: DataSourceErrorKind, message: string) => {
+              outcome = { type: 'error', errorKind, message };
+            },
+          };
+          const currentOutcome = (): PollingOutcome => outcome;
           try {
             if (!this._processResponseAsFDv1) {
               const parsed = JSON.parse(body) as internal.FDv2EventsCollection;
               for (const event of parsed.events) {
-                outcome = payloadProcessor.processEvent(event);
-                if (outcome.type !== 'none') {
+                const result = processProtocolEvent(
+                  protocolHandler,
+                  event,
+                  protocolEventHandlers,
+                  this._logger,
+                );
+                if (result !== 'none') {
                   break;
                 }
               }
             } else {
               const parsed = JSON.parse(body) as FlagsAndSegments;
-              outcome = processFDv1FlagsAndSegments(payloadProcessor, parsed);
+              processProtocolEvents(
+                protocolHandler,
+                fdv1FullTransferEvents(parsed),
+                protocolEventHandlers,
+                this._logger,
+              );
             }
           } catch (parseError) {
             parseFailed = true;
@@ -439,8 +464,9 @@ export default class PollingProcessorFDv2 implements internal.Synchronizer {
           }
 
           if (!parseFailed) {
-            if (outcome.type === 'payload') {
-              const payload = outcome.payload;
+            const finalOutcome: PollingOutcome = currentOutcome();
+            if (finalOutcome.type === 'payload') {
+              const payload = finalOutcome.payload;
               if (payload.type === 'full') {
                 hasBasis = !!payload.state;
               }
@@ -505,7 +531,7 @@ export default class PollingProcessorFDv2 implements internal.Synchronizer {
                   this._acceptedSelectorlessResponse = true;
                 }
               }
-            } else if (outcome.type === 'error' || outcome.type === 'serverError') {
+            } else if (finalOutcome.type === 'error' || finalOutcome.type === 'serverError') {
               if (bufferDirectivePayloads) {
                 emitFallback();
                 return;
@@ -513,27 +539,27 @@ export default class PollingProcessorFDv2 implements internal.Synchronizer {
               this._invalidateCache();
               recordPollFailure();
               this._emitInterrupted(
-                outcome.type === 'error'
-                  ? bodyFailure(outcome.errorKind, outcome.message)
+                finalOutcome.type === 'error'
+                  ? bodyFailure(finalOutcome.errorKind, finalOutcome.message)
                   : new LDPollingError(
                       DataSourceErrorKind.Unknown,
-                      outcome.reason,
+                      finalOutcome.reason,
                       undefined,
                       true,
                       serverDirectedDelay,
                     ),
               );
-            } else if (outcome.type === 'goodbye') {
+            } else if (finalOutcome.type === 'goodbye') {
               if (bufferDirectivePayloads) {
                 emitFallback();
                 return;
               }
-              const fallbackGoodbye = outcome.fallback.fdv1Fallback && !this._processResponseAsFDv1;
+              const fallbackGoodbye = finalOutcome.fallback.fdv1Fallback && !this._processResponseAsFDv1;
               this._invalidateCache();
               if (!fallbackGoodbye) {
                 recordPollFailure();
               }
-              this._emitGoodbye(outcome.reason, outcome.fallback);
+              this._emitGoodbye(finalOutcome.reason, finalOutcome.fallback);
               if (fallbackGoodbye) {
                 // A fallback goodbye is the first result. Do not apply payloads
                 // that follow it or schedule another poll.

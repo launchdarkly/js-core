@@ -16,7 +16,6 @@ import {
   resolveFallbackTtlMs,
 } from './fallbackDirective';
 import type { FallbackDirective } from './fallbackDirective';
-import { fdv1PayloadAdaptor as FDv1PayloadAdaptor } from './FDv1PayloadAdaptor';
 import { createFDv2RecoveryTimer } from './FDv2RecoveryTimer';
 import type { FDv2RecoveryTimer } from './FDv2RecoveryTimer';
 import {
@@ -43,9 +42,6 @@ import type {
   StatusResult,
 } from './FDv2SourceResult';
 import type { Initializer, InitializerFactory } from './Initializer';
-import { createPayloadProcessor } from './payloadProcessor';
-import type { PayloadEventResult, PayloadProcessor } from './payloadProcessor';
-import { createPayloadStreamReader } from './payloadStreamReader';
 import type { FDv2Event, FDv2EventsCollection } from './proto';
 import { createProtocolHandler } from './protocolHandler';
 import type {
@@ -77,8 +73,6 @@ export {
   createCancelableDelay,
   createConditionTracker,
   createFDv2RecoveryTimer,
-  createPayloadProcessor,
-  createPayloadStreamReader,
   createProtocolHandler,
   createSourceManager,
   createSynchronizerSlot,
@@ -91,7 +85,6 @@ export {
   errorInfoFromNetworkError,
   errorInfoFromUnknown,
   FALLBACK_TIMEOUT_MS,
-  FDv1PayloadAdaptor,
   goodbye,
   hasPayloadData,
   INIT_FALLBACK_TIMEOUT_MS,
@@ -128,8 +121,6 @@ export type {
   InitializerFactory,
   ObjProcessors,
   Payload,
-  PayloadEventResult,
-  PayloadProcessor,
   PayloadType,
   ProtocolAction,
   ProtocolErrorKind,
