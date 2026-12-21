@@ -46,19 +46,20 @@ export class LangChainRunnerFactory extends AIProvider {
    * Uses LangChain's `createAgent` to build a compiled agent graph that
    * handles the tool-calling loop internally. Tool definitions are sourced
    * from `config.model.parameters.tools` and the root `config.tools` map, and
-   * matched against the supplied `tools` registry.
+   * matched against the supplied `tools` registry. When a tool name appears in
+   * both, the root map definition is used.
    */
   async createAgent(config: LDAIAgentConfig, tools?: ToolRegistry): Promise<LangChainAgentRunner> {
     const parameters = { ...(config.model?.parameters || {}) };
-    const toolDefinitions = [...((parameters.tools as any[] | undefined) ?? [])];
+    const parameterTools = (parameters.tools as any[] | undefined) ?? [];
     delete parameters.tools;
 
-    const parameterToolNames = new Set(toolDefinitions.map((td) => td?.name ?? td?.function?.name));
-    Object.entries(config.tools ?? {}).forEach(([name, definition]) => {
-      if (!parameterToolNames.has(name)) {
-        toolDefinitions.push({ ...definition, name });
-      }
-    });
+    const rootTools = config.tools ?? {};
+    const rootToolNames = new Set(Object.keys(rootTools));
+    const toolDefinitions = [
+      ...parameterTools.filter((td) => !rootToolNames.has(td?.name ?? td?.function?.name)),
+      ...Object.entries(rootTools).map(([name, definition]) => ({ ...definition, name })),
+    ];
 
     const configForModel: LDAIConfig = {
       ...config,

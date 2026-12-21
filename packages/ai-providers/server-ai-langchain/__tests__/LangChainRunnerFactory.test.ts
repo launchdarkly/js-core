@@ -106,20 +106,43 @@ describe('LangChainRunnerFactory', () => {
     expect(passed.map((t) => [t.name, t.description])).toEqual([['lookup', 'looks up a value']]);
   });
 
-  it('does not duplicate a tool listed in both parameters.tools and the root tools map', async () => {
+  it('uses the root definition when a tool is in both parameters.tools and the root tools map', async () => {
     const config: LDAIAgentConfig = {
       key: 'agent',
       enabled: true,
       provider: { name: 'openai' },
-      model: { name: 'gpt-4o', parameters: { tools: [{ name: 'lookup' }] } },
-      tools: { lookup: { name: 'lookup' }, search: { name: 'search' } },
+      model: {
+        name: 'gpt-4o',
+        parameters: {
+          tools: [
+            { name: 'lookup', description: 'lookup from parameters' },
+            {
+              type: 'function',
+              function: { name: 'search', description: 'search from parameters' },
+            },
+            { name: 'fetch', description: 'fetch from parameters' },
+          ],
+        },
+      },
+      tools: {
+        lookup: { name: 'lookup', description: 'lookup from root' },
+        search: { name: 'search', description: 'search from root' },
+      },
       createTracker: jest.fn(),
     };
 
-    await factory.createAgent(config, { lookup: () => 'ok', search: () => 'ok' });
+    await factory.createAgent(config, {
+      lookup: () => 'ok',
+      search: () => 'ok',
+      fetch: () => 'ok',
+    });
 
     const passed = mockCreateAgent.mock.calls[0][0].tools as any[];
-    expect(passed.map((t) => t.name)).toEqual(['lookup', 'search']);
+    expect(passed.map((t) => [t.name, t.description])).toEqual([
+      ['fetch', 'fetch from parameters'],
+      ['lookup', 'lookup from root'],
+      ['search', 'search from root'],
+    ]);
   });
 
   it('passes undefined tools to createAgent when no tool definitions exist', async () => {
