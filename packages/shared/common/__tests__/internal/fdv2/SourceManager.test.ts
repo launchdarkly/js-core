@@ -614,6 +614,10 @@ it('does not floor the park delay at the configured initial reconnect delay', ()
 it('waits for the earliest unpark and reports the unparked source', () => {
   let nowMs = 0;
   const info = jest.fn();
+  const slowerFallback = {
+    ...synchronizerFactory('fallback'),
+    operatingCadenceMs: 600000,
+  };
   const manager = createSourceManager(
     [],
     [
