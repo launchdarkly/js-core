@@ -1,4 +1,5 @@
 import type { LDLogger } from '../../api';
+import { monotonicNow } from '../../utils/time';
 import type { Initializer, InitializerFactory } from './Initializer';
 import { failoverDelayMs, parkDelayMs } from './Retry';
 import { MAX_SERVER_DIRECTED_DELAY_MS } from './serverDirectedDelay';
@@ -51,7 +52,7 @@ export function createSourceManager(
   selectorGetter: () => string | undefined,
   options: SourceManagerOptions = {},
 ): SourceManager {
-  const now = options.now ?? Date.now;
+  const now = options.now ?? monotonicNow;
   const random = options.random ?? Math.random;
   const logger = options.logger;
   const slots: SynchronizerSlot[] = [...synchronizerSlots];
