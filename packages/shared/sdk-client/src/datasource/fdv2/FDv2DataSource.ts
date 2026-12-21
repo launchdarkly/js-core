@@ -1,6 +1,7 @@
 import {
   internal,
   LDLogger,
+  MAX_TIMER_DELAY_MS,
   monotonicNow,
   type ChangeSetResult,
   type FDv2SourceResult,
@@ -12,7 +13,6 @@ import { DataSourceStatusManager } from '../DataSourceStatusManager';
 const {
   DEFAULT_FDV1_FALLBACK_TTL_MS,
   FALLBACK_TIMEOUT_MS,
-  MAX_TIMER_DELAY_MS,
   NO_FALLBACK,
   RECOVERY_TIMEOUT_MS,
   createAsyncQueue,
