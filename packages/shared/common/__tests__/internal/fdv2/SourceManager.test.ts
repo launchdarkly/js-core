@@ -593,6 +593,24 @@ it('escalates from the operating cadence on later parks', () => {
   manager.close();
 });
 
+it('floors the extended base at the configured normal initial delay', () => {
+  const factory = {
+    ...synchronizerFactory('primary'),
+    normalInitialDelayMs: 600000,
+  };
+  const manager = createSourceManager(
+    [],
+    [{ factory, isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => 0, random: () => 0.5 },
+  );
+  manager.getNextSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer()).toBe(450000);
+  expect(manager.parkCurrentSynchronizer()).toBe(900000);
+  manager.close();
+});
+
 it('waits for the earliest unpark and reports the unparked source', () => {
   let nowMs = 0;
   const info = jest.fn();

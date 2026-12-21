@@ -1384,7 +1384,7 @@ it('does not cap a longer recovery timeout at one hour', async () => {
   }
 });
 
-it('starts the next source at once after a normal terminal result', async () => {
+it('starts the next source after the failover delay for a normal terminal result', async () => {
   jest.useFakeTimers();
   jest.setSystemTime(0);
   try {
@@ -1404,10 +1404,128 @@ it('starts the next source at once after a normal terminal result', async () => 
     });
 
     const running = source.start(jest.fn(), jest.fn(), () => undefined);
-    await jest.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(999);
+    expect(fallbackCreate).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
 
     expect(primaryCreate).toHaveBeenCalledTimes(1);
     expect(fallbackCreate).toHaveBeenCalledTimes(1);
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('does not immediately rebuild a single source after a normal terminal result', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const primaryCreate = jest.fn(() =>
+      onceThenPending(shutdown(errorInfoFromUnknown('closed'), noFallback, 'normal')),
+    );
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [{ name: 'primary', create: primaryCreate }],
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(primaryCreate).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(primaryCreate).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(299000);
+
+    expect(primaryCreate).toHaveBeenCalledTimes(2);
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('selects the next eligible source after parking a normal terminal result', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const primaryCreate = jest.fn(() =>
+      onceThenPending(
+        interrupted(errorInfoFromUnknown('primary failed'), noFallback, 'unexpected'),
+      ),
+    );
+    let resolveTerminal: ((result: FDv2SourceResult) => void) | undefined;
+    const secondaryCreate = jest.fn(() => ({
+      next: jest
+        .fn()
+        .mockResolvedValueOnce(changeSet(payload, undefined, noFallback))
+        .mockReturnValueOnce(
+          new Promise<FDv2SourceResult>((resolve) => {
+            resolveTerminal = resolve;
+          }),
+        ),
+      close: jest.fn(),
+    }));
+    const tertiaryCreate = jest.fn(() => pendingSynchronizer('tertiary').create(() => undefined));
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [
+        { name: 'primary', create: primaryCreate },
+        { name: 'secondary', create: secondaryCreate },
+        { name: 'tertiary', create: tertiaryCreate },
+      ],
+      conditions: { recoveryTimeoutMs: 60 * 60 * 1000 },
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(secondaryCreate).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(300000);
+    expect(primaryCreate).toHaveBeenCalledTimes(1);
+
+    resolveTerminal?.(shutdown(errorInfoFromUnknown('secondary closed'), noFallback, 'normal'));
+    await jest.advanceTimersByTimeAsync(999);
+    expect(tertiaryCreate).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
+
+    expect(primaryCreate).toHaveBeenCalledTimes(1);
+    expect(tertiaryCreate).toHaveBeenCalledTimes(1);
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('waits the park failover delay before restarting a normal terminal FDv1 result', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 };
+    const primaryCreate = jest.fn(() => onceThenPending(changeSet(payload, undefined, directive)));
+    const fdv1Create = jest.fn(() =>
+      onceThenPending(shutdown(errorInfoFromUnknown('fdv1 closed'), directive, 'normal')),
+    );
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [{ name: 'primary', create: primaryCreate }],
+      fdv1FallbackSynchronizer: { name: 'fdv1', create: fdv1Create },
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(fdv1Create).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(299000);
+
+    expect(fdv1Create).toHaveBeenCalledTimes(2);
     source.stop();
     await running;
   } finally {

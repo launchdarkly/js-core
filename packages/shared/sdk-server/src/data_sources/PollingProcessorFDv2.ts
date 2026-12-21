@@ -534,6 +534,15 @@ export default class PollingProcessorFDv2
             this._logger?.error('Response contained invalid data');
             this._logger?.debug(`${err} - Body follows: ${body}`);
 
+            // A deferred in-band directive still applies when a later event throws.
+            if (deferredGoodbye) {
+              statusCallback(
+                subsystemCommon.DataSourceState.Interrupted,
+                new GoodbyeSignal(deferredGoodbye.reason, deferredGoodbye.fallback),
+              );
+              return;
+            }
+
             // The fallback directive must be honored even when the body could not be parsed.
             // Emit it before the generic Interrupted status callback below so the directive
             // is not lost.

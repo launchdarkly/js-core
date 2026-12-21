@@ -195,10 +195,17 @@ export function createSourceManager(
       const cadence = slot.factory.operatingCadenceMs;
       const safeCadence =
         typeof cadence === 'number' && Number.isFinite(cadence) && cadence >= 0 ? cadence : 0;
+      const normalInitialDelay = slot.factory.normalInitialDelayMs;
+      const safeNormalInitialDelay =
+        typeof normalInitialDelay === 'number' &&
+        Number.isFinite(normalInitialDelay) &&
+        normalInitialDelay >= 0
+          ? normalInitialDelay
+          : 0;
       const parkDelay = parkDelayMs(
         slot.parkCount,
         random,
-        Math.max(PARK_INITIAL_DELAY_MS, safeCadence),
+        Math.max(PARK_INITIAL_DELAY_MS, safeCadence, safeNormalInitialDelay),
       );
       const delayMs = Math.max(parkDelay, directedDelay, safeCadence);
       slot.parkedUntil = now() + delayMs;

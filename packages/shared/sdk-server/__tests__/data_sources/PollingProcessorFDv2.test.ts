@@ -394,6 +394,31 @@ describe('given a polling processor', () => {
     expect(lastCall[1].fallback).toEqual({ fdv1Fallback: true, fdv1FallbackTtlMs: 60000 });
   });
 
+  it('preserves a deferred fallback goodbye when a later event throws', async () => {
+    const mixedEvents = {
+      events: [
+        ...allFDv2Events.events,
+        { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
+        null,
+      ],
+    };
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(undefined, JSON.stringify(mixedEvents), headers, false),
+    );
+
+    const dataCallback = jest.fn();
+    const statusCallback = jest.fn();
+    processor.start(dataCallback, statusCallback);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(dataCallback).not.toHaveBeenCalled();
+    const lastCall = statusCallback.mock.calls[statusCallback.mock.calls.length - 1];
+    expect(lastCall[0]).toBe(subsystem.DataSourceState.Interrupted);
+    expect(lastCall[1]).toBeInstanceOf(GoodbyeSignal);
+    expect(lastCall[1].fallback).toEqual({ fdv1Fallback: true, fdv1FallbackTtlMs: 60000 });
+  });
+
   // A valid body that produces zero payloads (e.g. a heartbeat-only response) has no data
   // callback to carry the directive, so the fallback must be surfaced explicitly instead of
   // being silently dropped while the processor waits forever.

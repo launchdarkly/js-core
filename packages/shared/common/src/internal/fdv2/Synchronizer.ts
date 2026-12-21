@@ -21,5 +21,7 @@ export interface SynchronizerFactory {
   readonly name?: string;
   /** The source's operating cadence in milliseconds, such as its poll interval. */
   readonly operatingCadenceMs?: number;
+  /** The source's normal initial retry delay in milliseconds. */
+  readonly normalInitialDelayMs?: number;
   create(selectorGetter: () => string | undefined): Synchronizer;
 }

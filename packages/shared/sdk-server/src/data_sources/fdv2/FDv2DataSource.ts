@@ -787,12 +787,12 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             lastReported = reported;
           }
 
-          // Only an unexpected failure parks the source. A shutdown with no
-          // error info is unexpected because the source stopped on its own.
+          // An unprompted shutdown is unexpected even when the source supplies
+          // a normal failure class. Parking prevents immediate reconstruction
+          // of a source that keeps returning terminal results.
           const unexpected =
             result.type === 'status' &&
-            (result.failureClass === 'unexpected' ||
-              (result.state === 'shutdown' && result.errorInfo === undefined));
+            (result.state === 'shutdown' || result.failureClass === 'unexpected');
           // A terminal result always ends this source instance, whatever its
           // failure class. The error callback contract includes it.
           const terminal = result.type === 'status' && result.state === 'shutdown';
@@ -822,10 +822,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
 
             if (wasFDv1) {
               scheduleFdv2Recovery(result);
-              if (unexpected || terminal) {
-                // A normal terminal result also waits before FDv1 is selected
-                // again, so a sticky result cannot rebuild it at zero elapsed
-                // time.
+              if (unexpected) {
                 active = false;
                 failoverAfterPark = true;
               }
@@ -844,10 +841,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             // backoff instead of retiring it permanently.
             parkCurrentSynchronizer(manager, name, unexpectedCause(result), serverDirectedDelay);
             failoverAfterPark = !wasFDv1;
-            active = false;
-          } else if (terminal) {
-            // A normal terminal result ends only this source instance. The
-            // source is not parked, so the next eligible source starts at once.
             active = false;
           }
           // Conditions are evaluated after results as well as on ticks, so a
