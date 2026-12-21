@@ -2631,6 +2631,42 @@ it('does not report an old synchronizer construction failure after a re-entrant 
   await secondRun;
 });
 
+it('does not report exhaustion after a re-entrant restart during synchronizer construction', async () => {
+  let source: ReturnType<typeof createFDv2DataSource>;
+  let secondRun: unknown;
+  let firstCreate = true;
+  const statusCallback = jest.fn();
+  const factory: SynchronizerFactory = {
+    name: 'primary',
+    create: () => {
+      if (firstCreate) {
+        firstCreate = false;
+        source.stop();
+        secondRun = source.start(jest.fn(), jest.fn(), () => undefined);
+      }
+      return {
+        next: jest.fn(() => new Promise<FDv2SourceResult>(() => {})),
+        close: jest.fn(),
+      };
+    },
+  };
+  source = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerFactories: [factory],
+    logger,
+  });
+
+  const firstRun = source.start(jest.fn(), statusCallback, () => undefined);
+  await waitFor(() => secondRun !== undefined);
+  await firstRun;
+  expect(statusCallback).not.toHaveBeenCalledWith(
+    subsystem.DataSourceState.Closed,
+    expect.anything(),
+  );
+  source.stop();
+  await secondRun;
+});
+
 it('does not report an unrecoverable fallback error after a re-entrant restart', async () => {
   let source: ReturnType<typeof createFDv2DataSource>;
   const onUnrecoverableError = jest.fn();

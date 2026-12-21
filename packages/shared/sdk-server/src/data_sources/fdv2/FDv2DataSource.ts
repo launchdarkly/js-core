@@ -403,6 +403,9 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       }
       selectPreferred = false;
       if (!synchronizer) {
+        if (isStopped(manager)) {
+          return;
+        }
         if (directedFallback && !manager.hasFDv1Fallback) {
           // The server directed the SDK off FDv2 and no FDv1 fallback is
           // configured. Halt with an interrupted status and preserve the
