@@ -932,11 +932,13 @@ export default class LDClientImpl implements LDClient {
       }
 
       if (this._dataSource) {
-        let selector: string | undefined = transactionalStore.getSelector?.();
+        let selector: string | undefined;
+        let acceptedPayload = false;
         this._dataSource.start(
           (_, data) => {
             if (data.payload.type !== 'none') {
               selector = data.payload.state || undefined;
+              acceptedPayload = true;
             }
             payloadListener?.(data);
           },
@@ -945,7 +947,7 @@ export default class LDClientImpl implements LDClient {
               this._dataSourceErrorHandler(err);
             }
           },
-          () => selector,
+          () => (acceptedPayload ? selector : transactionalStore.getSelector?.()),
         );
       } else {
         // Deferring the start callback should allow client construction to complete before we start

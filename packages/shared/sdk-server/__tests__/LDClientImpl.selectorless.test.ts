@@ -149,6 +149,29 @@ describe('FDv2 selectorless readiness', () => {
     expect(syncUrls[0]).not.toContain('stale-store');
   });
 
+  it('uses a store selector that loads after start for the first synchronizer request', async () => {
+    const platform = makeFDv2Platform();
+    const syncUrls: string[] = [];
+    platform.requests.fetch = jest.fn((url: string) => {
+      if (url.startsWith('http://sync')) {
+        syncUrls.push(url);
+      }
+      return new Promise<ReturnType<typeof response>>(() => {});
+    });
+    createClient(platform, {
+      dataSourceOptionsType: 'custom',
+      initializers: [],
+      synchronizers: [{ type: 'polling', baseUri: 'http://sync' }],
+    });
+    const store = (
+      client as unknown as { _featureStore: { getSelector?: () => string | undefined } }
+    )['_featureStore'];
+    store.getSelector = () => 'basis-1';
+
+    await waitFor(() => syncUrls.length > 0);
+    expect(syncUrls[0]).toContain('basis=basis-1');
+  });
+
   it('becomes ready from selectorless synchronizer data and applies it', async () => {
     createClient(makeFDv2Platform(fullPayload('')), {
       dataSourceOptionsType: 'custom',
