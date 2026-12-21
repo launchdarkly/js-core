@@ -1,6 +1,5 @@
 import { LDClientInternalOptions } from './configuration/Configuration';
 import DataSourceStatus, { DataSourceState } from './datasource/DataSourceStatus';
-import DataSourceStatusErrorInfo from './datasource/DataSourceStatusErrorInfo';
 import { makeRequestor, Requestor } from './datasource/Requestor';
 import LDClientImpl from './LDClientImpl';
 import LDEmitter, { EventName } from './LDEmitter';
@@ -71,7 +70,6 @@ export { makeRequestor, Requestor };
 
 export {
   DataSourceStatus,
-  DataSourceStatusErrorInfo,
   LDClientImpl,
   LDClientInternalOptions,
   DataSourceState,

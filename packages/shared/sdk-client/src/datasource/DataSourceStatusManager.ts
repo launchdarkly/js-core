@@ -1,8 +1,7 @@
-import { DataSourceErrorKind } from '@launchdarkly/js-sdk-common';
+import { DataSourceErrorKind, type DataSourceStatusErrorInfo } from '@launchdarkly/js-sdk-common';
 
 import LDEmitter from '../LDEmitter';
 import DataSourceStatus, { type DataSourceState } from './DataSourceStatus';
-import DataSourceStatusErrorInfo from './DataSourceStatusErrorInfo';
 
 /**
  * Tracks the current data source status and emits updates when the status changes.

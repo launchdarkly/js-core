@@ -1,4 +1,4 @@
-import DataSourceStatusErrorInfo from './DataSourceStatusErrorInfo';
+import type { DataSourceStatusErrorInfo } from '@launchdarkly/js-sdk-common';
 
 // TODO: SDK-702 - Implement network availability behaviors - add 'NETWORK_UNAVAILABLE' when implemented
 
