@@ -64,7 +64,7 @@ it('engages FDv1 fallback when an initializer returns a directive on a partial p
   const createFDv1 = jest.spyOn(fdv1, 'create');
   const source = createFDv2DataSource({
     initializerFactories: [first, second],
-    synchronizerFactories: [],
+    synchronizerFactories: [pendingSynchronizer('primary')],
     fdv1FallbackSynchronizer: fdv1,
     logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() },
   });

@@ -690,7 +690,11 @@ function constructFDv2(
         if (pendingFullPayloads === 0 && deferredUnrecoverableError) {
           const { error } = deferredUnrecoverableError;
           deferredUnrecoverableError = undefined;
-          onDataSourceError(error);
+          try {
+            onDataSourceError(error);
+          } catch (callbackError) {
+            logger?.error(`Error in data source error callback: ${errorMessage(callbackError)}`);
+          }
         }
       },
     );

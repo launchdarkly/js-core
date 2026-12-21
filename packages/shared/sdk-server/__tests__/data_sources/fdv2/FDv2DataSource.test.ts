@@ -234,33 +234,37 @@ it('reports the initializer shutdown error and logs the failure', async () => {
   await running;
 });
 
-it('notifies when a directed fallback has no FDv1 fallback', async () => {
+it('continues to the next initializer when a directive has no synchronizers', async () => {
   const onUnrecoverableError = jest.fn();
-  const statusCallback = jest.fn();
+  const dataCallback = jest.fn();
   const partial = { ...payload, type: 'partial' as const };
-  const initializer: InitializerFactory = {
-    name: 'initializer',
+  const first: InitializerFactory = {
+    name: 'first',
     create: () => ({
       run: jest.fn().mockResolvedValue(changeSet(partial, undefined, { fdv1Fallback: true })),
       close: jest.fn(),
     }),
   };
+  const secondRun = jest.fn().mockResolvedValue(changeSet(payload, undefined, noFallback));
+  const second: InitializerFactory = {
+    name: 'second',
+    create: () => ({
+      run: secondRun,
+      close: jest.fn(),
+    }),
+  };
   const source = createFDv2DataSource({
-    initializerFactories: [initializer],
+    initializerFactories: [first, second],
     synchronizerFactories: [],
     onUnrecoverableError,
     logger,
   });
 
-  await source.start(jest.fn(), statusCallback, () => undefined);
+  await source.start(dataCallback, jest.fn(), () => undefined);
 
-  expect(onUnrecoverableError).toHaveBeenCalledWith(
-    expect.objectContaining({ message: 'Initializer response was not a full basis.' }),
-  );
-  expect(statusCallback).toHaveBeenLastCalledWith(
-    subsystem.DataSourceState.Interrupted,
-    expect.objectContaining({ message: 'Initializer response was not a full basis.' }),
-  );
+  expect(secondRun).toHaveBeenCalledTimes(1);
+  expect(dataCallback).toHaveBeenCalledWith(true, expect.objectContaining({ payload }));
+  expect(onUnrecoverableError).not.toHaveBeenCalled();
 });
 
 it('notifies when a synchronizer-directed fallback has no FDv1 fallback', async () => {
@@ -1666,7 +1670,8 @@ it('labels an initializer callback failure with the initializer phase', async ()
   );
 });
 
-it('reports interrupted when an initializer-only chain receives a directive without FDv1 fallback', async () => {
+it('applies initializer data when a directive has no synchronizers', async () => {
+  const dataCallback = jest.fn();
   const statusCallback = jest.fn();
   const initializer: InitializerFactory = {
     name: 'initializer',
@@ -1685,12 +1690,12 @@ it('reports interrupted when an initializer-only chain receives a directive with
     logger,
   });
 
-  await source.start(jest.fn(), statusCallback, () => undefined);
+  await source.start(dataCallback, statusCallback, () => undefined);
 
-  expect(statusCallback).toHaveBeenLastCalledWith(subsystem.DataSourceState.Interrupted, undefined);
-  expect(statusCallback).not.toHaveBeenCalledWith(
+  expect(dataCallback).toHaveBeenCalledWith(true, expect.objectContaining({ payload }));
+  expect(statusCallback).toHaveBeenLastCalledWith(
     subsystem.DataSourceState.Closed,
-    expect.anything(),
+    expect.objectContaining({ name: 'ExhaustedDataSources' }),
   );
 });
 
@@ -1857,7 +1862,7 @@ it('starts the FDv1 fallback when closing the initializer on a directive throws'
   };
   const source = createFDv2DataSource({
     initializerFactories: [initializer],
-    synchronizerFactories: [],
+    synchronizerFactories: [pendingSynchronizer('primary')],
     fdv1FallbackSynchronizer: fdv1,
     logger,
   });
@@ -2265,7 +2270,7 @@ it('reports a terminal initializer error that carries the FDv1 directive', async
   };
   const source = createFDv2DataSource({
     initializerFactories: [initializer],
-    synchronizerFactories: [],
+    synchronizerFactories: [pendingSynchronizer('primary')],
     fdv1FallbackSynchronizer: fdv1,
     onSourceError,
     logger,
@@ -2293,7 +2298,7 @@ it('reports a directed initializer terminal error once when no FDv1 fallback is 
   };
   const source = createFDv2DataSource({
     initializerFactories: [initializer],
-    synchronizerFactories: [],
+    synchronizerFactories: [pendingSynchronizer('primary')],
     onSourceError,
     onUnrecoverableError,
     logger,

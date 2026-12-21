@@ -218,6 +218,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     statusCallback: (status: subsystem.DataSourceState, err?: any) => void,
   ): Promise<boolean> {
     phase = 'initializer';
+    const hasSynchronizers = config.synchronizerFactories.length > 0;
     while (!isStopped(manager)) {
       let initializer: Initializer | undefined;
       try {
@@ -291,7 +292,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           (result.state === 'terminal_error' ||
             result.state === 'shutdown' ||
             result.failureClass === 'unexpected') &&
-          (!result.fdv1Fallback || manager.hasFDv1Fallback)
+          (!result.fdv1Fallback || !hasSynchronizers || manager.hasFDv1Fallback)
         ) {
           invokeErrorCallback(config.onSourceError, statusErrorFromInfo(result.errorInfo));
           if (isStopped(manager)) {
@@ -299,7 +300,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           }
         }
       }
-      if (result.fdv1Fallback) {
+      if (result.fdv1Fallback && hasSynchronizers) {
         initializing = false;
         directedFallback = true;
         directedFallbackError = failureInfo;

@@ -214,7 +214,7 @@ describe('FDv2 selectorless readiness', () => {
     createClient(platform, {
       dataSourceOptionsType: 'custom',
       initializers: [{ type: 'polling', baseUri: 'http://directive' }],
-      synchronizers: [],
+      synchronizers: [{ type: 'polling', baseUri: 'http://sync' }],
     });
 
     await waitFor(() => (callbacks.onError as jest.Mock).mock.calls.length > 0);
@@ -244,7 +244,7 @@ describe('FDv2 selectorless readiness', () => {
     createClient(platform, {
       dataSourceOptionsType: 'custom',
       initializers: [{ type: 'polling', baseUri: 'http://directive' }],
-      synchronizers: [],
+      synchronizers: [{ type: 'polling', baseUri: 'http://sync' }],
     });
 
     await waitFor(() => (callbacks.onReady as jest.Mock).mock.calls.length > 0);
@@ -282,7 +282,7 @@ describe('FDv2 selectorless readiness', () => {
       {
         dataSourceOptionsType: 'custom',
         initializers: [{ type: 'polling', baseUri: 'http://directive' }],
-        synchronizers: [],
+        synchronizers: [{ type: 'polling', baseUri: 'http://sync' }],
       },
       persistentStore,
     );
@@ -305,6 +305,52 @@ describe('FDv2 selectorless readiness', () => {
     );
     expect(callbacks.onFailed).not.toHaveBeenCalled();
     expect(client.initialized()).toBe(true);
+  });
+
+  it('keeps readiness when a deferred fallback error listener throws', async () => {
+    const platform = makeFDv2Platform();
+    platform.requests.fetch = jest.fn(async (url: string) => {
+      if (url.startsWith('http://directive')) {
+        return {
+          status: 200,
+          headers: new Headers({ 'x-ld-fd-fallback': 'true' }),
+          text: async () => fullPayload('basis'),
+        };
+      }
+      return new Promise(() => {});
+    });
+    const initCallbacks: Array<() => void> = [];
+    const persistentStore: LDFeatureStore = {
+      init: (_allData, callback) => {
+        initCallbacks.push(callback);
+      },
+      get: (_kind, _key, callback) => callback(null),
+      all: (_kind, callback) => callback({}),
+      upsert: (_kind, _data, callback) => callback(),
+      delete: (_kind, _key, _version, callback) => callback(),
+      initialized: (callback) => callback(false),
+      close: () => {},
+    };
+    (callbacks.onError as jest.Mock).mockImplementationOnce(() => {
+      throw new Error('listener failed');
+    });
+    createClient(
+      platform,
+      {
+        dataSourceOptionsType: 'custom',
+        initializers: [{ type: 'polling', baseUri: 'http://directive' }],
+        synchronizers: [{ type: 'polling', baseUri: 'http://sync' }],
+      },
+      persistentStore,
+    );
+
+    const initialization = client.waitForInitialization({ timeout: 10 });
+    await waitFor(() => initCallbacks.length > 0);
+    initCallbacks[0]();
+
+    await initialization;
+    expect(client.initialized()).toBe(true);
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
   });
 
   it('does not become ready at initializer exhaustion from an initialized persistent store alone', async () => {
