@@ -193,7 +193,7 @@ it.each([
     client.variationDetail.mockResolvedValue({
       value: returnedValue,
       variationIndex: 0,
-      reason: { kind: 'OFF' },
+      reason: { kind: 'RULE_MATCH', ruleIndex: 0, ruleId: 'rule', overrideAffected: true },
     });
     const provider = new TestProvider(baseConfig(new TestLogger()), client);
 
@@ -201,6 +201,8 @@ it.each([
 
     expect(result).toEqual({
       value: defaultValue,
+      variant: '0',
+      flagMetadata: { variationIndex: 0, ruleIndex: 0, ruleId: 'rule', overrideAffected: true },
       reason: StandardResolutionReasons.ERROR,
       errorCode: ErrorCode.TYPE_MISMATCH,
     });
@@ -220,6 +222,58 @@ it('resolveObjectEvaluation returns wrong-type fallback when the SDK value is nu
 
   expect(result).toEqual({
     value: { a: 1 },
+    variant: '0',
+    flagMetadata: { variationIndex: 0 },
+    reason: StandardResolutionReasons.ERROR,
+    errorCode: ErrorCode.TYPE_MISMATCH,
+  });
+});
+
+it.each([
+  ['resolveBooleanEvaluation', false],
+  ['resolveStringEvaluation', 'fallback'],
+  ['resolveNumberEvaluation', 0],
+  ['resolveObjectEvaluation', null],
+] as const)('preserves SDK errors before checking types in %s', async (method, defaultValue) => {
+  await Promise.all(
+    [null, 2].map(async (variationIndex) => {
+      const client = new MockLDClient();
+      const provider = new TestProvider(baseConfig(new TestLogger()), client);
+      client.variationDetail.mockResolvedValue({
+        value: null,
+        variationIndex,
+        reason: { kind: 'ERROR', errorKind: 'FLAG_NOT_FOUND', overrideAffected: true },
+      });
+
+      const result = await (provider as any)[method]('flag', defaultValue, { targetingKey: 'u' });
+
+      expect(result).toEqual({
+        value: null,
+        variant: variationIndex === null ? undefined : '2',
+        flagMetadata:
+          variationIndex === null
+            ? { overrideAffected: true }
+            : { variationIndex: 2, overrideAffected: true },
+        reason: StandardResolutionReasons.ERROR,
+        errorCode: ErrorCode.FLAG_NOT_FOUND,
+      });
+    }),
+  );
+});
+
+it('omits unavailable details from a wrong-type result', async () => {
+  const client = new MockLDClient();
+  client.variationDetail.mockResolvedValue({
+    value: 'wrong-type',
+    variationIndex: null,
+    reason: { kind: 'OFF' },
+  });
+  const provider = new TestProvider(baseConfig(new TestLogger()), client);
+
+  expect(await provider.resolveNumberEvaluation('flag', 0, { targetingKey: 'u' })).toEqual({
+    value: 0,
+    variant: undefined,
+    flagMetadata: {},
     reason: StandardResolutionReasons.ERROR,
     errorCode: ErrorCode.TYPE_MISMATCH,
   });
