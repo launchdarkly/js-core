@@ -123,7 +123,7 @@ There are 4 different scenarios related to the `kind`:
 1. There is no `kind` attribute. The provider will treat the context as a single context of kind `"user"`.
 2. There is a `kind` attribute with the value `"multi"`. The provider will treat the context as a multi-context.
 3. There is a `kind` attribute with a string value other than `"multi"`. The provider will treat it as a single context of the specified kind.
-4. There is a `kind` attribute, but its value is not a string. The value will be discarded, the context will be treated as kind `"user"`, and a warning will be logged.
+4. There is a `kind` attribute, but its value is not a string. The value will be discarded, the context will be treated as kind `"user"`, and an error will be logged.
 
 The `kind` attribute should be a string containing only ASCII letters, numbers, `.`, `_`, or `-`.
 
