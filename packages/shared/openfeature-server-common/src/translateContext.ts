@@ -44,7 +44,12 @@ function convertAttributes(
     return;
   }
   if (value instanceof Date) {
-    object[key] = value.toISOString();
+    if (Number.isNaN(value.getTime())) {
+      object[key] = null;
+      logger.error('Invalid date within the evaluation context. Using null instead.');
+    } else {
+      object[key] = value.toISOString();
+    }
   } else if (typeof value === 'object' && value !== null) {
     object[key] = Array.isArray(value) ? [] : {};
     Object.entries(value).forEach(([objectKey, objectValue]) => {

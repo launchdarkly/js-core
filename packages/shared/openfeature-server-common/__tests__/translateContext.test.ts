@@ -112,6 +112,21 @@ it('recursively converts array items without changing the input', () => {
   expect(logger.logs).toEqual([]);
 });
 
+it.each([
+  [{ date: new Date('x') }, { date: null }],
+  [{ dates: [new Date('x')] }, { dates: [null] }],
+  [{ nested: [{ dates: [new Date('x')] }] }, { nested: [{ dates: [null] }] }],
+])('converts invalid dates to null and logs an error for %p', (attributes, expected) => {
+  const logger = new TestLogger();
+
+  expect(translateContext(logger, { targetingKey: 'the-key', ...attributes })).toEqual({
+    key: 'the-key',
+    kind: 'user',
+    ...expected,
+  });
+  expect(logger.logs).toEqual(['Invalid date within the evaluation context. Using null instead.']);
+});
+
 it('converts date to ISO strings', () => {
   const date = new Date();
   const logger = new TestLogger();
