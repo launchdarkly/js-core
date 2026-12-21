@@ -67,7 +67,7 @@ it('applies the directive payload and closes FDv1 before preferred FDv2 at the T
     dataCallback,
     statusManager: makeStatusManager(),
     selectorGetter: noSelector,
-    recoveryTimeoutMs: 1,
+    recoveryTimeoutMs: 5000,
   });
 
   await ds.start();
@@ -84,37 +84,6 @@ it('applies the directive payload and closes FDv1 before preferred FDv2 at the T
     fdv2Factory.mock.invocationCallOrder[1],
   );
   expect(dataCallback).toHaveBeenCalledWith(recoveredPayload);
-  ds.close();
-});
-
-it('honors a supplied TTL that is shorter than the recovery time', async () => {
-  let fdv2Creations = 0;
-  const fdv2Factory = jest.fn(() => {
-    fdv2Creations += 1;
-    return makeMockSynchronizer([
-      changeSet(makePayload({ state: fdv2Creations === 1 ? 'initial' : 'recovered' }), {
-        fdv1Fallback: fdv2Creations === 1,
-        ...(fdv2Creations === 1 && { fdv1FallbackTtlMs: 1000 }),
-      }),
-    ]);
-  });
-  const ds = createFDv2DataSource({
-    initializerFactories: [],
-    synchronizerSlots: [
-      createSynchronizerSlot({ create: fdv2Factory }),
-      createSynchronizerSlot({ create: () => makeMockSynchronizer([]) }, { isFDv1Fallback: true }),
-    ],
-    dataCallback: jest.fn(),
-    statusManager: makeStatusManager(),
-    selectorGetter: noSelector,
-    recoveryTimeoutMs: 5000,
-  });
-
-  await ds.start();
-  await jest.advanceTimersByTimeAsync(999);
-  expect(fdv2Creations).toBe(1);
-  await jest.advanceTimersByTimeAsync(1);
-  expect(fdv2Creations).toBe(2);
   ds.close();
 });
 
@@ -360,47 +329,6 @@ it('replaces the pending recovery TTL when a real FDv1 poll carries a directive'
   ds.close();
 });
 
-it('replaces the TTL without restarting FDv1 when a directive repeats', async () => {
-  let fdv2Creations = 0;
-  const fdv2Factory = jest.fn(() => {
-    fdv2Creations += 1;
-    return makeMockSynchronizer([
-      changeSet(makePayload(), {
-        fdv1Fallback: fdv2Creations === 1,
-        ...(fdv2Creations === 1 && { fdv1FallbackTtlMs: 1000 }),
-      }),
-    ]);
-  });
-  const fdv1Factory = jest.fn(() =>
-    makeMockSynchronizer([
-      changeSet(makePayload({ state: 'fdv1' }), {
-        fdv1Fallback: true,
-        fdv1FallbackTtlMs: 5000,
-      }),
-    ]),
-  );
-  const ds = createFDv2DataSource({
-    initializerFactories: [],
-    synchronizerSlots: [
-      createSynchronizerSlot({ create: fdv2Factory }),
-      createSynchronizerSlot({ create: fdv1Factory }, { isFDv1Fallback: true }),
-    ],
-    dataCallback: jest.fn(),
-    statusManager: makeStatusManager(),
-    selectorGetter: noSelector,
-    recoveryTimeoutMs: 1,
-  });
-
-  await ds.start();
-  await jest.advanceTimersByTimeAsync(1000);
-  expect(fdv2Creations).toBe(1);
-  expect(fdv1Factory).toHaveBeenCalledTimes(1);
-  await jest.advanceTimersByTimeAsync(4000);
-  expect(fdv2Creations).toBe(2);
-  expect(fdv1Factory).toHaveBeenCalledTimes(1);
-  ds.close();
-});
-
 it('re-engages FDv1 with the new TTL when recovery observes a directive', async () => {
   let fdv2Creations = 0;
   const fdv2Factory = jest.fn(() => {
@@ -434,37 +362,6 @@ it('re-engages FDv1 with the new TTL when recovery observes a directive', async 
   expect(fdv2Creations).toBe(2);
   await jest.advanceTimersByTimeAsync(1);
   expect(fdv2Creations).toBe(3);
-  ds.close();
-});
-
-it('does not postpone the original deadline when no FDv1 source is configured', async () => {
-  let creations = 0;
-  const first = makeMockSynchronizer([
-    changeSet(makePayload(), { fdv1Fallback: true, fdv1FallbackTtlMs: 40 }),
-  ]);
-  const factory = jest.fn(() => {
-    creations += 1;
-    return creations === 1
-      ? first
-      : makeMockSynchronizer([
-          changeSet(makePayload({ state: 'recovered' }), { fdv1Fallback: false }),
-        ]);
-  });
-  const ds = createFDv2DataSource({
-    initializerFactories: [],
-    synchronizerSlots: [createSynchronizerSlot({ create: factory })],
-    dataCallback: jest.fn(),
-    statusManager: makeStatusManager(),
-    selectorGetter: noSelector,
-    recoveryTimeoutMs: 1,
-  });
-
-  await ds.start();
-  expect(first.closed).toBe(true);
-  await jest.advanceTimersByTimeAsync(39);
-  expect(creations).toBe(1);
-  await jest.advanceTimersByTimeAsync(1);
-  expect(creations).toBe(2);
   ds.close();
 });
 

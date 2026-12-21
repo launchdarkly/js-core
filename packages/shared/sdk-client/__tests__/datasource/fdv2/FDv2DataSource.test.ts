@@ -1020,6 +1020,7 @@ it('passes selectorGetter from config through to source factories', async () => 
 it('resolves start() immediately with VALID when no initializers and no synchronizers', async () => {
   const dataCallback = jest.fn();
   const statusManager = makeStatusManager();
+  const logger = makeLogger();
 
   const ds = createFDv2DataSource({
     initializerFactories: [],
@@ -1027,12 +1028,16 @@ it('resolves start() immediately with VALID when no initializers and no synchron
     dataCallback,
     statusManager,
     selectorGetter: noSelector,
+    logger,
   });
 
   await ds.start();
 
   expect(statusManager.requestStateUpdate).toHaveBeenCalledWith('VALID');
   expect(dataCallback).not.toHaveBeenCalled();
+  expect(logger.warn).toHaveBeenCalledWith(
+    expect.stringContaining('no initializers or synchronizers'),
+  );
   ds.close();
 });
 

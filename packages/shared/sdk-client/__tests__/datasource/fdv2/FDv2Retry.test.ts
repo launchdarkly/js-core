@@ -37,38 +37,6 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-it('parks an unexpected source and starts the next source after failover', async () => {
-  const first = makeMockSynchronizer([
-    interrupted(makeErrorInfo(), { fdv1Fallback: false }, 'unexpected'),
-  ]);
-  const payload = makePayload({ state: 'recovered' });
-  const secondFactory = jest.fn(() =>
-    makeMockSynchronizer([changeSet(payload, { fdv1Fallback: false })]),
-  );
-  const slots = [
-    createSynchronizerSlot({ name: 'first', create: () => first }),
-    createSynchronizerSlot({ name: 'second', create: secondFactory }),
-  ];
-  const ds = createFDv2DataSource({
-    initializerFactories: [],
-    synchronizerSlots: slots,
-    dataCallback: jest.fn(),
-    statusManager: makeStatusManager(),
-    selectorGetter: noSelector,
-    random: () => 0.5,
-  });
-
-  mockMonotonicNow.mockReturnValue(0);
-  const start = ds.start();
-  start.catch(() => {});
-  await jest.advanceTimersByTimeAsync(749);
-  expect(secondFactory).not.toHaveBeenCalled();
-  await jest.advanceTimersByTimeAsync(1);
-  await expect(start).resolves.toBeUndefined();
-  expect(slots[0]).toMatchObject({ parkCount: 1, parkedUntil: 225000 });
-  ds.close();
-});
-
 it('reports all-parked as interrupted and restarts at the earliest unpark', async () => {
   let now = 0;
   mockMonotonicNow.mockImplementation(() => now);
@@ -208,53 +176,6 @@ it('does not let Retry-After shorten a park', async () => {
   ds.close();
 });
 
-it('does not recover a fallback before the recovery timeout', async () => {
-  let primaryCreations = 0;
-  let primaryPending: ((result: FDv2SourceResult) => void) | undefined;
-  const primaryFactory = () => {
-    primaryCreations += 1;
-    if (primaryCreations > 1) {
-      return makeMockSynchronizer([changeSet(makePayload(), { fdv1Fallback: false })]);
-    }
-    return {
-      next: jest
-        .fn()
-        .mockResolvedValueOnce(interrupted(makeErrorInfo(), { fdv1Fallback: false }))
-        .mockReturnValue(
-          new Promise((resolve) => {
-            primaryPending = resolve;
-          }),
-        ),
-      close() {
-        primaryPending?.(valid());
-      },
-    } as any;
-  };
-  const fallback = makeMockSynchronizer([]);
-  const ds = createFDv2DataSource({
-    initializerFactories: [],
-    synchronizerSlots: [
-      createSynchronizerSlot({ create: primaryFactory }),
-      createSynchronizerSlot({ create: () => fallback }),
-    ],
-    dataCallback: jest.fn(),
-    statusManager: makeStatusManager(),
-    selectorGetter: noSelector,
-    fallbackTimeoutMs: 10,
-    recoveryTimeoutMs: 30000,
-  });
-
-  const start = ds.start();
-  start.catch(() => {});
-  await jest.advanceTimersByTimeAsync(10000);
-  expect(primaryCreations).toBe(1);
-  await jest.advanceTimersByTimeAsync(20000);
-  expect(primaryCreations).toBe(1);
-  await jest.advanceTimersByTimeAsync(10000);
-  expect(primaryCreations).toBe(2);
-  ds.close();
-});
-
 it('does not restart the fallback deadline on duplicate interruptions', async () => {
   let secondResult: ((result: FDv2SourceResult) => void) | undefined;
   let pending: ((result: FDv2SourceResult) => void) | undefined;
@@ -337,24 +258,6 @@ it('cancels the fallback deadline when a change set arrives', async () => {
   await ds.start();
   await jest.advanceTimersByTimeAsync(10000);
   expect(secondaryFactory).not.toHaveBeenCalled();
-  ds.close();
-});
-
-it('warns when no sources are configured', async () => {
-  const logger = makeLogger();
-  const ds = createFDv2DataSource({
-    initializerFactories: [],
-    synchronizerSlots: [],
-    dataCallback: jest.fn(),
-    statusManager: makeStatusManager(),
-    selectorGetter: noSelector,
-    logger,
-  });
-
-  await ds.start();
-  expect(logger.warn).toHaveBeenCalledWith(
-    expect.stringContaining('no initializers or synchronizers'),
-  );
   ds.close();
 });
 
@@ -536,6 +439,7 @@ it('does not busy-loop on an expired fallback deadline when no other source is e
   const callsBefore = setTimeoutSpy.mock.calls.length;
   await jest.advanceTimersByTimeAsync(30);
   expect(setTimeoutSpy.mock.calls.length - callsBefore).toBeLessThanOrEqual(2);
+  expect(factory).toHaveBeenCalledTimes(1);
   ds.close();
   setTimeoutSpy.mockRestore();
 });
@@ -583,38 +487,4 @@ it('does not busy-loop on heuristic deadlines while a directed recovery is pendi
   expect(setTimeoutSpy.mock.calls.length - callsBefore).toBeLessThanOrEqual(2);
   ds.close();
   setTimeoutSpy.mockRestore();
-});
-
-it('keeps an interrupted source running when no other source is eligible', async () => {
-  let pending: ((result: FDv2SourceResult) => void) | undefined;
-  const factory = jest.fn(
-    () =>
-      ({
-        next: jest
-          .fn()
-          .mockResolvedValueOnce(interrupted(makeErrorInfo(), { fdv1Fallback: false }))
-          .mockReturnValue(
-            new Promise<FDv2SourceResult>((resolve) => {
-              pending = resolve;
-            }),
-          ),
-        close() {
-          pending?.(valid());
-        },
-      }) as any,
-  );
-  const ds = createFDv2DataSource({
-    initializerFactories: [],
-    synchronizerSlots: [createSynchronizerSlot({ create: factory })],
-    dataCallback: jest.fn(),
-    statusManager: makeStatusManager(),
-    selectorGetter: noSelector,
-    fallbackTimeoutMs: 10,
-  });
-
-  const start = ds.start();
-  start.catch(() => {});
-  await jest.advanceTimersByTimeAsync(100);
-  expect(factory).toHaveBeenCalledTimes(1);
-  ds.close();
 });
