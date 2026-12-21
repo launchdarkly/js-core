@@ -149,25 +149,26 @@ export default class PollingProcessorFDv2 implements internal.Synchronizer {
     this._requestor.invalidateETagCache();
   }
 
-  private _emitChangeSet(data: {
-    initMetadata?: internal.InitMetadata;
-    payload: internal.Payload;
-    fallbackToFDv1?: boolean;
-    fdv1FallbackTtlMs?: number;
-    countAsSuccessfulPoll?: boolean;
-  }): void {
+  private _recordSuccessfulPoll(): boolean {
+    this._consecutiveSuccesses += 1;
+    return this._consecutiveSuccesses === POLLING_RESET_THRESHOLD_SUCCESSES;
+  }
+
+  private _emitChangeSet(
+    data: {
+      initMetadata?: internal.InitMetadata;
+      payload: internal.Payload;
+      fallbackToFDv1?: boolean;
+      fdv1FallbackTtlMs?: number;
+    },
+    retryReset = false,
+  ): void {
     const fallback = normalizedFallback(data.fallbackToFDv1, data.fdv1FallbackTtlMs);
-    let retryReset = false;
-    if (data.countAsSuccessfulPoll) {
-      this._consecutiveSuccesses += 1;
-      retryReset = this._consecutiveSuccesses === POLLING_RESET_THRESHOLD_SUCCESSES;
-    }
     this._queue.put(changeSet(data.payload, data.initMetadata, fallback, retryReset));
   }
 
   private _emitValid(fallback: FallbackDirective = NO_FALLBACK): void {
-    this._consecutiveSuccesses += 1;
-    const retryReset = this._consecutiveSuccesses === POLLING_RESET_THRESHOLD_SUCCESSES;
+    const retryReset = this._recordSuccessfulPoll();
     if (!this._reportedValid || this._wasInterrupted || retryReset || fallback.fdv1Fallback) {
       this._queue.put(valid(retryReset, fallback));
       this._reportedValid = true;
@@ -476,7 +477,6 @@ export default class PollingProcessorFDv2 implements internal.Synchronizer {
                 payload: any;
                 fallbackToFDv1?: boolean;
                 fdv1FallbackTtlMs?: number;
-                countAsSuccessfulPoll?: boolean;
               } = { initMetadata, payload };
 
               if (bufferDirectivePayloads) {
@@ -497,18 +497,15 @@ export default class PollingProcessorFDv2 implements internal.Synchronizer {
                 }
                 data.fallbackToFDv1 = true;
                 data.fdv1FallbackTtlMs = fallbackTtlMs;
-                data.countAsSuccessfulPoll = true;
+                const retryReset = this._recordSuccessfulPoll();
                 this._logger?.warn(`Response header indicates to fallback to FDv1`);
-                this._emitChangeSet(data);
+                this._emitChangeSet(data, retryReset);
                 return;
               }
 
               if (fallbackToFDv1) {
                 data.fallbackToFDv1 = true;
                 data.fdv1FallbackTtlMs = fallbackTtlMs;
-                if (!this._processResponseAsFDv1) {
-                  data.countAsSuccessfulPoll = true;
-                }
                 this._logger?.warn(`Response header indicates to fallback to FDv1`);
               }
               if (missingBasis) {
@@ -554,7 +551,8 @@ export default class PollingProcessorFDv2 implements internal.Synchronizer {
                 emitFallback();
                 return;
               }
-              const fallbackGoodbye = finalOutcome.fallback.fdv1Fallback && !this._processResponseAsFDv1;
+              const fallbackGoodbye =
+                finalOutcome.fallback.fdv1Fallback && !this._processResponseAsFDv1;
               this._invalidateCache();
               if (!fallbackGoodbye) {
                 recordPollFailure();
