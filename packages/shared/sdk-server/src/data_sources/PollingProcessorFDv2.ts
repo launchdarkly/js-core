@@ -468,8 +468,16 @@ export default class PollingProcessorFDv2
             if (hadActionableError) {
               // The error handler already routed the interruption; buffered
               // payloads stay suppressed. The body was never applied, so drop
-              // the cached response and refetch.
+              // the cached response and refetch. A deferred directive still
+              // applies even though its accompanying payload was rejected.
               this._requestor.invalidateETagCache();
+              if (deferredGoodbye) {
+                statusCallback(
+                  subsystemCommon.DataSourceState.Interrupted,
+                  new GoodbyeSignal(deferredGoodbye.reason, deferredGoodbye.fallback),
+                );
+                return;
+              }
             } else if (deferredGoodbye) {
               // Deliver every valid payload first, then surface the goodbye
               // directive. The orchestrator engages FDv1 after the data is
@@ -568,7 +576,7 @@ export default class PollingProcessorFDv2
           reportValid();
         } else {
           // A no-change answer for a request that carried no basis cannot be
-          // valid: the source holds no data to be up to date about.
+          // valid because the source holds no data to be up to date about.
           recordPollFailure();
           statusCallback(
             subsystemCommon.DataSourceState.Interrupted,

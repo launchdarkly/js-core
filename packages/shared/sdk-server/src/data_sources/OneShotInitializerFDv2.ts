@@ -12,7 +12,7 @@ import {
 import { Flag } from '../evaluation/data/Flag';
 import { Segment } from '../evaluation/data/Segment';
 import { processFlag, processSegment } from '../store/serialization';
-import { createLegacyInitializer } from './fdv2/LegacySourceAdapter';
+import { createLegacyInitializer, readFallbackTtlMs } from './fdv2/LegacySourceAdapter';
 import Requestor from './Requestor';
 
 /**
@@ -42,11 +42,21 @@ export default class OneShotInitializerFDv2
         body,
         headers,
         fallbackToFDv1,
-        fallbackDirective: internal.FallbackDirective = { fdv1Fallback: false },
+        fallbackDirectiveOrStatus: internal.FallbackDirective | number = {
+          fdv1Fallback: false,
+        },
       ) => {
         if (this._stopped) {
           return;
         }
+
+        const fallbackDirective: internal.FallbackDirective =
+          typeof fallbackDirectiveOrStatus === 'number'
+            ? {
+                fdv1Fallback: !!fallbackToFDv1,
+                fdv1FallbackTtlMs: fallbackToFDv1 ? readFallbackTtlMs(headers) : undefined,
+              }
+            : fallbackDirectiveOrStatus;
 
         const serverDirectedDelay = readServerDirectedDelayMs(headers);
 

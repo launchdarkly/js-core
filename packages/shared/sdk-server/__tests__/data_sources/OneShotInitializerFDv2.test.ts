@@ -359,6 +359,23 @@ describe('given a one shot initializer', () => {
     expect(requestor.requestAllData).not.toHaveBeenCalled();
   });
 
+  it('reads the server TTL from headers with the prior requestor callback signature', async () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(
+        undefined,
+        jsonData,
+        { 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '45' },
+        true,
+        200,
+      ),
+    );
+
+    const result = await initializer.run();
+
+    expect(result).toMatchObject({ fdv1Fallback: true, fdv1FallbackTtlMs: 45000 });
+    initializer.close();
+  });
+
   it('returns the server TTL with a payload directive', async () => {
     requestor.requestAllData = jest.fn((cb) =>
       cb(undefined, jsonData, undefined, true, {

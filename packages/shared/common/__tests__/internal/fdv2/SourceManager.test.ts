@@ -465,6 +465,22 @@ it('caps a server-directed park delay at one hour', () => {
   manager.close();
 });
 
+it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+  'ignores a non-finite server-directed delay %p',
+  (delay) => {
+    const manager = createSourceManager(
+      [],
+      [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+      () => undefined,
+      { now: () => 0, random: () => 0 },
+    );
+    manager.getNextSynchronizer();
+
+    expect(manager.parkCurrentSynchronizer(delay)).toBe(300000);
+    manager.close();
+  },
+);
+
 it('keeps the park delay when the server-directed delay is shorter', () => {
   const manager = createSourceManager(
     [],
@@ -556,6 +572,24 @@ it('floors the park delay at the synchronizer operating cadence', () => {
 
   expect(manager.parkCurrentSynchronizer()).toBe(600000);
   expect(manager.earliestUnpark()).toBe(600000);
+  manager.close();
+});
+
+it('escalates from the operating cadence on later parks', () => {
+  const factory = {
+    ...synchronizerFactory('primary'),
+    operatingCadenceMs: 600000,
+  };
+  const manager = createSourceManager(
+    [],
+    [{ factory, isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => 0, random: () => 0.5 },
+  );
+  manager.getNextSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer()).toBe(600000);
+  expect(manager.parkCurrentSynchronizer()).toBe(900000);
   manager.close();
 });
 

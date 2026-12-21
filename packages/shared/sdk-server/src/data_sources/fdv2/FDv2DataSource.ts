@@ -235,10 +235,9 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       rawRecoveryTimeoutMs >= 0
         ? rawRecoveryTimeoutMs
         : internal.RECOVERY_TIMEOUT_MS;
-    const resolvedTtlMs = Math.min(
-      Math.max(ttlMs, recoveryTimeoutMs),
-      internal.DEFAULT_FDV1_FALLBACK_TTL_MS,
-    );
+    // The fallback TTL is already bounded. The configured recovery timeout may
+    // extend the wait beyond that bound, so no outer cap follows the maximum.
+    const resolvedTtlMs = Math.max(ttlMs, recoveryTimeoutMs);
     recoveryTimer.schedule(resolvedTtlMs);
     recoveryDeadline = now() + resolvedTtlMs;
     logger?.info(`FDv2 retry scheduled in ${Math.round(resolvedTtlMs / 1000)}s.`);
@@ -653,11 +652,18 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       };
       const armConditionTimer = () => {
         clearConditionTimer();
-        const deadline = conditions.nextDeadlineMs(
+        const conditionDeadline = conditions.nextDeadlineMs(
           dataReceived,
           manager.eligibleCount,
           manager.hasMorePreferredEligible(),
         );
+        const unparkDeadline = manager.earliestUnpark();
+        const deadline =
+          conditionDeadline === undefined
+            ? unparkDeadline
+            : unparkDeadline === undefined
+              ? conditionDeadline
+              : Math.min(conditionDeadline, unparkDeadline);
         if (deadline === undefined) {
           return;
         }
@@ -840,11 +846,8 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             failoverAfterPark = !wasFDv1;
             active = false;
           } else if (terminal) {
-            // A normal shutdown or terminal error is terminal for this source
-            // instance, but it is not parked. The shared delay approximates
-            // the normal retry delay and keeps the loop from rebuilding the
-            // source at zero elapsed time.
-            failoverAfterPark = true;
+            // A normal terminal result ends only this source instance. The
+            // source is not parked, so the next eligible source starts at once.
             active = false;
           }
           // Conditions are evaluated after results as well as on ticks, so a

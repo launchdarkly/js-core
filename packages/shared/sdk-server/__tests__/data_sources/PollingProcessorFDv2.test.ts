@@ -2,6 +2,7 @@ import { internal, LDFlagDeliveryFallbackError } from '@launchdarkly/js-sdk-comm
 
 import { DataSourceErrorKind, LDPollingError, subsystem } from '../../src';
 import { createFDv2DataSource } from '../../src/data_sources/fdv2/FDv2DataSource';
+import { GoodbyeSignal } from '../../src/data_sources/fdv2/LegacySourceAdapter';
 import PollingProcessorFDv2 from '../../src/data_sources/PollingProcessorFDv2';
 import Requestor from '../../src/data_sources/Requestor';
 import TestLogger, { LogLevel } from '../Logger';
@@ -365,6 +366,32 @@ describe('given a polling processor', () => {
       expect.any(LDFlagDeliveryFallbackError),
     );
     expect(statusCallback).not.toHaveBeenCalledWith(subsystem.DataSourceState.Valid);
+  });
+
+  it('preserves a deferred fallback goodbye when a later event is an actionable error', async () => {
+    const mixedEvents = {
+      events: [
+        ...allFDv2Events.events,
+        { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
+        // An empty payloads array is an actionable MISSING_PAYLOAD error.
+        { event: 'server-intent', data: { payloads: [] } },
+      ],
+    };
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(undefined, JSON.stringify(mixedEvents), headers, false),
+    );
+
+    const dataCallback = jest.fn();
+    const statusCallback = jest.fn();
+    processor.start(dataCallback, statusCallback);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(dataCallback).not.toHaveBeenCalled();
+    const lastCall = statusCallback.mock.calls[statusCallback.mock.calls.length - 1];
+    expect(lastCall[0]).toBe(subsystem.DataSourceState.Interrupted);
+    expect(lastCall[1]).toBeInstanceOf(GoodbyeSignal);
+    expect(lastCall[1].fallback).toEqual({ fdv1Fallback: true, fdv1FallbackTtlMs: 60000 });
   });
 
   // A valid body that produces zero payloads (e.g. a heartbeat-only response) has no data
