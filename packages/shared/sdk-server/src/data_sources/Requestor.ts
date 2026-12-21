@@ -160,17 +160,6 @@ export default class Requestor implements LDFeatureRequestor {
         );
       }
 
-      if (bodyError !== undefined) {
-        return cb(
-          bodyError,
-          undefined,
-          responseHeaders,
-          fallbackToFDv1,
-          fallbackDirective,
-          res.status,
-        );
-      }
-
       if (res.status !== 200 && res.status !== 304) {
         const serverDirectedDelay = readServerDirectedDelayMs(res.headers);
         const err = fallbackToFDv1
