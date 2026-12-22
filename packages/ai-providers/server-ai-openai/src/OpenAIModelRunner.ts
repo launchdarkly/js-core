@@ -8,7 +8,11 @@ import type {
   RunnerResult,
 } from '@launchdarkly/server-sdk-ai';
 
-import { convertMessagesToOpenAI, getAIMetricsFromResponse } from './OpenAIHelper';
+import {
+  convertMessagesToOpenAI,
+  convertToolsToOpenAI,
+  getAIMetricsFromResponse,
+} from './OpenAIHelper';
 
 /**
  * Runner implementation for OpenAI chat completions.
@@ -33,6 +37,9 @@ export class OpenAIModelRunner implements Runner {
     this._client = client;
     this._modelName = config.model?.name ?? '';
     this._parameters = { ...(config.model?.parameters ?? {}) };
+    if (Array.isArray(this._parameters.tools)) {
+      this._parameters.tools = convertToolsToOpenAI(this._parameters.tools);
+    }
     this._history = [...(config.messages ?? [])];
     this._multiTurn = multiTurn;
     this._logger = logger;
