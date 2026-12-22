@@ -109,6 +109,26 @@ describe('LDClientImpl', () => {
     expect(callbacks.onError).toBeCalled();
   });
 
+  it('does not fire failed when a data source error occurs after initialization', async () => {
+    client = createClient({
+      updateProcessor: (_context, _store, initSuccess, errorHandler) => ({
+        start: jest.fn(() => {
+          initSuccess();
+          errorHandler?.(new Error('late error'));
+        }),
+        close: jest.fn(),
+        eventSource: {},
+      }),
+    });
+    await client.waitForInitialization({ timeout: 10 });
+
+    expect(callbacks.onReady).toHaveBeenCalled();
+    expect(callbacks.onError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'late error' }),
+    );
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
+  });
+
   it('keeps the failure state when error and failed listeners throw', async () => {
     callbacks.onError.mockImplementationOnce(() => {
       throw new Error('error listener failed');

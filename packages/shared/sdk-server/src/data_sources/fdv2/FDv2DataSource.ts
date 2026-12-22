@@ -30,7 +30,7 @@ export interface FDv2DataSourceConfig {
   synchronizerFactories: SynchronizerFactory[];
   fdv1FallbackSynchronizer?: SynchronizerFactory;
   logger?: LDLogger;
-  onInitializersExhausted?: () => void;
+  onInitializerPhaseComplete?: () => void;
   // Called when the orchestrator stops after a directed fallback with no FDv1
   // fallback to run. The client reports this error.
   onUnrecoverableError?: (error: Error) => void;
@@ -258,7 +258,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       }
       if (!initializer) {
         inInitializerPhase = false;
-        config.onInitializersExhausted?.();
+        config.onInitializerPhaseComplete?.();
         return false;
       }
       logger?.info(`Initializer '${manager.currentName}' is starting.`);
@@ -324,7 +324,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           return true;
         }
         if (dataReceived) {
-          config.onInitializersExhausted?.();
+          config.onInitializerPhaseComplete?.();
           if (isStopped(manager)) {
             return true;
           }

@@ -77,7 +77,7 @@ it('applies an initializer basis before starting a synchronizer', async () => {
 
 it('continues after a selector-less initializer and reports exhaustion', async () => {
   const selectorLess = { ...payload, state: '' };
-  const onInitializersExhausted = jest.fn();
+  const onInitializerPhaseComplete = jest.fn();
   const initializer: InitializerFactory = {
     name: 'cache',
     create: () => ({
@@ -88,7 +88,7 @@ it('continues after a selector-less initializer and reports exhaustion', async (
   const source = createFDv2DataSource({
     initializerFactories: [initializer],
     synchronizerFactories: [pendingSynchronizer('primary')],
-    onInitializersExhausted,
+    onInitializerPhaseComplete,
     logger,
   });
 
@@ -97,7 +97,7 @@ it('continues after a selector-less initializer and reports exhaustion', async (
   await Promise.resolve();
   await Promise.resolve();
 
-  expect(onInitializersExhausted).toHaveBeenCalledTimes(1);
+  expect(onInitializerPhaseComplete).toHaveBeenCalledTimes(1);
   source.stop();
   await running;
 });
@@ -170,7 +170,7 @@ it('does not delay FDv1 fallback for a server-directed delay', async () => {
   }
 });
 
-it('does not start FDv1 fallback when onInitializersExhausted stops the source', async () => {
+it('does not start FDv1 fallback when onInitializerPhaseComplete stops the source', async () => {
   const fdv1Create = jest.fn(() => pendingSynchronizer('fdv1').create(() => undefined));
   const selectorless = { ...payload, state: '' };
   const initializer: InitializerFactory = {
@@ -188,7 +188,7 @@ it('does not start FDv1 fallback when onInitializersExhausted stops the source',
     initializerFactories: [initializer],
     synchronizerFactories: [pendingSynchronizer('primary')],
     fdv1FallbackSynchronizer: { name: 'fdv1', create: fdv1Create },
-    onInitializersExhausted: () => source.stop(),
+    onInitializerPhaseComplete: () => source.stop(),
     logger,
   });
 
@@ -1668,7 +1668,7 @@ it('reports interrupted instead of closing when a directive has no FDv1 fallback
 });
 
 it('treats an initializer shutdown as exhaustion for readiness', async () => {
-  const onInitializersExhausted = jest.fn();
+  const onInitializerPhaseComplete = jest.fn();
   const source = createFDv2DataSource({
     initializerFactories: [
       {
@@ -1677,17 +1677,17 @@ it('treats an initializer shutdown as exhaustion for readiness', async () => {
       },
     ],
     synchronizerFactories: [pendingWithShutdown('primary')],
-    onInitializersExhausted,
+    onInitializerPhaseComplete,
     logger,
   });
 
   const running = source.start(jest.fn(), jest.fn(), () => undefined);
   try {
-    await waitFor(() => onInitializersExhausted.mock.calls.length > 0);
+    await waitFor(() => onInitializerPhaseComplete.mock.calls.length > 0);
 
     // A source that shuts itself down still ends the initializer phase, so
     // readiness is not withheld from later selector-less data.
-    expect(onInitializersExhausted).toHaveBeenCalledTimes(1);
+    expect(onInitializerPhaseComplete).toHaveBeenCalledTimes(1);
     expect(source.inInitializerPhase).toBe(false);
   } finally {
     source.stop();

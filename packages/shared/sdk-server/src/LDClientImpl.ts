@@ -688,7 +688,7 @@ function constructFDv2(
       synchronizerFactories: synchronizers,
       fdv1FallbackSynchronizer,
       logger,
-      onInitializersExhausted: () => {
+      onInitializerPhaseComplete: () => {
         if (memoryStoreInitialized) {
           initSuccess();
         }
@@ -905,13 +905,6 @@ export default class LDClientImpl implements LDClient {
       let payloadListener: ((payload: any) => void) | undefined;
       let overrides: OverrideComponents | undefined;
       let handleDataSourceError: ((e: any) => void) | undefined;
-      const onDataSourceError = (e: any) => {
-        if (this.initialized()) {
-          this._reportErrorToListener(e);
-        } else {
-          this._dataSourceErrorHandler(e);
-        }
-      };
       ({
         config: this._config,
         logger: this._logger,
@@ -934,7 +927,7 @@ export default class LDClientImpl implements LDClient {
         config,
         callbacks,
         () => this._initSuccess(),
-        onDataSourceError,
+        (e) => this._dataSourceErrorHandler(e),
         hooks,
         internalOptions?.instanceId,
         internalOptions?.userAgentHeaderName,
@@ -1858,13 +1851,12 @@ export default class LDClientImpl implements LDClient {
       e.code === 401 ? new Error('Authentication failed. Double check your SDK key.') : e;
 
     this._reportErrorToListener(error);
-    try {
-      this._onFailed(error);
-    } catch (err) {
-      this._logger?.error(`failed listener error: ${safeString(err)}`);
-    }
-
     if (!this.initialized()) {
+      try {
+        this._onFailed(error);
+      } catch (err) {
+        this._logger?.error(`failed listener error: ${safeString(err)}`);
+      }
       this._initState = InitState.Failed;
       this._rejectionReason = error;
       this._initReject?.(error);
