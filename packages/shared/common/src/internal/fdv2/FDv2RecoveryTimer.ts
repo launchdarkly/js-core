@@ -1,3 +1,5 @@
+import { MAX_TIMER_DELAY_MS } from '../../utils/time';
+
 export interface FDv2RecoveryTimer {
   readonly promise: Promise<void> | undefined;
   schedule(ttlMs: number): void;
@@ -24,17 +26,26 @@ export function createFDv2RecoveryTimer(): FDv2RecoveryTimer {
     },
 
     // Scheduling replaces any pending deadline. Each schedule creates a new
-    // promise, so consumers can detect a replaced timer by identity.
+    // promise, so consumers can detect a replaced timer by identity. Long
+    // deadlines re-arm in chunks so the platform timer limit cannot fire them
+    // early.
     schedule(ttlMs: number): void {
       if (closed) {
         return;
       }
       cancel();
+      const deadline = Date.now() + Math.max(ttlMs, 0);
       pending = new Promise<void>((resolve) => {
-        handle = setTimeout(() => {
-          handle = undefined;
-          resolve();
-        }, ttlMs);
+        const arm = () => {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) {
+            handle = undefined;
+            resolve();
+            return;
+          }
+          handle = setTimeout(arm, Math.min(remaining, MAX_TIMER_DELAY_MS));
+        };
+        arm();
       });
     },
 

@@ -287,7 +287,7 @@ it('rejects when a cache initializer returns transfer-none but synchronizers exi
   const statusManager = makeStatusManager();
   const nonePayload = makePayload({ type: 'none' });
 
-  // A synchronizer that produces a unexpected shutdown immediately, so no data is
+  // A synchronizer that produces an unexpected shutdown immediately, so no data is
   // delivered and the orchestrator exhausts all sources and rejects.
   const sync = makeMockSynchronizer([
     shutdown(makeErrorInfo(), { fdv1Fallback: false }, 'unexpected'),

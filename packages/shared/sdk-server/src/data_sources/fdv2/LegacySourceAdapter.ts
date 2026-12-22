@@ -242,17 +242,28 @@ function transportKind(error: { status?: number; code?: number } | undefined): D
  * Normalizes a polling failure so the orchestrator result keeps its kind and
  * HTTP status. The raw value can be a plain object or an Error.
  */
-export function asPollingError(err: unknown, serverDirectedDelay?: number): LDPollingError {
+export function asPollingError(
+  err: unknown,
+  serverDirectedDelay?: number,
+  status?: number,
+): LDPollingError {
   try {
     if (err instanceof LDPollingError) {
       const delay = serverDirectedDelay ?? readErrorServerDirectedDelayMs(err);
-      return new LDPollingError(err.kind, err.message, err.status, err.recoverable, delay);
+      return new LDPollingError(
+        err.kind,
+        err.message,
+        status ?? err.status,
+        err.recoverable,
+        delay,
+      );
     }
     const raw = err as { message?: string; status?: number; code?: number } | undefined;
+    const resolvedStatus = status ?? httpStatusOf(raw);
     return new LDPollingError(
-      transportKind(raw),
+      resolvedStatus !== undefined ? DataSourceErrorKind.ErrorResponse : transportKind(raw),
       raw?.message ?? String(err),
-      httpStatusOf(raw),
+      resolvedStatus,
       true,
       serverDirectedDelay,
     );

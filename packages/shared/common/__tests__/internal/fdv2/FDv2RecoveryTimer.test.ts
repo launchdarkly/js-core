@@ -64,6 +64,24 @@ it('remains usable after clear', async () => {
   timer.close();
 });
 
+it('does not fire early for a delay above the platform timer limit', async () => {
+  const timer = createFDv2RecoveryTimer();
+  const limit = 2 ** 31 - 1;
+  timer.schedule(limit + 1000);
+  let settled = false;
+  void timer.promise!.then(() => {
+    settled = true;
+  });
+
+  await jest.advanceTimersByTimeAsync(limit);
+  expect(settled).toBe(false);
+  await jest.advanceTimersByTimeAsync(999);
+  expect(settled).toBe(false);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(settled).toBe(true);
+  timer.close();
+});
+
 it('cancels a pending deadline on close and refuses later schedules', async () => {
   const timer = createFDv2RecoveryTimer();
   timer.schedule(1000);

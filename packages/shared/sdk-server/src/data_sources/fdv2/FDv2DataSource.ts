@@ -135,6 +135,8 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   let closed = false;
   let inInitializerPhase = true;
   let dataReceived = false;
+  let initializerBasisReceived = false;
+  let recoveryInitializerRun = false;
   let getSelector: () => string | undefined = () => undefined;
   let activeEvents: { put(event: SyncEvent): void } | undefined;
   let lastReportedState: subsystem.DataSourceState | undefined;
@@ -262,14 +264,33 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   ): Promise<void> {
     recoveryTimer.clear();
     recoveryDeadline = undefined;
+    const directedDelayRemaining =
+      serverDirectedDelayUntil !== undefined ? Math.max(serverDirectedDelayUntil - now(), 0) : 0;
+    serverDirectedDelayUntil = undefined;
     logger?.info('Fallback TTL elapsed, restarting FDv2 data sources.');
     manager.fdv2Recovery();
     if (config.synchronizerFactories.length === 0 && config.initializerFactories.length > 0) {
       // With no synchronizers to restart, recovery re-runs the full
-      // initialization flow instead of closing as exhausted.
+      // initialization flow instead of closing as exhausted. A server-directed
+      // delay still applies to the initializer request.
+      if (directedDelayRemaining > 0) {
+        // eslint-disable-next-line no-await-in-loop
+        if (!(await wait(directedDelayRemaining))) {
+          return;
+        }
+        if (isStopped(manager)) {
+          return;
+        }
+      }
       manager.resetInitializers();
-      // eslint-disable-next-line no-use-before-define
-      await runInitializers(manager, dataCallback, statusCallback);
+      initializerBasisReceived = false;
+      recoveryInitializerRun = true;
+      try {
+        // eslint-disable-next-line no-use-before-define
+        await runInitializers(manager, dataCallback, statusCallback);
+      } finally {
+        recoveryInitializerRun = false;
+      }
     }
   }
 
@@ -487,6 +508,9 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       }
       if (result.type === 'changeSet' && result.payload.state) {
         inInitializerPhase = false;
+        if (recoveryInitializerRun) {
+          initializerBasisReceived = true;
+        }
         logger?.info(`Initialized via '${manager.currentName}'.`);
         return false;
       }
@@ -510,6 +534,11 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   ): Promise<void> {
     phase = 'synchronizer';
     if (config.synchronizerFactories.length === 0 && recoveryDeadline === undefined) {
+      if (initializerBasisReceived) {
+        // Initializer-only data is in place; the store callback settles
+        // readiness.
+        return;
+      }
       if (config.initializerFactories.length === 0) {
         logger?.warn(
           'The data source will not connect to LaunchDarkly for feature flag data due to no initializers or synchronizers configured.',
@@ -585,10 +614,15 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         const earliestUnpark = manager.earliestUnpark();
         const recoveryAt = recoveryDeadline;
         if (earliestUnpark === undefined && manager.eligibleCount > 0) {
-          // A park expired between selection and this check. Select again.
+          // A park expired between selection and this check.
           continue;
         }
         if (earliestUnpark === undefined && recoveryAt === undefined) {
+          if (config.synchronizerFactories.length === 0 && initializerBasisReceived) {
+            // Initializer-only data is in place; the store callback settles
+            // readiness.
+            return;
+          }
           const error = new Error(
             dataReceived
               ? 'All data sources exhausted.'
@@ -651,6 +685,11 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           return;
         }
         if (event.type === 'recovery') {
+          if (recoveryDeadline !== undefined && now() < recoveryDeadline) {
+            // A capped delay woke before the deadline; wait the remainder.
+            selectPreferred = true;
+            continue;
+          }
           // eslint-disable-next-line no-await-in-loop
           await applyFdv2Recovery(manager, dataCallback, statusCallback);
         }
@@ -812,14 +851,9 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             lastReported = reported;
           }
 
-          // An unprompted shutdown without a directive is unexpected even when
-          // the source supplies a normal failure class. Parking prevents immediate
-          // reconstruction of a source that keeps returning terminal results.
-          // A directive-driven shutdown uses the reported failure class instead.
-          const unexpected =
-            result.type === 'status' &&
-            (result.failureClass === 'unexpected' ||
-              (result.state === 'shutdown' && !result.fdv1Fallback));
+          // Only an unexpected failure parks the source. A normal shutdown
+          // fails over without parking.
+          const unexpected = result.type === 'status' && result.failureClass === 'unexpected';
           // A shutdown result always ends this source instance, whatever its
           // failure class. The error callback contract includes it.
           const isShutdownResult = result.type === 'status' && result.state === 'shutdown';
@@ -851,7 +885,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
               scheduleFdv2Recovery(result);
               if (unexpected) {
                 active = false;
-                failoverAfterPark = true;
               } else if (isShutdownResult) {
                 // A shutdown FDv1 result must not be read again. Block the
                 // closed slot so recovery waits for the existing deadline
@@ -874,6 +907,11 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             // backoff instead of retiring it permanently.
             parkCurrentSynchronizer(manager, name, unexpectedCause(result), serverDirectedDelay);
             failoverAfterPark = !wasFDv1;
+            active = false;
+          } else if (isShutdownResult) {
+            // A normal shutdown ends this source instance and fails over
+            // without parking.
+            manager.blockCurrentSynchronizer();
             active = false;
           }
           // Conditions are evaluated after results as well as on ticks, so a
@@ -975,6 +1013,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       serverDirectedDelayUntil = undefined;
       lastError = undefined;
       recoveryDeadline = undefined;
+      initializerBasisReceived = false;
       // Publish the tracked promise before run() executes so a reentrant
       // start() from the initial status callback returns this same run.
       let resolveRun!: () => void;

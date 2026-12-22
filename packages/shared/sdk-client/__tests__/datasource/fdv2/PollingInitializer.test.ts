@@ -148,7 +148,7 @@ it('exhausts retries on recoverable error then returns unexpected shutdown', asy
   expect(sleep).toHaveBeenCalledTimes(3);
 });
 
-it('returns a unexpected shutdown immediately when a recoverable error carries a fallback directive', async () => {
+it('returns an unexpected shutdown immediately when a recoverable error carries a fallback directive', async () => {
   const requestor: FDv2Requestor = {
     poll: jest.fn().mockResolvedValue({
       status: 500,
@@ -172,7 +172,7 @@ it('returns a unexpected shutdown immediately when a recoverable error carries a
   expect(sleep).not.toHaveBeenCalled();
 });
 
-it('returns a unexpected shutdown immediately when a fallback directive accompanies an unparseable body', async () => {
+it('returns an unexpected shutdown immediately when a fallback directive accompanies an unparseable body', async () => {
   const requestor: FDv2Requestor = {
     poll: jest.fn().mockResolvedValue({
       status: 200,

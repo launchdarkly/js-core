@@ -391,6 +391,24 @@ describe('given a one shot initializer', () => {
     initializer.close();
   });
 
+  it('keeps the response status on a body-read failure', async () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(new Error('body read failed'), undefined, undefined, false, undefined, 401),
+    );
+
+    const result = await initializer.run();
+
+    expect(result).toMatchObject({
+      state: 'shutdown',
+      failureClass: 'unexpected',
+      errorInfo: expect.objectContaining({
+        kind: DataSourceErrorKind.ErrorResponse,
+        statusCode: 401,
+      }),
+    });
+    initializer.close();
+  });
+
   it('returns the server TTL with a payload directive', async () => {
     requestor.requestAllData = jest.fn((cb) =>
       cb(undefined, jsonData, undefined, true, {

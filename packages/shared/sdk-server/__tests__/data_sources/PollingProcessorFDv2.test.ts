@@ -387,11 +387,40 @@ describe('given a polling processor', () => {
 
     await new Promise<void>((resolve) => setImmediate(resolve));
 
-    expect(dataCallback).not.toHaveBeenCalled();
+    expect(dataCallback).toHaveBeenCalledTimes(1);
     const lastCall = statusCallback.mock.calls[statusCallback.mock.calls.length - 1];
     expect(lastCall[0]).toBe(subsystem.DataSourceState.Interrupted);
     expect(lastCall[1]).toBeInstanceOf(GoodbyeSignal);
     expect(lastCall[1].fallback).toEqual({ fdv1Fallback: true, fdv1FallbackTtlMs: 60000 });
+    expect(dataCallback.mock.invocationCallOrder[0]).toBeLessThan(
+      statusCallback.mock.invocationCallOrder[statusCallback.mock.invocationCallOrder.length - 1],
+    );
+  });
+
+  it('delivers a payload that follows a fallback goodbye before the goodbye signal', async () => {
+    const mixedEvents = {
+      events: [
+        { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
+        ...allFDv2Events.events,
+      ],
+    };
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(undefined, JSON.stringify(mixedEvents), headers, false),
+    );
+
+    const dataCallback = jest.fn();
+    const statusCallback = jest.fn();
+    processor.start(dataCallback, statusCallback);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(dataCallback).toHaveBeenCalledTimes(1);
+    const lastCall = statusCallback.mock.calls[statusCallback.mock.calls.length - 1];
+    expect(lastCall[0]).toBe(subsystem.DataSourceState.Interrupted);
+    expect(lastCall[1]).toBeInstanceOf(GoodbyeSignal);
+    expect(dataCallback.mock.invocationCallOrder[0]).toBeLessThan(
+      statusCallback.mock.invocationCallOrder[statusCallback.mock.invocationCallOrder.length - 1],
+    );
   });
 
   it('preserves a deferred fallback goodbye when a later event throws', async () => {
@@ -412,11 +441,14 @@ describe('given a polling processor', () => {
 
     await new Promise<void>((resolve) => setImmediate(resolve));
 
-    expect(dataCallback).not.toHaveBeenCalled();
+    expect(dataCallback).toHaveBeenCalledTimes(1);
     const lastCall = statusCallback.mock.calls[statusCallback.mock.calls.length - 1];
     expect(lastCall[0]).toBe(subsystem.DataSourceState.Interrupted);
     expect(lastCall[1]).toBeInstanceOf(GoodbyeSignal);
     expect(lastCall[1].fallback).toEqual({ fdv1Fallback: true, fdv1FallbackTtlMs: 60000 });
+    expect(dataCallback.mock.invocationCallOrder[0]).toBeLessThan(
+      statusCallback.mock.invocationCallOrder[statusCallback.mock.invocationCallOrder.length - 1],
+    );
   });
 
   // A valid body that produces zero payloads (e.g. a heartbeat-only response) has no data
@@ -1406,29 +1438,77 @@ describe('given a polling processor', () => {
   });
 
   it('treats a 304 as a valid poll after a selectorless full response', async () => {
-    const shortProcessor = new PollingProcessorFDv2(
-      requestor as unknown as Requestor,
-      0.05,
-      new TestLogger(),
-    );
-    const selectorlessBody = JSON.parse(fdv2JsonData);
-    selectorlessBody.events[2].data = { state: '', version: 0 };
-    let callCount = 0;
-    requestor.requestAllData = jest.fn((cb) => {
-      callCount += 1;
-      if (callCount === 1) {
-        cb(undefined, JSON.stringify(selectorlessBody), headers, false, undefined, 200);
-      } else {
-        cb(undefined, null, headers, false, undefined, 304);
-      }
-    });
+    jest.useFakeTimers();
+    try {
+      const shortProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        0.05,
+        new TestLogger(),
+      );
+      const selectorlessBody = JSON.parse(fdv2JsonData);
+      selectorlessBody.events[2].data = { state: '', version: 0 };
+      let callCount = 0;
+      requestor.requestAllData = jest.fn((cb) => {
+        callCount += 1;
+        if (callCount === 1) {
+          cb(undefined, JSON.stringify(selectorlessBody), headers, false, undefined, 200);
+        } else {
+          cb(undefined, null, headers, false, undefined, 304);
+        }
+      });
 
-    const first = await shortProcessor.next();
-    expect(first.type).toBe('changeSet');
-    const second = await shortProcessor.next();
-    expect(second).toMatchObject({ state: 'valid' });
-    expect(requestor.invalidateETagCache).not.toHaveBeenCalled();
-    shortProcessor.close();
+      const first = await shortProcessor.next();
+      expect(first.type).toBe('changeSet');
+      const second = await shortProcessor.next();
+      expect(second).toMatchObject({ state: 'valid' });
+
+      await jest.advanceTimersByTimeAsync(50);
+      const third = await shortProcessor.next();
+      expect(third).toMatchObject({ state: 'valid' });
+      expect(requestor.invalidateETagCache).not.toHaveBeenCalled();
+      shortProcessor.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('treats a 304 as valid after a selectorless full payload delivered before an ordinary goodbye', async () => {
+    jest.useFakeTimers();
+    try {
+      const shortProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        0.05,
+        new TestLogger(),
+      );
+      const selectorlessBody = JSON.parse(fdv2JsonData);
+      selectorlessBody.events[2].data = { state: '', version: 0 };
+      selectorlessBody.events.push({
+        event: 'goodbye',
+        data: { reason: 'server shutdown' },
+      });
+      let callCount = 0;
+      requestor.requestAllData = jest.fn((cb) => {
+        callCount += 1;
+        if (callCount === 1) {
+          cb(undefined, JSON.stringify(selectorlessBody), headers, false, undefined, 200);
+        } else {
+          cb(undefined, null, headers, false, undefined, 304);
+        }
+      });
+
+      const first = await shortProcessor.next();
+      expect(first.type).toBe('changeSet');
+      const second = await shortProcessor.next();
+      expect(second).toMatchObject({ state: 'goodbye' });
+
+      await jest.advanceTimersByTimeAsync(1000);
+      const third = await shortProcessor.next();
+      expect(third).toMatchObject({ state: 'valid' });
+      expect(requestor.invalidateETagCache).not.toHaveBeenCalled();
+      shortProcessor.close();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('delivers a completed payload before an ordinary goodbye and uses the directed delay', () => {
@@ -1487,6 +1567,25 @@ describe('given a polling processor', () => {
       state: 'shutdown',
       fdv1Fallback: true,
       fdv1FallbackTtlMs: 45000,
+    });
+    processor.close();
+  });
+
+  it('keeps the response status on a recoverable body-read failure', async () => {
+    const bodyError = new Error('body read failed');
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(bodyError, undefined, headers, false, undefined, 503),
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({
+      state: 'interrupted',
+      failureClass: 'normal',
+      errorInfo: expect.objectContaining({
+        kind: DataSourceErrorKind.ErrorResponse,
+        statusCode: 503,
+      }),
     });
     processor.close();
   });

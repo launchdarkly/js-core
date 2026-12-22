@@ -167,7 +167,7 @@ export default class PollingProcessorFDv2
         );
         const fallbackTtlMs = fallbackDirective.fdv1FallbackTtlMs;
         const headerDelay = readServerDirectedDelayMs(headers);
-        const pollingError = err ? asPollingError(err, headerDelay) : undefined;
+        const pollingError = err ? asPollingError(err, headerDelay, status) : undefined;
         const serverDirectedDelay = pollingError?.serverDirectedDelay ?? headerDelay;
         const error = err ? snapshotHttpError(err) : undefined;
         const fallbackError = isFallbackError(err);
@@ -379,14 +379,7 @@ export default class PollingProcessorFDv2
                 return;
               }
               if (fallback.fdv1Fallback && !this._processResponseAsFDv1) {
-                if (bufferedPayloads.length > 0) {
-                  deferredGoodbye = { reason, fallback };
-                  return;
-                }
-                statusCallback(
-                  subsystemCommon.DataSourceState.Interrupted,
-                  new GoodbyeSignal(reason, fallback),
-                );
+                deferredGoodbye = { reason, fallback };
                 return;
               }
               // Without a directive, a goodbye is an ordinary interruption.
@@ -471,33 +464,33 @@ export default class PollingProcessorFDv2
               }
               return;
             }
-            if (hadActionableError) {
-              // The error handler already routed the interruption; buffered
-              // payloads stay suppressed. The body was never applied, so drop
-              // the cached response and refetch. A deferred directive still
-              // applies even though its accompanying payload was rejected.
-              this._invalidateCache();
-              if (deferredGoodbye) {
-                statusCallback(
-                  subsystemCommon.DataSourceState.Interrupted,
-                  new GoodbyeSignal(deferredGoodbye.reason, deferredGoodbye.fallback),
-                );
-                return;
-              }
-            } else if (deferredGoodbye) {
+            if (deferredGoodbye) {
               // Deliver every valid payload first, then surface the goodbye
               // directive. The orchestrator engages FDv1 after the data is
               // applied, and no further poll is scheduled.
               bufferedPayloads.forEach((entry) => dataCallback(entry.basis, entry.data));
+              if (hadActionableError) {
+                // The body was not fully applied, so drop the cached response.
+                this._invalidateCache();
+              }
               statusCallback(
                 subsystemCommon.DataSourceState.Interrupted,
                 new GoodbyeSignal(deferredGoodbye.reason, deferredGoodbye.fallback),
               );
               return;
+            }
+            if (hadActionableError) {
+              // The error handler already routed the interruption; buffered
+              // payloads stay suppressed. The body was never applied, so drop
+              // the cached response and refetch.
+              this._invalidateCache();
             } else if (deferredOrdinaryGoodbye) {
               // Deliver every valid payload, then report the goodbye. The
               // processor polls again with the failure backoff.
               bufferedPayloads.forEach((entry) => dataCallback(entry.basis, entry.data));
+              if (!requestSelector && !this._orchestratorSelectorGetter() && !missingBasis) {
+                this._acceptedSelectorlessResponse = true;
+              }
               recordPollFailure();
               statusCallback(
                 subsystemCommon.DataSourceState.Interrupted,
@@ -554,6 +547,7 @@ export default class PollingProcessorFDv2
 
             // A deferred in-band directive still applies when a later event throws.
             if (deferredGoodbye) {
+              bufferedPayloads.forEach((entry) => dataCallback(entry.basis, entry.data));
               statusCallback(
                 subsystemCommon.DataSourceState.Interrupted,
                 new GoodbyeSignal(deferredGoodbye.reason, deferredGoodbye.fallback),
