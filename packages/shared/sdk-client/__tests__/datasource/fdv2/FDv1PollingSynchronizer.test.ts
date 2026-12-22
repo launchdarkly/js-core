@@ -174,7 +174,7 @@ it('produces interrupted on a recoverable HTTP error and continues polling', asy
   sync.close();
 });
 
-it('produces terminal error on an unrecoverable HTTP error and stops polling', async () => {
+it('produces unexpected shutdown on an unrecoverable HTTP error and stops polling', async () => {
   const requestor: Requestor = {
     requestPayload: jest.fn().mockRejectedValue(new LDRequestError('Unauthorized', 401)),
   };
@@ -187,7 +187,7 @@ it('produces terminal error on an unrecoverable HTTP error and stops polling', a
 
   expect(result.type).toBe('status');
   if (result.type === 'status') {
-    expect(result.state).toBe('terminal_error');
+    expect(result.state).toBe('shutdown');
     expect(result.fdv1Fallback).toBe(false);
   }
 

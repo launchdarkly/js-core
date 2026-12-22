@@ -31,7 +31,6 @@ import {
   interrupted,
   NO_FALLBACK,
   shutdown,
-  terminalError,
   valid,
 } from './FDv2SourceResult';
 import type {
@@ -106,7 +105,6 @@ export {
   RECOVERY_TIMEOUT_MS,
   resolveFallbackTtlMs,
   shutdown,
-  terminalError,
   valid,
 };
 

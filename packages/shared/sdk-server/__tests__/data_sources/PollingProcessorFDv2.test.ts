@@ -1405,9 +1405,96 @@ describe('given a polling processor', () => {
     }
   });
 
+  it('treats a 304 as a valid poll after a selectorless full response', async () => {
+    const shortProcessor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      0.05,
+      new TestLogger(),
+    );
+    const selectorlessBody = JSON.parse(fdv2JsonData);
+    selectorlessBody.events[2].data = { state: '', version: 0 };
+    let callCount = 0;
+    requestor.requestAllData = jest.fn((cb) => {
+      callCount += 1;
+      if (callCount === 1) {
+        cb(undefined, JSON.stringify(selectorlessBody), headers, false, undefined, 200);
+      } else {
+        cb(undefined, null, headers, false, undefined, 304);
+      }
+    });
+
+    const first = await shortProcessor.next();
+    expect(first.type).toBe('changeSet');
+    const second = await shortProcessor.next();
+    expect(second).toMatchObject({ state: 'valid' });
+    expect(requestor.invalidateETagCache).not.toHaveBeenCalled();
+    shortProcessor.close();
+  });
+
+  it('delivers a completed payload before an ordinary goodbye and uses the directed delay', () => {
+    jest.useFakeTimers();
+    try {
+      const body = JSON.stringify({
+        events: [
+          ...allFDv2Events.events,
+          { event: 'goodbye', data: { reason: 'server shutdown' } },
+        ],
+      });
+      requestor.requestAllData = jest.fn((cb) =>
+        cb(undefined, body, { ...headers, 'retry-after': '2' }, false, undefined, 200),
+      );
+      const shortProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        0.05,
+        new TestLogger(),
+      );
+      shortProcessor.start(mockDataCallback, mockStatusCallback);
+
+      expect(mockDataCallback).toHaveBeenCalledWith(
+        true,
+        expect.objectContaining({ payload: expect.objectContaining({ type: 'full' }) }),
+      );
+      expect(mockStatusCallback).toHaveBeenLastCalledWith(
+        subsystem.DataSourceState.Interrupted,
+        expect.any(GoodbyeSignal),
+      );
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+
+      // The next poll waits for the directed delay, not the healthy cadence.
+      jest.advanceTimersByTime(1999);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(1);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+      shortProcessor.stop();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('reads the fallback TTL from headers when the directive argument is omitted', async () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(
+        undefined,
+        null,
+        { ...headers, 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '45' },
+        true,
+      ),
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({
+      state: 'shutdown',
+      fdv1Fallback: true,
+      fdv1FallbackTtlMs: 45000,
+    });
+    processor.close();
+  });
+
   it('reports a no-change response without a basis as a normal interruption', async () => {
     const requestor = {
       requestAllData: jest.fn((cb) => cb(undefined, null, headers)),
+      invalidateETagCache: jest.fn(),
     };
     const processor = new PollingProcessorFDv2(
       requestor as unknown as Requestor,

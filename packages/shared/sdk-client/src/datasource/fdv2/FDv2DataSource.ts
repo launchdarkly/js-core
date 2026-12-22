@@ -164,7 +164,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   // The orchestration loops intentionally use await-in-loop for sequential
   // state machine processing, one result at a time.
   async function runInitializers(): Promise<void> {
-    // Tracks whether any initializer reported interrupted/terminal_error.
+    // Tracks whether any initializer reported interrupted/shutdown.
     // Used below so the cache-only exhaustion branch does not overwrite
     // that error status with VALID.
     let errorReportedDuringInit = false;
@@ -192,7 +192,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       } else if (result.type === 'status') {
         switch (result.state) {
           case 'interrupted':
-          case 'terminal_error':
             logger?.warn(`Initializer failed: ${result.errorInfo?.message ?? 'unknown error'}`);
             reportStatusError(result);
             errorReportedDuringInit = true;
@@ -371,14 +370,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
                   `Synchronizer interrupted: ${syncResult.errorInfo?.message ?? 'unknown error'}`,
                 );
                 reportStatusError(syncResult);
-                break;
-              case 'terminal_error':
-                logger?.error(
-                  `Synchronizer terminal error: ${syncResult.errorInfo?.message ?? 'unknown error'}`,
-                );
-                reportStatusError(syncResult);
-                sourceManager.blockCurrentSynchronizer();
-                synchronizerRunning = false;
                 break;
               case 'valid':
                 statusManager.requestStateUpdate('VALID');

@@ -16,7 +16,6 @@ const {
   errorInfoFromInvalidData,
   errorInfoFromNetworkError,
   shutdown,
-  terminalError,
 } = internal;
 type FDv2SourceResult = internal.FDv2SourceResult;
 type Synchronizer = internal.Synchronizer;
@@ -127,7 +126,11 @@ export function createFDv1PollingSynchronizer(
           logger?.error(httpErrorMessage(err as HttpErrorResponse, 'FDv1 polling request'));
           stopped = true;
           shutdownResolve?.(
-            terminalError(errorInfoFromHttpError(requestError.status), { fdv1Fallback: false }),
+            shutdown(
+              errorInfoFromHttpError(requestError.status),
+              { fdv1Fallback: false },
+              'unexpected',
+            ),
           );
           shutdownResolve = undefined;
           return;

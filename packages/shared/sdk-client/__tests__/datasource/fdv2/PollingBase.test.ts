@@ -88,7 +88,7 @@ describe('given a network error', () => {
 });
 
 describe('given an unrecoverable HTTP error', () => {
-  it('returns terminal error for 401', async () => {
+  it('returns unexpected shutdown for 401', async () => {
     const requestor = makeRequestor({
       status: 401,
       headers: makeHeaders(),
@@ -99,12 +99,12 @@ describe('given an unrecoverable HTTP error', () => {
 
     expect(result.type).toBe('status');
     if (result.type === 'status') {
-      expect(result.state).toBe('terminal_error');
+      expect(result.state).toBe('shutdown');
       expect(result.errorInfo?.statusCode).toBe(401);
     }
   });
 
-  it('returns terminal error for 403', async () => {
+  it('returns unexpected shutdown for 403', async () => {
     const requestor = makeRequestor({
       status: 403,
       headers: makeHeaders(),
@@ -114,7 +114,7 @@ describe('given an unrecoverable HTTP error', () => {
     const result = await poll(requestor, undefined, logger);
 
     if (result.type === 'status') {
-      expect(result.state).toBe('terminal_error');
+      expect(result.state).toBe('shutdown');
     }
   });
 });
@@ -304,7 +304,7 @@ describe('given a goodbye event in the response', () => {
     }
   });
 
-  it('emits terminal_error when the response header signals fallback', async () => {
+  it('emits shutdown when the response header signals fallback', async () => {
     const body = makeFDv2Body([{ event: 'goodbye', data: { reason: 'bye' } }]);
     const requestor = makeRequestor({
       status: 200,
@@ -316,7 +316,7 @@ describe('given a goodbye event in the response', () => {
 
     expect(result.type).toBe('status');
     if (result.type !== 'status') return;
-    expect(result.state).toBe('terminal_error');
+    expect(result.state).toBe('shutdown');
     expect(result.fdv1Fallback).toBe(true);
     expect((result as any).fdv1FallbackTtlMs).toBe(45000);
   });

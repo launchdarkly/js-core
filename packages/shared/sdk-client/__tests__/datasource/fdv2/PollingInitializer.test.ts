@@ -70,7 +70,7 @@ it('returns shutdown when close is called before poll completes', async () => {
   resolveRequest(makeSuccessResponse({}));
 });
 
-it('returns terminal error on unrecoverable HTTP error without retrying', async () => {
+it('returns unexpected shutdown on unrecoverable HTTP error without retrying', async () => {
   const requestor: FDv2Requestor = {
     poll: jest.fn().mockResolvedValue({
       status: 401,
@@ -84,7 +84,7 @@ it('returns terminal error on unrecoverable HTTP error without retrying', async 
 
   expect(result.type).toBe('status');
   if (result.type === 'status') {
-    expect(result.state).toBe('terminal_error');
+    expect(result.state).toBe('shutdown');
   }
   expect(requestor.poll).toHaveBeenCalledTimes(1);
 });
@@ -126,7 +126,7 @@ it('retries on network error and succeeds', async () => {
   expect(sleep).toHaveBeenCalledTimes(1);
 });
 
-it('exhausts retries on recoverable error then returns terminal error', async () => {
+it('exhausts retries on recoverable error then returns unexpected shutdown', async () => {
   const requestor: FDv2Requestor = {
     poll: jest.fn().mockResolvedValue({
       status: 500,
@@ -140,7 +140,7 @@ it('exhausts retries on recoverable error then returns terminal error', async ()
 
   expect(result.type).toBe('status');
   if (result.type === 'status') {
-    expect(result.state).toBe('terminal_error');
+    expect(result.state).toBe('shutdown');
     expect(result.errorInfo?.statusCode).toBe(500);
   }
   // 1 initial + 3 retries = 4 total
@@ -148,7 +148,7 @@ it('exhausts retries on recoverable error then returns terminal error', async ()
   expect(sleep).toHaveBeenCalledTimes(3);
 });
 
-it('returns a terminal error immediately when a recoverable error carries a fallback directive', async () => {
+it('returns a unexpected shutdown immediately when a recoverable error carries a fallback directive', async () => {
   const requestor: FDv2Requestor = {
     poll: jest.fn().mockResolvedValue({
       status: 500,
@@ -162,7 +162,7 @@ it('returns a terminal error immediately when a recoverable error carries a fall
 
   expect(result.type).toBe('status');
   if (result.type === 'status') {
-    expect(result.state).toBe('terminal_error');
+    expect(result.state).toBe('shutdown');
     expect(result.errorInfo?.statusCode).toBe(500);
     expect(result.fdv1Fallback).toBe(true);
     expect(result.fdv1FallbackTtlMs).toBe(300000);
@@ -172,7 +172,7 @@ it('returns a terminal error immediately when a recoverable error carries a fall
   expect(sleep).not.toHaveBeenCalled();
 });
 
-it('returns a terminal error immediately when a fallback directive accompanies an unparseable body', async () => {
+it('returns a unexpected shutdown immediately when a fallback directive accompanies an unparseable body', async () => {
   const requestor: FDv2Requestor = {
     poll: jest.fn().mockResolvedValue({
       status: 200,
@@ -188,7 +188,7 @@ it('returns a terminal error immediately when a fallback directive accompanies a
   // applies even though the body itself never parses.
   expect(result.type).toBe('status');
   if (result.type === 'status') {
-    expect(result.state).toBe('terminal_error');
+    expect(result.state).toBe('shutdown');
     expect(result.fdv1Fallback).toBe(true);
     expect(result.fdv1FallbackTtlMs).toBeGreaterThanOrEqual(
       internal.DEFAULT_FDV1_FALLBACK_TTL_MS / 2,
@@ -199,7 +199,7 @@ it('returns a terminal error immediately when a fallback directive accompanies a
   expect(sleep).not.toHaveBeenCalled();
 });
 
-it('exhausts retries on network error then returns terminal error', async () => {
+it('exhausts retries on network error then returns unexpected shutdown', async () => {
   const requestor: FDv2Requestor = {
     poll: jest.fn().mockRejectedValue(new Error('network failure')),
   };
@@ -209,7 +209,7 @@ it('exhausts retries on network error then returns terminal error', async () => 
 
   expect(result.type).toBe('status');
   if (result.type === 'status') {
-    expect(result.state).toBe('terminal_error');
+    expect(result.state).toBe('shutdown');
     expect(result.errorInfo?.message).toBe('network failure');
   }
   expect(requestor.poll).toHaveBeenCalledTimes(4);

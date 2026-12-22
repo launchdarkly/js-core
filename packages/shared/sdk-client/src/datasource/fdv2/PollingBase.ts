@@ -11,7 +11,7 @@ const {
   errorInfoFromUnknown,
   goodbye,
   interrupted,
-  terminalError,
+  shutdown,
 } = internal;
 type FDv2SourceResult = internal.FDv2SourceResult;
 
@@ -25,8 +25,8 @@ function getEnvironmentId(headers: { get(name: string): string | null }): string
  * A poll response must collapse every protocol action into a single result,
  * and the result must carry the response's fallback directive. A payload
  * becomes a change set with the directive. A goodbye paired with the directive
- * is a terminal error. A server error is an interruption with the server's
- * reason.
+ * is an unexpected shutdown. A server error is an interruption with the
+ * server's reason.
  *
  * PayloadProcessor cannot provide this shape. It dispatches a separate callback
  * for each action. It does not collapse a whole response into one result, and
@@ -60,11 +60,11 @@ function processEvents(
         break;
       case 'goodbye':
         // A plain goodbye is a status the orchestrator doesn't treat as an
-        // error. When it's paired with a fallback directive, report it as a
-        // terminal error instead so the orchestrator actually records the
-        // error and moves off this source rather than quietly continuing.
+        // error. When it's paired with a fallback directive, report it as an
+        // unexpected shutdown instead so the orchestrator records the error and
+        // moves off this source rather than quietly continuing.
         if (fallback.fdv1Fallback) {
-          earlyResult = terminalError(errorInfoFromUnknown(action.reason), fallback);
+          earlyResult = shutdown(errorInfoFromUnknown(action.reason), fallback, 'unexpected');
         } else {
           earlyResult = goodbye(action.reason, fallback);
         }
@@ -104,7 +104,7 @@ function processEvents(
  * returns an {@link FDv2SourceResult}.
  *
  * Recoverable errors produce interrupted results; unrecoverable HTTP errors
- * produce terminal errors.
+ * produce shutdown results.
  *
  * @internal
  */
@@ -142,7 +142,9 @@ export async function poll(
       // network failure surfaced without a status code); treat that as
       // recoverable the same as a retryable HTTP status.
       const recoverable = response.status <= 0 || isHttpRecoverable(response.status);
-      return recoverable ? interrupted(errorInfo, directive) : terminalError(errorInfo, directive);
+      return recoverable
+        ? interrupted(errorInfo, directive)
+        : shutdown(errorInfo, directive, 'unexpected');
     }
 
     // Successful response - process FDv2 events

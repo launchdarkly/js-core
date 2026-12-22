@@ -248,11 +248,10 @@ describe('FDv2 selectorless readiness', () => {
     expect(callbacks.onError).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'Initializer response was not a full basis.' }),
     );
-    expect(callbacks.onFailed).toHaveBeenCalledWith(
-      expect.objectContaining({ message: 'Initializer response was not a full basis.' }),
-    );
+    // Recovery is pending, so initialization does not fail.
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
     await expect(client.waitForInitialization({ timeout: 1 })).rejects.toThrow(
-      'Initializer response was not a full basis.',
+      'waitForInitialization timed out after 1 seconds.',
     );
   });
 
@@ -442,20 +441,19 @@ describe('FDv2 selectorless readiness', () => {
     const initialization = client.waitForInitialization({ timeout: 10 });
     await waitFor(() => initCallbacks.length > 0);
 
-    // The basis is accepted while its store write is still pending, so startup has not failed.
-    expect(callbacks.onError).not.toHaveBeenCalled();
-    expect(callbacks.onFailed).not.toHaveBeenCalled();
-
-    initCallbacks[0]();
-    await initialization;
-
+    // Recovery is pending, so the error is reported without failing startup.
     expect(callbacks.onError).toHaveBeenCalledWith(
       expect.objectContaining({
         message:
           'The server directed FDv1 fallback and no FDv1 fallback synchronizer is configured.',
       }),
     );
-    expect(callbacks.onFailed).toHaveBeenCalledTimes(1);
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
+
+    initCallbacks[0]();
+    await initialization;
+
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
     expect(client.initialized()).toBe(true);
   });
 

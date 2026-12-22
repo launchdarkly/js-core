@@ -34,14 +34,14 @@ export interface FDv2DataSourceConfig {
   fdv1FallbackSynchronizer?: SynchronizerFactory;
   logger?: LDLogger;
   onInitializerPhaseComplete?: () => void;
-  // Called when a directed fallback has no FDv1 fallback to run. The source
-  // stays interrupted until the fallback TTL elapses and recovery runs. The
-  // client reports this error.
-  onUnrecoverableError?: (error: Error) => void;
   // Called when a source reports a terminal or unexpected error. The
   // orchestrator still moves to the next source. The client logs this error
   // without treating initialization as failed.
   onSourceError?: (error: Error) => void;
+  // Called when the server directs FDv1 fallback but no FDv1 fallback is
+  // configured. The source stays interrupted until recovery runs. The client
+  // reports this error without treating initialization as failed.
+  onFdv1FallbackError?: (error: Error) => void;
   conditions?: ConditionConfig;
   now?: () => number;
   random?: () => number;
@@ -192,15 +192,27 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       if (deadline === undefined) {
         return true;
       }
-      const remaining = deadline - now();
+      const nowMs = now();
+      // A pending recovery deadline must wake the wait so recovery runs
+      // before the next source starts.
+      if (recoveryDeadline !== undefined && nowMs >= recoveryDeadline) {
+        return true;
+      }
+      const remaining = deadline - nowMs;
       if (remaining <= 0) {
         if (serverDirectedDelayUntil === deadline) {
           serverDirectedDelayUntil = undefined;
         }
         return true;
       }
+      const recoveryRemaining =
+        recoveryDeadline !== undefined ? recoveryDeadline - nowMs : undefined;
+      const waitMs =
+        recoveryRemaining !== undefined && recoveryRemaining < remaining
+          ? recoveryRemaining
+          : remaining;
       // eslint-disable-next-line no-await-in-loop
-      if (!(await wait(remaining))) {
+      if (!(await wait(waitMs))) {
         return false;
       }
     }
@@ -286,7 +298,9 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         : new Error(
             'The server directed FDv1 fallback and no FDv1 fallback synchronizer is configured.',
           );
-      invokeErrorCallback(config.onUnrecoverableError, error);
+      // Recovery is scheduled, so the error is recoverable. Report it without
+      // failing initialization.
+      invokeErrorCallback(config.onFdv1FallbackError, error);
     }
   }
 
@@ -378,7 +392,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     statusCallback: (status: subsystem.DataSourceState, err?: any) => void,
   ): Promise<boolean> {
     phase = 'initializer';
-    const hasSynchronizers = config.synchronizerFactories.length > 0;
     while (!isStopped(manager)) {
       let initializer: Initializer | undefined;
       try {
@@ -445,7 +458,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         if (
           status?.errorInfo !== undefined &&
           (status.state === 'shutdown' || status.failureClass === 'unexpected') &&
-          (!status.fdv1Fallback || !hasSynchronizers || manager.hasFDv1Fallback)
+          (!status.fdv1Fallback || manager.hasFDv1Fallback)
         ) {
           invokeErrorCallback(config.onSourceError, statusErrorFromInfo(status.errorInfo));
           if (isStopped(manager)) {
@@ -453,7 +466,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           }
         }
       }
-      if (result.fdv1Fallback && hasSynchronizers) {
+      if (result.fdv1Fallback) {
         inInitializerPhase = false;
         // Close the initializer before the manager updates the source slots.
         manager.closeActive();
@@ -519,6 +532,14 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       if (!(await waitForServerDirectedDelay(manager))) {
         return;
       }
+      if (recoveryDeadline !== undefined && now() >= recoveryDeadline) {
+        // The recovery deadline elapsed during the directed delay. Restart
+        // FDv2 before selecting a source, including the FDv1 fallback.
+        // eslint-disable-next-line no-await-in-loop
+        await applyFdv2Recovery(manager, dataCallback, statusCallback);
+        selectPreferred = true;
+        continue;
+      }
       let synchronizer: Synchronizer | undefined;
       try {
         synchronizer = selectPreferred
@@ -563,6 +584,10 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         }
         const earliestUnpark = manager.earliestUnpark();
         const recoveryAt = recoveryDeadline;
+        if (earliestUnpark === undefined && manager.eligibleCount > 0) {
+          // A park expired between selection and this check. Select again.
+          continue;
+        }
         if (earliestUnpark === undefined && recoveryAt === undefined) {
           const error = new Error(
             dataReceived

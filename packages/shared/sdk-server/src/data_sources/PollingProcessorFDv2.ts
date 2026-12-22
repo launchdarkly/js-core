@@ -87,6 +87,10 @@ export default class PollingProcessorFDv2
 
   private _statusCallback?: (status: subsystemCommon.DataSourceState, err?: any) => void;
 
+  // True when the last accepted response carried no selector. A later 304
+  // revalidates that response, so it is a healthy poll.
+  private _acceptedSelectorlessResponse = false;
+
   /**
    * @param _requestor to fetch flags
    * @param _pollInterval in seconds controlling how frequently polling request is made
@@ -109,6 +113,11 @@ export default class PollingProcessorFDv2
       resetPolicy: createAfterConsecutiveSuccesses(2),
       operatingCadenceMs: 1000 * this._pollInterval,
     });
+  }
+
+  private _invalidateCache(): void {
+    this._acceptedSelectorlessResponse = false;
+    this._requestor.invalidateETagCache();
   }
 
   private _scheduleNextPoll(
@@ -143,9 +152,7 @@ export default class PollingProcessorFDv2
         body,
         headers,
         fallbackToFDv1,
-        fallbackDirectiveOrStatus: internal.FallbackDirective | number = {
-          fdv1Fallback: false,
-        },
+        fallbackDirectiveOrStatus?: internal.FallbackDirective | number,
         statusArg?: number,
       ) => {
         if (this._stopped) {
@@ -154,13 +161,16 @@ export default class PollingProcessorFDv2
 
         const status =
           typeof fallbackDirectiveOrStatus === 'number' ? fallbackDirectiveOrStatus : statusArg;
+        // A legacy caller omits the directive. Build it from the headers so
+        // the fallback TTL is not lost.
+        const headerDirective: internal.FallbackDirective = {
+          fdv1Fallback: !!fallbackToFDv1,
+          fdv1FallbackTtlMs: fallbackToFDv1 ? readFallbackTtlMs(headers) : undefined,
+        };
         const fallbackDirective: internal.FallbackDirective =
           typeof fallbackDirectiveOrStatus === 'number'
-            ? {
-                fdv1Fallback: !!fallbackToFDv1,
-                fdv1FallbackTtlMs: fallbackToFDv1 ? readFallbackTtlMs(headers) : undefined,
-              }
-            : fallbackDirectiveOrStatus;
+            ? headerDirective
+            : (fallbackDirectiveOrStatus ?? headerDirective);
         const fallbackTtlMs = fallbackDirective.fdv1FallbackTtlMs;
         const headerDelay = readServerDirectedDelayMs(headers);
         const pollingError = err ? asPollingError(err, headerDelay) : undefined;
@@ -324,6 +334,11 @@ export default class PollingProcessorFDv2
           let missingBasis = false;
           let deferredFallback = false;
           let deferredGoodbye: { reason: string; fallback: internal.FallbackDirective } | undefined;
+          // A goodbye without a directive still lets the poll continue. Its
+          // buffered payloads are delivered first, and the next poll backs off.
+          let deferredOrdinaryGoodbye:
+            | { reason: string; fallback: internal.FallbackDirective }
+            | undefined;
           const bufferDirectivePayloads = fallbackToFDv1 && !this._processResponseAsFDv1;
           const bufferedPayloads: Array<{ basis: boolean; data: any }> = [];
           try {
@@ -381,11 +396,8 @@ export default class PollingProcessorFDv2
                 return;
               }
               // Without a directive, a goodbye is an ordinary interruption.
-              hadActionableError = true;
-              statusCallback(
-                subsystemCommon.DataSourceState.Interrupted,
-                new GoodbyeSignal(reason, fallback),
-              );
+              // Deliver any completed payloads first.
+              deferredOrdinaryGoodbye = { reason, fallback };
             });
             payloadProcessor.addServerErrorListener((_id, reason) => {
               payloadFailed = true;
@@ -470,7 +482,7 @@ export default class PollingProcessorFDv2
               // payloads stay suppressed. The body was never applied, so drop
               // the cached response and refetch. A deferred directive still
               // applies even though its accompanying payload was rejected.
-              this._requestor.invalidateETagCache();
+              this._invalidateCache();
               if (deferredGoodbye) {
                 statusCallback(
                   subsystemCommon.DataSourceState.Interrupted,
@@ -488,8 +500,17 @@ export default class PollingProcessorFDv2
                 new GoodbyeSignal(deferredGoodbye.reason, deferredGoodbye.fallback),
               );
               return;
+            } else if (deferredOrdinaryGoodbye) {
+              // Deliver every valid payload, then report the goodbye. The
+              // processor polls again with the failure backoff.
+              bufferedPayloads.forEach((entry) => dataCallback(entry.basis, entry.data));
+              recordPollFailure();
+              statusCallback(
+                subsystemCommon.DataSourceState.Interrupted,
+                new GoodbyeSignal(deferredOrdinaryGoodbye.reason, deferredOrdinaryGoodbye.fallback),
+              );
             } else if (bufferedPayloads.length === 0) {
-              this._requestor.invalidateETagCache();
+              this._invalidateCache();
               recordPollFailure();
               statusCallback(
                 subsystemCommon.DataSourceState.Interrupted,
@@ -511,7 +532,7 @@ export default class PollingProcessorFDv2
                 dataCallback(entry.basis, entry.data);
               });
               if (missingBasis) {
-                this._requestor.invalidateETagCache();
+                this._invalidateCache();
                 recordPollFailure();
                 statusCallback(
                   subsystemCommon.DataSourceState.Interrupted,
@@ -522,13 +543,16 @@ export default class PollingProcessorFDv2
                 );
               } else {
                 reportValid();
+                if (!requestSelector && !this._orchestratorSelectorGetter()) {
+                  this._acceptedSelectorlessResponse = true;
+                }
               }
             }
           } catch {
             // The body could not be parsed, so it was never applied. Drop the
             // cached response so the next poll refetches it instead of
             // revalidating it.
-            this._requestor.invalidateETagCache();
+            this._invalidateCache();
             // We could not parse this JSON. Report the problem and fall through to
             // start another poll.
             this._logger?.error('Response contained invalid data');
@@ -567,7 +591,7 @@ export default class PollingProcessorFDv2
           // successful poll and must not count toward a retry reset. Drop the
           // cached response so the next poll refetches it instead of
           // revalidating an empty body.
-          this._requestor.invalidateETagCache();
+          this._invalidateCache();
           recordPollFailure();
           statusCallback(
             subsystemCommon.DataSourceState.Interrupted,
@@ -583,9 +607,13 @@ export default class PollingProcessorFDv2
           // source can recover and count toward its reset. A requestor that
           // does not supply a status takes the same path.
           reportValid();
+        } else if (this._acceptedSelectorlessResponse) {
+          // The 304 revalidates the last accepted response.
+          reportValid();
         } else {
           // A no-change answer for a request that carried no basis cannot be
           // valid because the source holds no data to be up to date about.
+          this._invalidateCache();
           recordPollFailure();
           statusCallback(
             subsystemCommon.DataSourceState.Interrupted,
@@ -613,6 +641,7 @@ export default class PollingProcessorFDv2
     selectorGetter?: () => string | undefined,
   ) {
     this._statusCallback = statusCallback; // hold reference for usage in stop()
+    this._acceptedSelectorlessResponse = false;
     statusCallback(subsystemCommon.DataSourceState.Initializing);
     this._poll(dataCallback, statusCallback, selectorGetter);
   }

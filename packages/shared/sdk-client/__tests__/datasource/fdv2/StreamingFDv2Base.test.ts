@@ -270,7 +270,7 @@ describe.each([408, 429, 500, 503])('given recoverable HTTP error %d', (status) 
 });
 
 describe.each([401, 403])('given irrecoverable HTTP error %d', (status) => {
-  it('stops and produces terminal_error status', async () => {
+  it('stops and produces shutdown status', async () => {
     const mockEventSource = createMockEventSource();
     const mockRequests = createMockRequests(mockEventSource);
     const base = createBase(mockRequests, logger);
@@ -287,7 +287,7 @@ describe.each([401, 403])('given irrecoverable HTTP error %d', (status) => {
     expect(result.type).toBe('status');
     if (result.type !== 'status') return;
 
-    expect(result.state).toBe('terminal_error');
+    expect(result.state).toBe('shutdown');
     expect(result.errorInfo?.statusCode).toBe(status);
 
     base.close();
@@ -312,7 +312,7 @@ it('detects x-ld-fd-fallback header and sets fdv1Fallback', async () => {
   expect(result.type).toBe('status');
   if (result.type !== 'status') return;
 
-  expect(result.state).toBe('terminal_error');
+  expect(result.state).toBe('shutdown');
   expect(result.fdv1Fallback).toBe(true);
 
   base.close();
@@ -570,7 +570,7 @@ it('reads x-ld-fd-fallback-ttl on the error path', async () => {
   const result = await base.takeResult();
   expect(result.type).toBe('status');
   if (result.type !== 'status') return;
-  expect(result.state).toBe('terminal_error');
+  expect(result.state).toBe('shutdown');
   expect(result.fdv1Fallback).toBe(true);
   expect((result as any).fdv1FallbackTtlMs).toBe(60000);
 
@@ -599,7 +599,7 @@ it('defers the open fallback directive to the next changeSet', async () => {
   base.close();
 });
 
-it('emits terminal_error for a goodbye with protocolFallbackTTL', async () => {
+it('emits shutdown for a goodbye with protocolFallbackTTL', async () => {
   const mockEventSource = createMockEventSource();
   const mockRequests = createMockRequests(mockEventSource);
   const base = createBase(mockRequests, logger);
@@ -613,14 +613,14 @@ it('emits terminal_error for a goodbye with protocolFallbackTTL', async () => {
   const result = await base.takeResult();
   expect(result.type).toBe('status');
   if (result.type !== 'status') return;
-  expect(result.state).toBe('terminal_error');
+  expect(result.state).toBe('shutdown');
   expect(result.fdv1Fallback).toBe(true);
   expect((result as any).fdv1FallbackTtlMs).toBe(60000);
 
   base.close();
 });
 
-it('emits terminal_error for a goodbye when a deferred open directive is pending', async () => {
+it('emits shutdown for a goodbye when a deferred open directive is pending', async () => {
   // When onopen sets pendingFallback but the goodbye event has no protocolFallbackTTL,
   // the pending directive triggers the fallback path with the deferred TTL.
   const mockEventSource = createMockEventSource();
@@ -640,7 +640,7 @@ it('emits terminal_error for a goodbye when a deferred open directive is pending
   const result = await base.takeResult();
   expect(result.type).toBe('status');
   if (result.type !== 'status') return;
-  expect(result.state).toBe('terminal_error');
+  expect(result.state).toBe('shutdown');
   expect(result.fdv1Fallback).toBe(true);
   expect(result.fdv1FallbackTtlMs).toBe(45000);
 
@@ -671,7 +671,7 @@ it('prefers the in-band goodbye directive TTL over a pending onopen-deferred TTL
   const result = await base.takeResult();
   expect(result.type).toBe('status');
   if (result.type !== 'status') return;
-  expect(result.state).toBe('terminal_error');
+  expect(result.state).toBe('shutdown');
   expect(result.fdv1Fallback).toBe(true);
   expect(result.fdv1FallbackTtlMs).toBe(60000);
 
@@ -1036,7 +1036,7 @@ it('surfaces a deferred fallback directive on a non-retryable errorFilter error'
   const result = await base.takeResult();
   expect(result.type).toBe('status');
   if (result.type !== 'status') return;
-  expect(result.state).toBe('terminal_error');
+  expect(result.state).toBe('shutdown');
   expect(result.fdv1Fallback).toBe(true);
   expect(result.fdv1FallbackTtlMs).toBe(75000);
 

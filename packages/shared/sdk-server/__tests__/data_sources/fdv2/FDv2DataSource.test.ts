@@ -316,8 +316,8 @@ it('reports the initializer shutdown error and logs the failure', async () => {
   await running;
 });
 
-it('continues to the next initializer when a directive has no synchronizers', async () => {
-  const onUnrecoverableError = jest.fn();
+it('engages the fallback when an initializer directs it with no synchronizers', async () => {
+  const onFdv1FallbackError = jest.fn();
   const dataCallback = jest.fn();
   const partial = { ...payload, type: 'partial' as const };
   const first: InitializerFactory = {
@@ -338,19 +338,28 @@ it('continues to the next initializer when a directive has no synchronizers', as
   const source = createFDv2DataSource({
     initializerFactories: [first, second],
     synchronizerFactories: [],
-    onUnrecoverableError,
+    onFdv1FallbackError,
     logger,
   });
 
-  await source.start(dataCallback, jest.fn(), () => undefined);
-
-  expect(secondRun).toHaveBeenCalledTimes(1);
-  expect(dataCallback).toHaveBeenCalledWith(true, expect.objectContaining({ payload }));
-  expect(onUnrecoverableError).not.toHaveBeenCalled();
+  jest.useFakeTimers();
+  try {
+    const running = source.start(dataCallback, jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(secondRun).not.toHaveBeenCalled();
+    expect(dataCallback).not.toHaveBeenCalled();
+    expect(onFdv1FallbackError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Initializer response was not a full basis.' }),
+    );
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('notifies when a synchronizer-directed fallback has no FDv1 fallback', async () => {
-  const onUnrecoverableError = jest.fn();
+  const onFdv1FallbackError = jest.fn();
   const primary: SynchronizerFactory = {
     name: 'primary',
     create: () => ({
@@ -361,7 +370,7 @@ it('notifies when a synchronizer-directed fallback has no FDv1 fallback', async 
   const source = createFDv2DataSource({
     initializerFactories: [],
     synchronizerFactories: [primary],
-    onUnrecoverableError,
+    onFdv1FallbackError,
     logger,
   });
 
@@ -369,7 +378,7 @@ it('notifies when a synchronizer-directed fallback has no FDv1 fallback', async 
   try {
     const running = source.start(jest.fn(), jest.fn(), () => undefined);
     await jest.advanceTimersByTimeAsync(0);
-    expect(onUnrecoverableError).toHaveBeenCalledWith(
+    expect(onFdv1FallbackError).toHaveBeenCalledWith(
       expect.objectContaining({
         message:
           'The server directed FDv1 fallback and no FDv1 fallback synchronizer is configured.',
@@ -1256,6 +1265,69 @@ it('retries the earliest parked source instead of reporting exhaustion', async (
     expect(primaryCreate).toHaveBeenCalledTimes(1);
     await jest.advanceTimersByTimeAsync(1);
 
+    expect(primaryCreate).toHaveBeenCalledTimes(2);
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('selects again when a park expires during the exhaustion check', async () => {
+  jest.useFakeTimers();
+  try {
+    let clock = 0;
+    const primaryCreate = jest.fn(() =>
+      onceThenPending(shutdown(errorInfoFromUnknown('primary failed'), noFallback, 'unexpected')),
+    );
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [{ name: 'primary', create: primaryCreate }],
+      logger,
+      random: () => 0,
+      now: () => {
+        clock += 80000;
+        return clock;
+      },
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(2000);
+
+    expect(primaryCreate).toHaveBeenCalledTimes(2);
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('recovers FDv2 before starting FDv1 when the recovery deadline elapses during a directed delay', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 500 };
+    const primaryCreate = jest.fn(() => onceThenPending(changeSet(payload, undefined, directive)));
+    const fdv1Create = jest.fn(() =>
+      onceThenPending(
+        interrupted(errorInfoFromUnknown('slow down'), noFallback, 'unexpected', false, 5000),
+      ),
+    );
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [{ name: 'primary', create: primaryCreate }],
+      fdv1FallbackSynchronizer: { name: 'FDv1 Polling', create: fdv1Create },
+      conditions: { initFallbackTimeoutMs: false, recoveryTimeoutMs: 1000 },
+      logger,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(primaryCreate).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(4000);
+    expect(fdv1Create).toHaveBeenCalledTimes(1);
     expect(primaryCreate).toHaveBeenCalledTimes(2);
     source.stop();
     await running;
@@ -2256,14 +2328,15 @@ it('labels an initializer callback failure with the initializer phase', async ()
 it('applies initializer data when a directive has no synchronizers', async () => {
   const dataCallback = jest.fn();
   const statusCallback = jest.fn();
+  const run = jest
+    .fn()
+    .mockResolvedValue(
+      changeSet(payload, undefined, { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 }),
+    );
   const initializer: InitializerFactory = {
     name: 'initializer',
     create: () => ({
-      run: jest
-        .fn()
-        .mockResolvedValue(
-          changeSet(payload, undefined, { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 }),
-        ),
+      run,
       close: jest.fn(),
     }),
   };
@@ -2273,13 +2346,22 @@ it('applies initializer data when a directive has no synchronizers', async () =>
     logger,
   });
 
-  await source.start(dataCallback, statusCallback, () => undefined);
+  jest.useFakeTimers();
+  try {
+    const running = source.start(dataCallback, statusCallback, () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
 
-  expect(dataCallback).toHaveBeenCalledWith(true, expect.objectContaining({ payload }));
-  expect(statusCallback).toHaveBeenLastCalledWith(
-    subsystem.DataSourceState.Closed,
-    expect.objectContaining({ name: 'ExhaustedDataSources' }),
-  );
+    expect(dataCallback).toHaveBeenCalledWith(true, expect.objectContaining({ payload }));
+    expect(statusCallback).toHaveBeenCalledWith(subsystem.DataSourceState.Interrupted, undefined);
+
+    // Recovery reruns the initializer chain when there are no synchronizers.
+    await jest.advanceTimersByTimeAsync(300000);
+    expect(run).toHaveBeenCalledTimes(2);
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('closes the active synchronizer when the data callback throws', async () => {
@@ -2756,8 +2838,7 @@ it('reports a terminal synchronizer error that carries the FDv1 directive', asyn
 });
 
 it('reports a directed terminal error once when no FDv1 fallback is configured', async () => {
-  const onSourceError = jest.fn();
-  const onUnrecoverableError = jest.fn();
+  const onFdv1FallbackError = jest.fn();
   const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 };
   const primary: SynchronizerFactory = {
     name: 'primary',
@@ -2771,8 +2852,7 @@ it('reports a directed terminal error once when no FDv1 fallback is configured',
   const source = createFDv2DataSource({
     initializerFactories: [],
     synchronizerFactories: [primary],
-    onSourceError,
-    onUnrecoverableError,
+    onFdv1FallbackError,
     logger,
   });
 
@@ -2780,8 +2860,8 @@ it('reports a directed terminal error once when no FDv1 fallback is configured',
   try {
     const running = source.start(jest.fn(), jest.fn(), () => undefined);
     await jest.advanceTimersByTimeAsync(0);
-    expect(onSourceError).not.toHaveBeenCalled();
-    expect(onUnrecoverableError).toHaveBeenCalledWith(
+    expect(onFdv1FallbackError).toHaveBeenCalledTimes(1);
+    expect(onFdv1FallbackError).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'terminal' }),
     );
     source.stop();
@@ -2887,8 +2967,7 @@ it('reports a terminal initializer error that carries the FDv1 directive', async
 });
 
 it('reports a directed initializer terminal error once when no FDv1 fallback is configured', async () => {
-  const onSourceError = jest.fn();
-  const onUnrecoverableError = jest.fn();
+  const onFdv1FallbackError = jest.fn();
   const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 };
   const initializer: InitializerFactory = {
     name: 'initializer',
@@ -2902,8 +2981,7 @@ it('reports a directed initializer terminal error once when no FDv1 fallback is 
   const source = createFDv2DataSource({
     initializerFactories: [initializer],
     synchronizerFactories: [],
-    onSourceError,
-    onUnrecoverableError,
+    onFdv1FallbackError,
     logger,
   });
 
@@ -2911,8 +2989,10 @@ it('reports a directed initializer terminal error once when no FDv1 fallback is 
   try {
     const running = source.start(jest.fn(), jest.fn(), () => undefined);
     await jest.advanceTimersByTimeAsync(0);
-    expect(onSourceError).toHaveBeenCalledWith(expect.objectContaining({ message: 'terminal' }));
-    expect(onUnrecoverableError).not.toHaveBeenCalled();
+    expect(onFdv1FallbackError).toHaveBeenCalledTimes(1);
+    expect(onFdv1FallbackError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'terminal' }),
+    );
     source.stop();
     await running;
   } finally {
@@ -3240,9 +3320,9 @@ it('does not report an old synchronizer construction failure after a re-entrant 
   await secondRun;
 });
 
-it('does not report an unrecoverable fallback error after a re-entrant restart', async () => {
+it('does not report a fallback error after a re-entrant restart', async () => {
   let source: ReturnType<typeof createFDv2DataSource>;
-  const onUnrecoverableError = jest.fn();
+  const onSourceError = jest.fn();
   let secondRun: unknown;
   let restarted = false;
   const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 };
@@ -3271,14 +3351,14 @@ it('does not report an unrecoverable fallback error after a re-entrant restart',
   source = createFDv2DataSource({
     initializerFactories: [],
     synchronizerFactories: [factory],
-    onUnrecoverableError,
+    onSourceError,
     logger,
   });
 
   const firstRun = source.start(jest.fn(), statusCallback, () => undefined);
   await waitFor(() => secondRun !== undefined);
   await firstRun;
-  expect(onUnrecoverableError).not.toHaveBeenCalled();
+  expect(onSourceError).not.toHaveBeenCalled();
   source.stop();
   await secondRun;
 });

@@ -23,7 +23,6 @@ const {
   goodbye,
   interrupted,
   shutdown,
-  terminalError,
 } = internal;
 type FDv2SourceResult = internal.FDv2SourceResult;
 
@@ -204,7 +203,7 @@ export function createStreamingBase(config: {
         putWithFallback(
           (fallback) =>
             fallback.fdv1Fallback
-              ? terminalError(errorInfoFromUnknown(action.reason), fallback)
+              ? shutdown(errorInfoFromUnknown(action.reason), fallback, 'unexpected')
               : goodbye(action.reason, fallback),
           goodbyeDirective,
         );
@@ -251,14 +250,14 @@ export function createStreamingBase(config: {
       // otherwise-recoverable HTTP status: the server is telling us to stop
       // trying FDv2 now rather than keep retrying this connection.
       logConnectionResult(false);
-      putWithFallback((fallback) => terminalError(errorInfo, fallback), directive);
+      putWithFallback((fallback) => shutdown(errorInfo, fallback, 'unexpected'), directive);
       return false;
     }
 
     if (!shouldRetry(err)) {
       config.logger?.error(httpErrorMessage(err, 'streaming request'));
       logConnectionResult(false);
-      putWithFallback((fallback) => terminalError(errorInfo, fallback));
+      putWithFallback((fallback) => shutdown(errorInfo, fallback, 'unexpected'));
       return false;
     }
 

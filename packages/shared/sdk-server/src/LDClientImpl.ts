@@ -698,13 +698,13 @@ function constructFDv2(
           initSuccess();
         }
       },
-      onUnrecoverableError: handleDataSourceError,
       onSourceError: (e) => {
         logger?.warn(`Data source error: ${errorMessage(e)}`);
       },
+      onFdv1FallbackError: handleDataSourceError,
     });
     dataSource = orchestrator;
-    const applyPayload = createPayloadListener(
+    payloadListener = createPayloadListener(
       dataSourceUpdates,
       logger,
       initSuccess,
@@ -723,12 +723,6 @@ function constructFDv2(
         }
       },
     );
-    payloadListener = (data) => {
-      if (data.payload.type === 'full') {
-        pendingFullPayloads += 1;
-      }
-      applyPayload(data);
-    };
   }
 
   return {

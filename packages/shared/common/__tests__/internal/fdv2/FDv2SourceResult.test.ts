@@ -12,7 +12,6 @@ import {
   hasPayloadData,
   interrupted,
   shutdown,
-  terminalError,
   valid,
 } from '../../../src/internal/fdv2/FDv2SourceResult';
 import type { Payload } from '../../../src/internal/fdv2/protocolHandler';
@@ -76,10 +75,6 @@ it('constructs valid, failure, goodbye, and shutdown results', () => {
     errorInfo,
     failureClass: 'unexpected',
   });
-  expect(terminalError(errorInfo, noFallback)).toMatchObject({
-    state: 'terminal_error',
-    errorInfo,
-  });
   expect(goodbye('server closed', noFallback)).toMatchObject({
     state: 'goodbye',
     reason: 'server closed',
@@ -101,8 +96,8 @@ it('carries a server-directed delay on failure results when one is reported', ()
     state: 'interrupted',
     serverDirectedDelay: 5000,
   });
-  expect(terminalError(errorInfo, noFallback, 'normal', 5000)).toMatchObject({
-    state: 'terminal_error',
+  expect(shutdown(errorInfo, noFallback, 'normal', 5000)).toMatchObject({
+    state: 'shutdown',
     serverDirectedDelay: 5000,
   });
 });
@@ -111,7 +106,7 @@ it('omits the server-directed delay when no failure reports one', () => {
   const errorInfo = errorInfoFromNetworkError('offline');
 
   expect(interrupted(errorInfo, noFallback, 'normal')).not.toHaveProperty('serverDirectedDelay');
-  expect(terminalError(errorInfo, noFallback)).not.toHaveProperty('serverDirectedDelay');
+  expect(shutdown(errorInfo, noFallback, 'unexpected')).not.toHaveProperty('serverDirectedDelay');
 });
 
 it('preserves failure metadata on shutdown and keeps the graceful result shape', () => {
