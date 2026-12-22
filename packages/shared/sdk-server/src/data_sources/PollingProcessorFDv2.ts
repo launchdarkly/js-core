@@ -24,9 +24,9 @@ import {
   createLegacySynchronizer,
   GoodbyeSignal,
   httpStatusOf,
-  readFallbackTtlMs,
   snapshotHttpError,
 } from './fdv2/LegacySourceAdapter';
+import { resolveRequestorResponse } from './fdv2/RequestorResponse';
 import Requestor from './Requestor';
 
 export type PollingErrorHandler = (err: LDPollingError) => void;
@@ -159,18 +159,12 @@ export default class PollingProcessorFDv2
           return;
         }
 
-        const status =
-          typeof fallbackDirectiveOrStatus === 'number' ? fallbackDirectiveOrStatus : statusArg;
-        // A legacy caller omits the directive. Build it from the headers so
-        // the fallback TTL is not lost.
-        const headerDirective: internal.FallbackDirective = {
-          fdv1Fallback: !!fallbackToFDv1,
-          fdv1FallbackTtlMs: fallbackToFDv1 ? readFallbackTtlMs(headers) : undefined,
-        };
-        const fallbackDirective: internal.FallbackDirective =
-          typeof fallbackDirectiveOrStatus === 'number'
-            ? headerDirective
-            : (fallbackDirectiveOrStatus ?? headerDirective);
+        const { fallbackDirective, status } = resolveRequestorResponse(
+          headers,
+          fallbackToFDv1,
+          fallbackDirectiveOrStatus,
+          statusArg,
+        );
         const fallbackTtlMs = fallbackDirective.fdv1FallbackTtlMs;
         const headerDelay = readServerDirectedDelayMs(headers);
         const pollingError = err ? asPollingError(err, headerDelay) : undefined;

@@ -97,6 +97,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   let initialized = false;
   let closed = false;
   let dataReceived = false;
+  let terminalInitializerError: StatusResult | undefined;
   let initResolve: (() => void) | undefined;
   let initReject: ((err: Error) => void) | undefined;
 
@@ -200,6 +201,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             if (result.errorInfo) {
               logger?.warn(`Initializer failed: ${result.errorInfo.message}`);
               reportStatusError(result);
+              terminalInitializerError = result;
               errorReportedDuringInit = true;
             }
             break;
@@ -271,6 +273,11 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       selectPreferred = false;
       if (synchronizer === undefined) {
         if (!initialized) {
+          if (terminalInitializerError) {
+            // No source remains to recover, so a failed initializer shutdown is
+            // terminal.
+            reportStatusError(terminalInitializerError, false);
+          }
           initReject?.(new Error('All data sources exhausted without receiving data.'));
           initResolve = undefined;
           initReject = undefined;

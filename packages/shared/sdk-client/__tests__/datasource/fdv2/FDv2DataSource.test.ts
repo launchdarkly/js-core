@@ -1,6 +1,8 @@
 import { internal, type ChangeSetResult } from '@launchdarkly/js-sdk-common';
 
+import { createDataSourceStatusManager } from '../../../src/datasource/DataSourceStatusManager';
 import { createFDv2DataSource } from '../../../src/datasource/fdv2/FDv2DataSource';
+import LDEmitter from '../../../src/LDEmitter';
 import {
   makeCacheInitFactory,
   makeErrorInfo,
@@ -305,6 +307,27 @@ it('rejects when a cache initializer returns transfer-none but synchronizers exi
   });
 
   await expect(ds.start()).rejects.toThrow('All data sources exhausted');
+  ds.close();
+});
+
+it('reports a closed status when one-shot initializers fail with shutdown', async () => {
+  const dataCallback = jest.fn();
+  const statusManager = createDataSourceStatusManager(new LDEmitter());
+  const failedShutdown = () =>
+    makeInitFactory(
+      makeMockInitializer(shutdown(makeErrorInfo(), { fdv1Fallback: false }, 'unexpected')),
+    );
+
+  const ds = createFDv2DataSource({
+    initializerFactories: [failedShutdown(), failedShutdown()],
+    synchronizerSlots: [],
+    dataCallback,
+    statusManager,
+    selectorGetter: noSelector,
+  });
+
+  await expect(ds.start()).rejects.toThrow('All data sources exhausted');
+  expect(statusManager.status.state).toBe('CLOSED');
   ds.close();
 });
 

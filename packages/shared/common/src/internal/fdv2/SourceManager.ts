@@ -7,8 +7,11 @@ import type { Synchronizer, SynchronizerFactory } from './Synchronizer';
 import type { SynchronizerSlot } from './SynchronizerSlot';
 
 export interface SourceManagerOptions {
+  /** Clock used for park deadlines. Injectable so tests can control time. */
   now?: () => number;
+  /** Random source used for park and failover jitter. Injectable so tests can control randomness. */
   random?: () => number;
+  /** Logger for park and unpark messages. */
   logger?: LDLogger;
   /**
    * Persisted park counts keyed by synchronizer factory. The manager writes

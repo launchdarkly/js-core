@@ -1,5 +1,6 @@
+import { jitteredDelayMs } from '../utils/jitter';
+
 const MAX_RETRY_DELAY = 30 * 1000; // Maximum retry delay 30 seconds.
-const JITTER_RATIO = 0.5; // Delay should be 50%-100% of calculated time.
 
 export interface Backoff {
   success(): void;
@@ -42,10 +43,6 @@ export class DefaultBackoff {
     return Math.min(delay, MAX_RETRY_DELAY);
   }
 
-  private _jitter(computedDelayMillis: number): number {
-    return computedDelayMillis - Math.trunc(this._random() * JITTER_RATIO * computedDelayMillis);
-  }
-
   /**
    * This function should be called when a connection attempt is successful.
    *
@@ -74,7 +71,7 @@ export class DefaultBackoff {
       this._retryCount = 0;
     }
     this._activeSince = undefined;
-    const delay = this._jitter(this._backoff());
+    const delay = jitteredDelayMs(this._backoff(), this._random);
     this._retryCount += 1;
     return delay;
   }
