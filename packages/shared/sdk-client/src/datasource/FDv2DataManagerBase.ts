@@ -544,10 +544,10 @@ export function createFDv2DataManagerBase(
         baseConfig.credential,
       );
 
-      // Re-check after the await; close() may have run while
-      // namespaceForEnvironment was pending.
-      if (closed) {
-        logger.debug(`${logTag} Identify aborted: closed during async setup.`);
+      // A newer identify or close clears or replaces this callback before it
+      // can mutate the active data source.
+      if (closed || pendingIdentifyReject !== identifyReject) {
+        logger.debug(`${logTag} Identify aborted: superseded during async setup.`);
         return;
       }
 

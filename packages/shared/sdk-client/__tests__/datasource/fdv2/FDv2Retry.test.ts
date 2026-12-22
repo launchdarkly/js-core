@@ -198,6 +198,45 @@ it('parks a synchronizer whose construction throws', async () => {
   ds.close();
 });
 
+it('parks a synchronizer when its construction error has a throwing message getter', async () => {
+  const payload = makePayload({ state: 'constructed' });
+  const hostile = new Error('unused');
+  Object.defineProperty(hostile, 'message', {
+    get() {
+      throw new Error('message getter escaped');
+    },
+  });
+  const slots = [
+    createSynchronizerSlot({
+      name: 'hostile',
+      create: () => {
+        throw hostile;
+      },
+    }),
+    createSynchronizerSlot({
+      name: 'working',
+      create: () => makeMockSynchronizer([changeSet(payload, { fdv1Fallback: false })]),
+    }),
+  ];
+  const logger = makeLogger();
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: slots,
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    logger,
+    random: () => 0,
+  });
+
+  const start = ds.start();
+  await jest.advanceTimersByTimeAsync(1000);
+  await expect(start).resolves.toBeUndefined();
+  expect(slots[0].parkCount).toBe(1);
+  expect(logger.error).toHaveBeenCalledWith("Error running synchronizer 'hostile': Unknown error");
+  ds.close();
+});
+
 it('does not let Retry-After shorten a park', async () => {
   const slots = [
     createSynchronizerSlot({

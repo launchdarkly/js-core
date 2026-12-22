@@ -1,5 +1,6 @@
 import { LDLogger } from '../../api/logging/LDLogger';
 import { FailureKind } from '../../errors';
+import { MAX_SERVER_DIRECTED_DELAY_MS } from '../../internal/fdv2/serverDirectedDelay';
 import { jitterAmountMs } from '../../utils/jitter';
 import { createAfterConsecutiveSuccesses, createAfterHealthyFor, ResetPolicy } from './ResetPolicy';
 
@@ -237,9 +238,12 @@ export function createRetryState(config: RetryStateConfig): RetryState {
 
       const exponent = attempts - 1;
       const base = serverDirectedBaseMs ?? minDelayMs;
+      const ceiling =
+        serverDirectedBaseMs === undefined ? maxDelayMs : MAX_SERVER_DIRECTED_DELAY_MS;
       let target = 0;
       if (base > 0) {
-        target = base >= maxDelayMs / 2 ** exponent ? maxDelayMs : base * 2 ** exponent;
+        // Compare before multiplying so an overflowing exponent selects the ceiling.
+        target = base >= ceiling / 2 ** exponent ? ceiling : base * 2 ** exponent;
       }
       nextDelayMs = Math.max(target - jitterAmountMs(target, random), operatingCadenceMs);
 
@@ -271,8 +275,7 @@ export function createRetryState(config: RetryStateConfig): RetryState {
       if (typeof delayMs !== 'number' || !Number.isFinite(delayMs) || delayMs < 0) {
         return false;
       }
-      serverDirectedBaseMs = delayMs;
-      attempts = 0;
+      serverDirectedBaseMs = Math.min(delayMs, MAX_SERVER_DIRECTED_DELAY_MS);
       return true;
     },
   };

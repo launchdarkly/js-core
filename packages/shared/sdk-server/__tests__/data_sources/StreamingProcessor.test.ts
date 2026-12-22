@@ -413,14 +413,14 @@ describe('given a stream processor with mock event source', () => {
     expect(secondDelay).toBeLessThanOrEqual(5000);
   });
 
-  it('restarts the backoff sequence when a new SSE base arrives after failures', () => {
+  it('preserves the backoff sequence when a new SSE base arrives after failures', () => {
     const strategy = mockEventSource.options.retryDelayStrategy;
     simulateError({ status: 500, message: 'transient' });
     simulateError({ status: 500, message: 'transient again' });
     strategy.setBaseDelay(2500);
     simulateError({ status: 500, message: 'transient after base' });
     const delay = strategy.nextRetryDelay(0);
-    expect(delay).toBeGreaterThan(1250);
-    expect(delay).toBeLessThanOrEqual(2500);
+    expect(delay).toBeGreaterThan(5000);
+    expect(delay).toBeLessThanOrEqual(10000);
   });
 });

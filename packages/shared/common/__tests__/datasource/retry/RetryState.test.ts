@@ -417,17 +417,30 @@ it('applies a persistent server-directed base to later failures', () => {
   expect(state.nextDelay).toEqual(28000);
 
   state.recordFailure('normal');
-  expect(state.nextDelay).toEqual(30000);
+  expect(state.nextDelay).toEqual(56000);
 });
 
-it('restarts the attempt sequence when a new persistent base arrives', () => {
+it('preserves the attempt sequence when a new persistent base arrives', () => {
   const state = streamingState();
   state.recordFailure('normal');
   state.recordFailure('normal');
   state.setServerDirectedBase(7000);
   state.recordFailure('normal');
-  expect(state.nextDelay).toEqual(7000);
+  expect(state.nextDelay).toEqual(28000);
 });
+
+it.each([
+  [400000, 400000],
+  [4000000, 3600000],
+])(
+  'uses the one-hour directed ceiling instead of the normal ceiling for %p ms',
+  (base, expected) => {
+    const state = streamingState();
+    state.setServerDirectedBase(base);
+    state.recordFailure('normal');
+    expect(state.nextDelay).toEqual(expected);
+  },
+);
 
 it('keeps a persistent server-directed base across a success', () => {
   const state = streamingState();

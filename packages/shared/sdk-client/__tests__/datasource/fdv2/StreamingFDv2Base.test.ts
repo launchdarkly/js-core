@@ -1385,6 +1385,28 @@ it('keeps the retained SSE retry base when a later value is invalid', async () =
   }
 });
 
+it('honors an SSE retry above the normal backoff ceiling on a normal failure', async () => {
+  const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+  options.retryDelayStrategy.setBaseDelay(400000);
+
+  try {
+    expect(simulateErrorFilter(mockRequests, { status: 503, message: 'unavailable' })).toBe(true);
+    expect(await base.takeResult()).toMatchObject({
+      state: 'interrupted',
+      serverDirectedDelay: 400000,
+    });
+    expect(options.retryDelayStrategy.nextRetryDelay(0)).toBe(400000);
+  } finally {
+    base.close();
+    random.mockRestore();
+  }
+});
+
 it('prefers an HTTP Retry-After header over the retained SSE retry base', async () => {
   const mockEventSource = createMockEventSource();
   const mockRequests = createMockRequests(mockEventSource);

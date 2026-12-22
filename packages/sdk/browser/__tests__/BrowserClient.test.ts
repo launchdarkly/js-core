@@ -391,6 +391,145 @@ describe('given a mock platform for a BrowserClient', () => {
     client.close();
   });
 
+  it('keeps queued identifies with sheddable false', async () => {
+    const client = makeClient(
+      'client-side-id',
+      { key: 'user-key-0', kind: 'user' },
+      AutoEnvAttributes.Disabled,
+      {
+        streaming: false,
+        logger,
+        diagnosticOptOut: true,
+        sendEvents: false,
+        fetchGoals: false,
+        // @ts-ignore dataSystem is internal.
+        dataSystem: {},
+      },
+      platform,
+    );
+    await client.start();
+
+    const options = { noTimeout: true, sheddable: false };
+    const first = client.identify({ key: 'user-key-1', kind: 'user' }, options);
+    const second = client.identify({ key: 'user-key-2', kind: 'user' }, options);
+    const third = client.identify({ key: 'user-key-3', kind: 'user' }, options);
+
+    await expect(first).resolves.toEqual({ status: 'shed' });
+    await expect(second).resolves.toEqual({ status: 'completed' });
+    await expect(third).resolves.toEqual({ status: 'completed' });
+    client.close();
+  });
+
+  it('settles a superseded identify while its asynchronous setup is pending', async () => {
+    const digests: Array<{
+      promise: Promise<string>;
+      resolve: (value: string) => void;
+      reject: (error: Error) => void;
+    }> = [];
+    platform.crypto.createHash = () => {
+      let resolve!: (value: string) => void;
+      let reject!: (error: Error) => void;
+      const promise = new Promise<string>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      digests.push({ promise, resolve, reject });
+      const hasher = {
+        update: () => hasher,
+        asyncDigest: () => promise,
+      };
+      return hasher;
+    };
+    const client = makeClient(
+      'client-side-id',
+      { key: 'user-key-0', kind: 'user' },
+      AutoEnvAttributes.Disabled,
+      {
+        streaming: false,
+        logger,
+        diagnosticOptOut: true,
+        sendEvents: false,
+        fetchGoals: false,
+        // @ts-ignore dataSystem is internal.
+        dataSystem: {},
+      },
+      platform,
+    );
+
+    let startResult: { status: string } | undefined;
+    client.start().then((result) => {
+      startResult = result;
+    });
+    await jest.advanceTimersByTimeAsync(0);
+    const initialDigestCount = digests.length;
+    expect(initialDigestCount).toBeGreaterThan(0);
+
+    const replacement = client.identify({ key: 'user-key-1', kind: 'user' }, { noTimeout: true });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(digests).toHaveLength(initialDigestCount + 1);
+    expect(startResult).toBeUndefined();
+
+    digests.slice(initialDigestCount).forEach((digest) => digest.resolve('hashed'));
+    await jest.advanceTimersByTimeAsync(0);
+    digests.slice(initialDigestCount).forEach((digest) => digest.resolve('hashed'));
+    await jest.advanceTimersByTimeAsync(0);
+    digests.slice(initialDigestCount).forEach((digest) => digest.resolve('hashed'));
+    await jest.advanceTimersByTimeAsync(0);
+    await expect(replacement).resolves.toEqual({ status: 'completed' });
+    expect(startResult).toEqual({ status: 'complete' });
+    expect(platform.requests.fetch).toHaveBeenCalledTimes(1);
+
+    digests.forEach((digest) => digest.resolve('stale-hashed'));
+    await jest.advanceTimersByTimeAsync(0);
+    digests.forEach((digest) => digest.resolve('stale-hashed'));
+    await jest.advanceTimersByTimeAsync(0);
+    digests.forEach((digest) => digest.resolve('stale-hashed'));
+    await jest.advanceTimersByTimeAsync(0);
+    expect(platform.requests.fetch).toHaveBeenCalledTimes(1);
+    client.close();
+  });
+
+  it('maps a before-hook rejection to shed after supersession', async () => {
+    let rejectStorage!: (error: Error) => void;
+    let firstStorageRead = true;
+    platform.storage.get = jest.fn(() => {
+      if (!firstStorageRead) {
+        return Promise.resolve(null);
+      }
+      firstStorageRead = false;
+      return new Promise((_resolve, reject) => {
+        rejectStorage = reject;
+      });
+    });
+    const client = makeClient(
+      'client-side-id',
+      { kind: 'user', anonymous: true },
+      AutoEnvAttributes.Disabled,
+      {
+        streaming: false,
+        logger,
+        diagnosticOptOut: true,
+        sendEvents: false,
+        fetchGoals: false,
+        // @ts-ignore dataSystem is internal.
+        dataSystem: {},
+      },
+      platform,
+    );
+
+    let startResult: { status: string } | undefined;
+    client.start().then((result) => {
+      startResult = result;
+    });
+    await jest.advanceTimersByTimeAsync(0);
+    const replacement = client.identify({ key: 'user-key-1', kind: 'user' }, { noTimeout: true });
+    rejectStorage(new Error('storage failed'));
+
+    await expect(replacement).resolves.toEqual({ status: 'completed' });
+    await expect(startResult).toEqual({ status: 'complete' });
+    client.close();
+  });
+
   it('calls beforeIdentify in order', async () => {
     const order: string[] = [];
     const client = makeClient(

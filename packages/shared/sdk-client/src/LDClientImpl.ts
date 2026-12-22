@@ -439,10 +439,12 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
         this.dataManager.supersedePendingIdentify();
       }
     };
-    this._activeIdentifySupersede = supersede;
     const callSitePromise = this._identifyQueue
       .execute(
         {
+          activate: () => {
+            this._activeIdentifySupersede = supersede;
+          },
           before: async () => {
             let context = await ensureKey(pristineContext, this.platform);
             if (this.autoEnvAttributes === AutoEnvAttributes.Enabled) {
@@ -483,12 +485,9 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
             this.logger.debug(`Identifying ${JSON.stringify(checkedContext)}`);
 
             dataManagerIdentifyStarted = true;
-            await this.dataManager.identify(
-              identifyResolve,
-              identifyReject,
-              checkedContext,
-              identifyOptions,
-            );
+            this.dataManager
+              .identify(identifyResolve, identifyReject, checkedContext, identifyOptions)
+              .catch(identifyReject);
 
             return identifyPromise;
           },
@@ -497,7 +496,10 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
               beforeResult?.afterIdentify?.({ status: 'completed' });
             } else if (res.status === 'shed') {
               beforeResult?.afterIdentify?.({ status: 'shed' });
-            } else if (res.status === 'error' && res.error instanceof IdentifySupersededError) {
+            } else if (
+              res.status === 'error' &&
+              (superseded || res.error instanceof IdentifySupersededError)
+            ) {
               beforeResult?.afterIdentify?.({ status: 'shed' });
             } else if (res.status === 'error') {
               beforeResult?.afterIdentify?.({ status: 'error' });
@@ -507,7 +509,10 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
         identifyOptions?.sheddable ?? false,
       )
       .then((res) => {
-        if (res.status === 'error' && res.error instanceof IdentifySupersededError) {
+        if (
+          res.status === 'error' &&
+          (superseded || res.error instanceof IdentifySupersededError)
+        ) {
           return { status: 'shed' } as LDIdentifyShed;
         }
         if (res.status === 'error') {

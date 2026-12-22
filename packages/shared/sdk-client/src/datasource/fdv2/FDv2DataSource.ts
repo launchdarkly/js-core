@@ -32,7 +32,12 @@ type Synchronizer = internal.Synchronizer;
 // Normalizes an unknown rejection value without letting a hostile value throw.
 function asError(error: unknown): Error {
   try {
-    return error instanceof Error ? error : new Error(String(error));
+    if (error instanceof Error) {
+      // Validate the accessor before callers read it for logging.
+      void error.message;
+      return error;
+    }
+    return new Error(String(error));
   } catch {
     return new Error('Unknown error');
   }
