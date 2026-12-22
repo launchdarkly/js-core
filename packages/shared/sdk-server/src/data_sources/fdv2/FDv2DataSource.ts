@@ -273,17 +273,8 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     }
   }
 
-  function parkCurrentSynchronizer(
-    manager: SourceManager,
-    name: string,
-    cause: Error,
-    serverDirectedDelayMs?: number,
-  ): void {
-    const parkDelay = manager.parkCurrentSynchronizer(serverDirectedDelayMs);
-    logger?.warn(
-      `Synchronizer '${name}' is backing off for ${Math.round(parkDelay / 1000)}s ` +
-        `after an unexpected error (${cause.message}); it will be retried.`,
-    );
+  function parkCurrentSynchronizer(manager: SourceManager, serverDirectedDelayMs?: number): number {
+    return manager.parkCurrentSynchronizer(serverDirectedDelayMs);
   }
 
   function unexpectedCause(result: FDv2SourceResult): Error {
@@ -449,7 +440,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         if (dataReceived) {
           config.onInitializerPhaseComplete?.();
           if (isStopped(manager)) {
-            return true;
+            return { fallbackEngaged: true, basisReceived };
           }
         }
         engageFDv1Fallback(manager, result, failureInfo, statusCallback);
@@ -527,7 +518,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         }
         const cause = asError(error);
         const name = manager.currentName ?? 'unknown';
-        logger?.error(`Error running synchronizer '${name}': ${errorMessage(error)}`);
         reportLifecycle(statusCallback, errorInfoFromError(cause));
         if (isStopped(manager)) {
           return;
@@ -536,7 +526,11 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         if (isStopped(manager)) {
           return;
         }
-        parkCurrentSynchronizer(manager, name, cause);
+        const parkDelay = parkCurrentSynchronizer(manager);
+        logger?.error(
+          `Synchronizer '${name}' is backing off for ${Math.round(parkDelay / 1000)}s ` +
+            `after a construction failure (${cause.message}); it will be retried.`,
+        );
         // Construction failures use the same park and failover path as result
         // failures.
         if (!manager.isCurrentFDv1Fallback) {
@@ -836,9 +830,18 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             errorInfo !== undefined &&
             (!result.fdv1Fallback || manager.hasFDv1Fallback)
           ) {
-            invokeErrorCallback(config.onSourceError, statusErrorFromInfo(errorInfo));
+            const error = statusErrorFromInfo(errorInfo);
+            invokeErrorCallback(config.onSourceError, error);
             if (isStopped(manager)) {
               break;
+            }
+            if (wasFDv1) {
+              // The FDv1 fallback is the last fallback. Report its failure to
+              // the application even though recovery is scheduled.
+              invokeErrorCallback(config.onFdv1FallbackError, error);
+              if (isStopped(manager)) {
+                break;
+              }
             }
           }
 
@@ -848,7 +851,12 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           // source only refreshes the recovery deadline.
           if (result.fdv1Fallback) {
             if (unexpected) {
-              parkCurrentSynchronizer(manager, name, unexpectedCause(result), serverDirectedDelay);
+              const cause = unexpectedCause(result);
+              const parkDelay = parkCurrentSynchronizer(manager, serverDirectedDelay);
+              logger?.warn(
+                `Synchronizer '${name}' is backing off for ${Math.round(parkDelay / 1000)}s ` +
+                  `after an unexpected error (${cause.message}); it will be retried.`,
+              );
             }
 
             if (wasFDv1) {
@@ -875,7 +883,12 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           } else if (unexpected) {
             // An unexpected failure parks the source for a bounded, escalating
             // backoff instead of retiring it permanently.
-            parkCurrentSynchronizer(manager, name, unexpectedCause(result), serverDirectedDelay);
+            const cause = unexpectedCause(result);
+            const parkDelay = parkCurrentSynchronizer(manager, serverDirectedDelay);
+            logger?.warn(
+              `Synchronizer '${name}' is backing off for ${Math.round(parkDelay / 1000)}s ` +
+                `after an unexpected error (${cause.message}); it will be retried.`,
+            );
             failoverAfterPark = !wasFDv1;
             active = false;
           }

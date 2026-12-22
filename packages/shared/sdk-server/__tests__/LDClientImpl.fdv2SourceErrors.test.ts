@@ -183,8 +183,8 @@ describe('FDv2 source errors', () => {
         dataSystem: {
           dataSource: {
             dataSourceOptionsType: 'custom',
-            initializers: [],
-            synchronizers: [{ type: 'polling', baseUri: 'http://sync', pollInterval: 1000 }],
+            initializers: [{ type: 'polling', baseUri: 'http://sync' }],
+            synchronizers: [],
           },
           fdv1Fallback: null,
         },
@@ -193,7 +193,7 @@ describe('FDv2 source errors', () => {
     );
 
     await expect(client.waitForInitialization({ timeout: 10 })).rejects.toThrow(
-      'All data sources exhausted without receiving data.',
+      'All initializers exhausted and there are no available synchronizers.',
     );
 
     expect(callbacks.onError).toHaveBeenCalledTimes(1);

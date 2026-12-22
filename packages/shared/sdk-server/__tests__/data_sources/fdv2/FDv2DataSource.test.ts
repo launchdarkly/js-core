@@ -1134,34 +1134,6 @@ it('parks an unexpected failure and starts the next source after failover delay'
   }
 });
 
-it('omits the no-data wording when exhaustion happens after receiving data', async () => {
-  const statusCallback = jest.fn();
-  const primary: SynchronizerFactory = {
-    name: 'primary',
-    create: () => ({
-      next: jest
-        .fn()
-        .mockResolvedValueOnce(changeSet(payload, undefined, noFallback))
-        .mockResolvedValueOnce(
-          shutdown(errorInfoFromUnknown('rejected'), noFallback, 'unexpected'),
-        ),
-      close: jest.fn(),
-    }),
-  };
-  const source = createFDv2DataSource({
-    initializerFactories: [],
-    synchronizerFactories: [primary],
-    logger,
-  });
-
-  await source.start(jest.fn(), statusCallback, () => undefined);
-
-  expect(statusCallback).toHaveBeenLastCalledWith(
-    subsystem.DataSourceState.Closed,
-    expect.objectContaining({ message: 'All data sources exhausted.' }),
-  );
-});
-
 it("does not hold an eligible fallback source behind another source's directed delay", async () => {
   jest.useFakeTimers();
   jest.setSystemTime(0);
@@ -3143,6 +3115,38 @@ it('reports a synchronizer construction failure to onSourceError and fails over'
   expect(onSourceError).toHaveBeenCalledWith(expect.objectContaining({ message: 'create failed' }));
   source.stop();
   await running;
+});
+
+it('logs a synchronizer construction failure at error level with the park delay', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const primary: SynchronizerFactory = {
+      name: 'primary',
+      create: () => {
+        throw new Error('create failed');
+      },
+    };
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [primary],
+      logger,
+      random: () => 0,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(logger.error).toHaveBeenCalledWith(
+      "Synchronizer 'primary' is backing off for 300s after a construction failure (create failed); it will be retried.",
+    );
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('is backing off'));
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('reports a terminal synchronizer error that carries the FDv1 directive', async () => {

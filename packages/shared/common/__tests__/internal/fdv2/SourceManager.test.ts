@@ -514,34 +514,6 @@ it('records park counts in the caller-supplied map', () => {
   manager.close();
 });
 
-it('ignores a non-finite operating cadence', () => {
-  const nanFactory = {
-    ...synchronizerFactory('primary'),
-    operatingCadenceMs: Number.NaN,
-  };
-  const manager = createSourceManager([], [createSynchronizerSlot(nanFactory)], () => undefined, {
-    now: () => 0,
-    random: () => 0,
-  });
-  manager.getNextSynchronizer();
-  expect(manager.parkCurrentSynchronizer()).toBe(300000);
-  manager.close();
-
-  const infiniteFactory = {
-    ...synchronizerFactory('primary'),
-    operatingCadenceMs: Number.POSITIVE_INFINITY,
-  };
-  const infinite = createSourceManager(
-    [],
-    [createSynchronizerSlot(infiniteFactory)],
-    () => undefined,
-    { now: () => 0, random: () => 0 },
-  );
-  infinite.getNextSynchronizer();
-  expect(infinite.parkCurrentSynchronizer()).toBe(300000);
-  infinite.close();
-});
-
 it('restores an escalated park count into a new slot', () => {
   const factory = synchronizerFactory('primary');
   const parkCounts = new Map<any, number>([[factory, 1]]);
@@ -557,7 +529,7 @@ it('restores an escalated park count into a new slot', () => {
   manager.close();
 });
 
-it('floors the park delay at the synchronizer operating cadence', () => {
+it('does not floor the park delay at the synchronizer operating cadence', () => {
   const factory = {
     ...synchronizerFactory('primary'),
     operatingCadenceMs: 600000,
@@ -570,12 +542,12 @@ it('floors the park delay at the synchronizer operating cadence', () => {
   );
   manager.getNextSynchronizer();
 
-  expect(manager.parkCurrentSynchronizer()).toBe(600000);
-  expect(manager.earliestUnpark()).toBe(600000);
+  expect(manager.parkCurrentSynchronizer()).toBe(300000);
+  expect(manager.earliestUnpark()).toBe(300000);
   manager.close();
 });
 
-it('escalates from the operating cadence on later parks', () => {
+it('escalates the park delay on later parks', () => {
   const factory = {
     ...synchronizerFactory('primary'),
     operatingCadenceMs: 600000,
@@ -588,12 +560,12 @@ it('escalates from the operating cadence on later parks', () => {
   );
   manager.getNextSynchronizer();
 
-  expect(manager.parkCurrentSynchronizer()).toBe(600000);
-  expect(manager.parkCurrentSynchronizer()).toBe(900000);
+  expect(manager.parkCurrentSynchronizer()).toBe(225000);
+  expect(manager.parkCurrentSynchronizer()).toBe(450000);
   manager.close();
 });
 
-it('floors the extended base at the configured normal initial delay', () => {
+it('does not floor the park delay at the configured normal initial delay', () => {
   const factory = {
     ...synchronizerFactory('primary'),
     normalInitialDelayMs: 600000,
@@ -602,27 +574,28 @@ it('floors the extended base at the configured normal initial delay', () => {
     [],
     [{ factory, isFDv1Fallback: false, state: 'available' }],
     () => undefined,
-    { now: () => 0, random: () => 0.5 },
+    { now: () => 0, random: () => 0 },
   );
   manager.getNextSynchronizer();
 
-  expect(manager.parkCurrentSynchronizer()).toBe(450000);
-  expect(manager.parkCurrentSynchronizer()).toBe(900000);
+  expect(manager.parkCurrentSynchronizer()).toBe(300000);
+  expect(manager.parkCurrentSynchronizer()).toBe(600000);
   manager.close();
 });
 
 it('waits for the earliest unpark and reports the unparked source', () => {
   let nowMs = 0;
   const info = jest.fn();
-  const slowerFallback = {
-    ...synchronizerFactory('fallback'),
-    operatingCadenceMs: 600000,
-  };
   const manager = createSourceManager(
     [],
     [
       { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
-      { factory: slowerFallback, isFDv1Fallback: false, state: 'available' },
+      {
+        factory: synchronizerFactory('fallback'),
+        isFDv1Fallback: false,
+        state: 'available',
+        parkCount: 1,
+      },
     ],
     () => undefined,
     {
@@ -817,6 +790,19 @@ it('replaces a directed delay with a zero or invalid value', () => {
   nowMs = 1000;
   manager.setCurrentDirectedDelay(0);
   expect(manager.earliestUnpark()).toBeUndefined();
+
+  manager.setCurrentDirectedDelay(5000);
+  expect(manager.earliestUnpark()).toBe(6000);
+  nowMs = 2000;
+  manager.setCurrentDirectedDelay(Number.NaN);
+  expect(manager.earliestUnpark()).toBeUndefined();
+
+  manager.setCurrentDirectedDelay(5000);
+  expect(manager.earliestUnpark()).toBe(7000);
+  nowMs = 3000;
+  manager.setCurrentDirectedDelay(Number.POSITIVE_INFINITY);
+  expect(manager.earliestUnpark()).toBeUndefined();
+
   manager.closeActive();
   expect(manager.getNextSynchronizer()).toBeDefined();
   manager.close();

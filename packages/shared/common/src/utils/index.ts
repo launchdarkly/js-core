@@ -7,6 +7,7 @@ import { errorMessage, safeString } from './errorMessage';
 import fastDeepEqual from './fast-deep-equal';
 import { base64UrlEncode, defaultHeaders, httpErrorMessage, LDHeaders, shouldRetry } from './http';
 import noop from './noop';
+import once from './once';
 import sleep from './sleep';
 import { MAX_TIMER_DELAY_MS, monotonicNow } from './time';
 import timedPromise from './timedPromise';
@@ -24,6 +25,7 @@ export {
   MAX_TIMER_DELAY_MS,
   monotonicNow,
   noop,
+  once,
   LDHeaders,
   safeString,
   shouldRetry,

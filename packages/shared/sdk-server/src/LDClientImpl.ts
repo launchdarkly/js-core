@@ -337,6 +337,7 @@ function constructFDv2(
   callbacks: LDClientCallbacks,
   initSuccess: () => void,
   onDataSourceError: (e: any) => void,
+  isInitialized: () => boolean,
   hooks: Hook[],
   instanceId: string | undefined,
   userAgentHeaderName: 'user-agent' | 'x-launchdarkly-user-agent' | undefined,
@@ -681,12 +682,31 @@ function constructFDv2(
     // that establishes readiness is not rejected.
     let pendingFullPayloads = 0;
     let deferredDataSourceError: { error: any } | undefined;
+    let deferredFdv1FallbackError: { error: any } | undefined;
     handleDataSourceError = (e: any) => {
       if (pendingFullPayloads > 0) {
         deferredDataSourceError = { error: e };
         return;
       }
       onDataSourceError(e);
+    };
+    const reportFdv1FallbackError = (e: any) => {
+      if (isInitialized()) {
+        onDataSourceError(e);
+        return;
+      }
+      try {
+        callbacks.onError(e);
+      } catch (err) {
+        logger?.error(`error listener error: ${safeString(err)}`);
+      }
+    };
+    const handleFdv1FallbackError = (e: any) => {
+      if (pendingFullPayloads > 0) {
+        deferredFdv1FallbackError = { error: e };
+        return;
+      }
+      reportFdv1FallbackError(e);
     };
     const orchestrator = createFDv2DataSource({
       initializerFactories: initializers,
@@ -701,10 +721,10 @@ function constructFDv2(
       onSourceError: (e) => {
         logger?.warn(`Data source error: ${errorMessage(e)}`);
       },
-      onFdv1FallbackError: handleDataSourceError,
+      onFdv1FallbackError: handleFdv1FallbackError,
     });
     dataSource = orchestrator;
-    payloadListener = createPayloadListener(
+    const applyPayload = createPayloadListener(
       dataSourceUpdates,
       logger,
       initSuccess,
@@ -721,8 +741,19 @@ function constructFDv2(
             logger?.error(`Error in data source error callback: ${errorMessage(callbackError)}`);
           }
         }
+        if (pendingFullPayloads === 0 && deferredFdv1FallbackError) {
+          const { error } = deferredFdv1FallbackError;
+          deferredFdv1FallbackError = undefined;
+          reportFdv1FallbackError(error);
+        }
       },
     );
+    payloadListener = (data) => {
+      if (data.payload.type === 'full') {
+        pendingFullPayloads += 1;
+      }
+      applyPayload(data);
+    };
   }
 
   return {
@@ -927,6 +958,7 @@ export default class LDClientImpl implements LDClient {
         callbacks,
         () => this._initSuccess(),
         (e) => this._dataSourceErrorHandler(e),
+        () => this.initialized(),
         hooks,
         internalOptions?.instanceId,
         internalOptions?.userAgentHeaderName,

@@ -441,19 +441,25 @@ describe('FDv2 selectorless readiness', () => {
     const initialization = client.waitForInitialization({ timeout: 10 });
     await waitFor(() => initCallbacks.length > 0);
 
-    // Recovery is pending, so the error is reported without failing startup.
+    // The basis is accepted while its store write is still pending, so the
+    // fallback error is deferred and startup has not failed.
+    expect(callbacks.onError).not.toHaveBeenCalled();
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
+
+    initCallbacks[0]();
+    await initialization;
+
+    expect(callbacks.onReady).toHaveBeenCalledTimes(1);
     expect(callbacks.onError).toHaveBeenCalledWith(
       expect.objectContaining({
         message:
           'The server directed FDv1 fallback and no FDv1 fallback synchronizer is configured.',
       }),
     );
-    expect(callbacks.onFailed).not.toHaveBeenCalled();
-
-    initCallbacks[0]();
-    await initialization;
-
-    expect(callbacks.onFailed).not.toHaveBeenCalled();
+    expect((callbacks.onReady as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+      (callbacks.onError as jest.Mock).mock.invocationCallOrder[0],
+    );
+    expect(callbacks.onFailed).toHaveBeenCalledTimes(1);
     expect(client.initialized()).toBe(true);
   });
 

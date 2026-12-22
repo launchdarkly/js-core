@@ -11,6 +11,7 @@ import {
   LDLogger,
   LDPollingError,
   monotonicNow,
+  once,
   readServerDirectedDelayMs,
   RetryState,
   subsystem as subsystemCommon,
@@ -146,7 +147,7 @@ export default class PollingProcessorFDv2
     const startTime = monotonicNow();
     const requestSelector = selectorGetter?.();
     this._logger?.debug('Polling LaunchDarkly for feature flag updates');
-    this._requestor.requestAllData(
+    const handleResponse = once(
       (
         err,
         body,
@@ -554,6 +555,7 @@ export default class PollingProcessorFDv2
             if (deliveringPayloads || deliveredPayloads) {
               // A callback threw after delivery started. Do not treat it as a
               // parse failure or replay payloads that were already delivered.
+              // The once wrapper ignores any re-invocation from the requestor.
               throw parseError;
             }
             // The body could not be parsed, so it was never applied. Drop the
@@ -639,8 +641,8 @@ export default class PollingProcessorFDv2
           selectorGetter,
         );
       },
-      selectorAsQueryParams(requestSelector),
     );
+    this._requestor.requestAllData(handleResponse, selectorAsQueryParams(requestSelector));
   }
 
   start(

@@ -1,7 +1,7 @@
 import type { LDLogger } from '../../api';
 import { monotonicNow } from '../../utils/time';
 import type { Initializer, InitializerFactory } from './Initializer';
-import { failoverDelayMs, PARK_INITIAL_DELAY_MS, parkDelayMs } from './Retry';
+import { failoverDelayMs, parkDelayMs } from './Retry';
 import { normalizeServerDirectedDelayMs } from './serverDirectedDelay';
 import type { Synchronizer, SynchronizerFactory } from './Synchronizer';
 import type { SynchronizerSlot } from './SynchronizerSlot';
@@ -209,25 +209,8 @@ export function createSourceManager(
       }
       slot.parkCount = (slot.parkCount ?? 0) + 1;
       const directedDelay = normalizeServerDirectedDelayMs(serverDirectedDelayMs ?? 0);
-      // The wait must not be shorter than the source's operating cadence. A
-      // non-finite or negative cadence is ignored so it cannot overflow timers
-      // or disable the park.
-      const cadence = slot.factory.operatingCadenceMs;
-      const safeCadence =
-        typeof cadence === 'number' && Number.isFinite(cadence) && cadence >= 0 ? cadence : 0;
-      const normalInitialDelay = slot.factory.normalInitialDelayMs;
-      const safeNormalInitialDelay =
-        typeof normalInitialDelay === 'number' &&
-        Number.isFinite(normalInitialDelay) &&
-        normalInitialDelay >= 0
-          ? normalInitialDelay
-          : 0;
-      const parkDelay = parkDelayMs(
-        slot.parkCount,
-        random,
-        Math.max(PARK_INITIAL_DELAY_MS, safeCadence, safeNormalInitialDelay),
-      );
-      const delayMs = Math.max(parkDelay, directedDelay, safeCadence);
+      const parkDelay = parkDelayMs(slot.parkCount, random);
+      const delayMs = Math.max(parkDelay, directedDelay);
       slot.parkedUntil = now() + delayMs;
       options.parkCounts?.set(slot.factory, slot.parkCount);
       return delayMs;

@@ -5,6 +5,8 @@ import { createFDv2DataSource } from '../../src/data_sources/fdv2/FDv2DataSource
 import { GoodbyeSignal } from '../../src/data_sources/fdv2/LegacySourceAdapter';
 import PollingProcessorFDv2 from '../../src/data_sources/PollingProcessorFDv2';
 import Requestor from '../../src/data_sources/Requestor';
+import Configuration from '../../src/options/Configuration';
+import { createBasicPlatform } from '../createBasicPlatform';
 import TestLogger, { LogLevel } from '../Logger';
 
 describe('given a polling processor', () => {
@@ -1587,6 +1589,54 @@ describe('given a polling processor', () => {
     expect(dataCallback).toHaveBeenCalledTimes(1);
   });
 
+  it('does not restart polling when a goodbye status callback throws through the real requestor', async () => {
+    jest.useFakeTimers();
+    try {
+      const body = JSON.stringify({
+        events: [
+          ...allFDv2Events.events,
+          { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
+        ],
+      });
+      const platform = createBasicPlatform();
+      platform.requests.fetch = jest.fn(async () => ({
+        status: 200,
+        headers: new Headers(),
+        text: async () => body,
+      }));
+      const realRequestor = new Requestor(
+        new Configuration({}),
+        platform.requests,
+        {},
+        '/sdk/poll',
+        new TestLogger(),
+      );
+      const realProcessor = new PollingProcessorFDv2(realRequestor, 30, new TestLogger());
+      const dataCallback = jest.fn();
+      const statusCallback = jest.fn((state: any, _err?: any) => {
+        if (state === subsystem.DataSourceState.Interrupted) {
+          throw new Error('status failed');
+        }
+      });
+
+      realProcessor.start(dataCallback, statusCallback);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(dataCallback).toHaveBeenCalledTimes(1);
+      const interruptedCalls = statusCallback.mock.calls.filter(
+        ([state]) => state === subsystem.DataSourceState.Interrupted,
+      );
+      expect(interruptedCalls).toHaveLength(1);
+      expect(interruptedCalls[0][1]).toBeInstanceOf(GoodbyeSignal);
+
+      await jest.advanceTimersByTimeAsync(60000);
+      expect(platform.requests.fetch).toHaveBeenCalledTimes(1);
+      realProcessor.stop();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('delivers a completed payload before an ordinary goodbye and uses the directed delay', () => {
     jest.useFakeTimers();
     try {
@@ -2880,6 +2930,84 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
       }),
     );
     expect(requestor.invalidateETagCache).toHaveBeenCalled();
+    processor.close();
+  });
+
+  it('does not count a basis-less delta from a directive response toward the polling reset', async () => {
+    const ordinaryBody = JSON.stringify({
+      events: [
+        {
+          event: 'server-intent',
+          data: { payloads: [{ intentCode: 'xfer-full', id: 'mockId' }] },
+        },
+        {
+          event: 'put-object',
+          data: {
+            kind: 'flag',
+            key: 'flagA',
+            version: 1,
+            object: { objectFieldA: 'a' },
+          },
+        },
+        {
+          event: 'payload-transferred',
+          data: { state: 'mockState', version: 1 },
+        },
+      ],
+    });
+    const directiveDeltaBody = JSON.stringify({
+      events: [
+        {
+          event: 'server-intent',
+          data: { payloads: [{ intentCode: 'xfer-changes', id: 'deltaId' }] },
+        },
+        {
+          event: 'put-object',
+          data: {
+            kind: 'flag',
+            key: 'flagA',
+            version: 2,
+            object: { objectFieldA: 'b' },
+          },
+        },
+        {
+          event: 'payload-transferred',
+          data: { state: 'basis-2', version: 2 },
+        },
+      ],
+    });
+    const headers = { 'x-ld-envid': 'envKey' };
+    let callCount = 0;
+    const requestor = {
+      requestAllData: jest.fn((cb) => {
+        callCount += 1;
+        if (callCount === 1) {
+          cb(undefined, ordinaryBody, headers);
+        } else {
+          cb(undefined, directiveDeltaBody, { ...headers, 'x-ld-fd-fallback': 'true' }, true, 200);
+        }
+      }),
+      invalidateETagCache: jest.fn(),
+    };
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+    );
+
+    await expect(processor.next()).resolves.toMatchObject({
+      type: 'changeSet',
+      retryReset: false,
+    });
+    await expect(processor.next()).resolves.toMatchObject({ state: 'valid' });
+    const directiveDelta = processor.next();
+    await jest.advanceTimersByTimeAsync(30000);
+    await expect(directiveDelta).resolves.toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'partial', state: 'basis-2' },
+      retryReset: false,
+      fdv1Fallback: true,
+    });
     processor.close();
   });
 
