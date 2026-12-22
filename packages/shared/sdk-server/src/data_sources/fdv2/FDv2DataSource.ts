@@ -173,6 +173,19 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     return closed || sourceManager !== manager;
   }
 
+  async function wait(delayMs: number): Promise<boolean> {
+    if (closed) {
+      return false;
+    }
+    const delay = createCancelableDelay(delayMs);
+    currentDelay = delay;
+    const outcome = await delay.promise;
+    if (currentDelay === delay) {
+      currentDelay = undefined;
+    }
+    return outcome === 'elapsed' && !closed;
+  }
+
   async function waitForServerDirectedDelay(manager: SourceManager): Promise<boolean> {
     while (!isStopped(manager)) {
       const deadline = serverDirectedDelayUntil;
@@ -204,19 +217,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     } catch (callbackError) {
       logger?.error(`Error in data source error callback: ${errorMessage(callbackError)}`);
     }
-  }
-
-  async function wait(delayMs: number): Promise<boolean> {
-    if (closed) {
-      return false;
-    }
-    const delay = createCancelableDelay(delayMs);
-    currentDelay = delay;
-    const outcome = await delay.promise;
-    if (currentDelay === delay) {
-      currentDelay = undefined;
-    }
-    return outcome === 'elapsed' && !closed;
   }
 
   function scheduleFdv2Recovery(result: FDv2SourceResult): void {
