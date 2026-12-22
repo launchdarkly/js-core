@@ -685,19 +685,15 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           await runInitializers();
           continue;
         }
-        if (!initialized) {
-          if (failedInitializerShutdown) {
-            // No source remains to recover.
-            reportStatusError(failedInitializerShutdown, false);
-          }
-          initReject?.(new Error('All data sources exhausted without receiving data.'));
-          initResolve = undefined;
-          initReject = undefined;
-        }
         const earliestUnpark = sourceManager.earliestUnpark();
         const recoverySource = recoveryTimer.promise;
         if (earliestUnpark === undefined && recoverySource === undefined) {
           if (!initialized) {
+            if (terminalInitializerError) {
+              // No source remains to recover, so a failed initializer shutdown is
+              // terminal.
+              reportStatusError(terminalInitializerError, false);
+            }
             initReject?.(new Error('All data sources exhausted without receiving data.'));
             initResolve = undefined;
             initReject = undefined;
