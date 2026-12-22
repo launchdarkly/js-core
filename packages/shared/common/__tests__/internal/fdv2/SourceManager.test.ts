@@ -762,6 +762,46 @@ it('keeps a still-parked FDv2 source parked after the TTL recovery', () => {
   manager.close();
 });
 
+it('holds a synchronizer out of selection until its directed delay elapses', () => {
+  let nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.setCurrentDirectedDelay(5000);
+  manager.closeActive();
+
+  expect(manager.getNextSynchronizer()).toBeUndefined();
+  expect(manager.earliestUnpark()).toBe(5000);
+
+  nowMs = 5000;
+  expect(manager.getNextSynchronizer()).toBeDefined();
+  manager.close();
+});
+
+it('logs when a blocked synchronizer leaves its park', () => {
+  let nowMs = 0;
+  const logger = { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() };
+  const manager = createSourceManager(
+    [],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => nowMs, random: () => 0, logger },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  manager.blockCurrentSynchronizer();
+  nowMs = 300000;
+
+  manager.unparkExpired();
+
+  expect(logger.info).toHaveBeenCalledWith("Synchronizer 'primary' is eligible to run again.");
+  manager.close();
+});
+
 it('restores FDv2 preference order without resetting park counts', () => {
   let nowMs = 0;
   const manager = createSourceManager(

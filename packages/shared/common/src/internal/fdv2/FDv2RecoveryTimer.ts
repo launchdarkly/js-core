@@ -1,4 +1,4 @@
-import { MAX_TIMER_DELAY_MS } from '../../utils/time';
+import { MAX_TIMER_DELAY_MS, monotonicNow } from '../../utils/time';
 
 export interface FDv2RecoveryTimer {
   readonly promise: Promise<void> | undefined;
@@ -34,10 +34,10 @@ export function createFDv2RecoveryTimer(): FDv2RecoveryTimer {
         return;
       }
       cancel();
-      const deadline = Date.now() + Math.max(ttlMs, 0);
+      const deadline = monotonicNow() + Math.max(ttlMs, 0);
       pending = new Promise<void>((resolve) => {
         const arm = () => {
-          const remaining = deadline - Date.now();
+          const remaining = deadline - monotonicNow();
           if (remaining <= 0) {
             handle = undefined;
             resolve();

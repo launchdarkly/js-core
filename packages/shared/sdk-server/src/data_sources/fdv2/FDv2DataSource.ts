@@ -135,13 +135,10 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   let closed = false;
   let inInitializerPhase = true;
   let dataReceived = false;
-  let initializerBasisReceived = false;
-  let recoveryInitializerRun = false;
   let getSelector: () => string | undefined = () => undefined;
   let activeEvents: { put(event: SyncEvent): void } | undefined;
   let lastReportedState: subsystem.DataSourceState | undefined;
   let lastReportedErrorMessage: string | undefined;
-  let serverDirectedDelayUntil: number | undefined;
   let lastError: DataSourceStatusErrorInfo | undefined;
   let phase: 'initializer' | 'synchronizer' = 'initializer';
   let recoveryDeadline: number | undefined;
@@ -188,39 +185,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     return outcome === 'elapsed' && !closed;
   }
 
-  async function waitForServerDirectedDelay(manager: SourceManager): Promise<boolean> {
-    while (!isStopped(manager)) {
-      const deadline = serverDirectedDelayUntil;
-      if (deadline === undefined) {
-        return true;
-      }
-      const nowMs = now();
-      // A pending recovery deadline must wake the wait so recovery runs
-      // before the next source starts.
-      if (recoveryDeadline !== undefined && nowMs >= recoveryDeadline) {
-        return true;
-      }
-      const remaining = deadline - nowMs;
-      if (remaining <= 0) {
-        if (serverDirectedDelayUntil === deadline) {
-          serverDirectedDelayUntil = undefined;
-        }
-        return true;
-      }
-      const recoveryRemaining =
-        recoveryDeadline !== undefined ? recoveryDeadline - nowMs : undefined;
-      const waitMs =
-        recoveryRemaining !== undefined && recoveryRemaining < remaining
-          ? recoveryRemaining
-          : remaining;
-      // eslint-disable-next-line no-await-in-loop
-      if (!(await wait(waitMs))) {
-        return false;
-      }
-    }
-    return false;
-  }
-
   // A consumer error callback must not stop failover or initialization.
   function invokeErrorCallback(callback: ((error: Error) => void) | undefined, error: Error): void {
     if (!callback) {
@@ -257,41 +221,25 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     logger?.info(`FDv2 retry scheduled in ${Math.round(resolvedTtlMs / 1000)}s.`);
   }
 
+  // Returns whether the initializer-only recovery rerun delivered a full basis.
   async function applyFdv2Recovery(
     manager: SourceManager,
     dataCallback: (basis: boolean, data: any) => void,
     statusCallback: (status: subsystem.DataSourceState, err?: any) => void,
-  ): Promise<void> {
+  ): Promise<boolean> {
     recoveryTimer.clear();
     recoveryDeadline = undefined;
-    const directedDelayRemaining =
-      serverDirectedDelayUntil !== undefined ? Math.max(serverDirectedDelayUntil - now(), 0) : 0;
-    serverDirectedDelayUntil = undefined;
     logger?.info('Fallback TTL elapsed, restarting FDv2 data sources.');
     manager.fdv2Recovery();
     if (config.synchronizerFactories.length === 0 && config.initializerFactories.length > 0) {
       // With no synchronizers to restart, recovery re-runs the full
-      // initialization flow instead of closing as exhausted. A server-directed
-      // delay still applies to the initializer request.
-      if (directedDelayRemaining > 0) {
-        // eslint-disable-next-line no-await-in-loop
-        if (!(await wait(directedDelayRemaining))) {
-          return;
-        }
-        if (isStopped(manager)) {
-          return;
-        }
-      }
+      // initialization flow instead of closing as exhausted.
       manager.resetInitializers();
-      initializerBasisReceived = false;
-      recoveryInitializerRun = true;
-      try {
-        // eslint-disable-next-line no-use-before-define
-        await runInitializers(manager, dataCallback, statusCallback);
-      } finally {
-        recoveryInitializerRun = false;
-      }
+      // eslint-disable-next-line no-use-before-define
+      const { basisReceived } = await runInitializers(manager, dataCallback, statusCallback);
+      return basisReceived;
     }
+    return false;
   }
 
   function engageFDv1Fallback(
@@ -411,15 +359,16 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     manager: SourceManager,
     dataCallback: (basis: boolean, data: any) => void,
     statusCallback: (status: subsystem.DataSourceState, err?: any) => void,
-  ): Promise<boolean> {
+  ): Promise<{ fallbackEngaged: boolean; basisReceived: boolean }> {
     phase = 'initializer';
+    let basisReceived = false;
     while (!isStopped(manager)) {
       let initializer: Initializer | undefined;
       try {
         initializer = manager.getNextInitializer();
       } catch (error) {
         if (isStopped(manager)) {
-          return false;
+          return { fallbackEngaged: false, basisReceived };
         }
         logger?.error(
           `Error running initializer '${manager.currentName ?? 'unknown'}': ${errorMessage(error)}`,
@@ -429,12 +378,12 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       }
       if (isStopped(manager)) {
         manager.closeActive();
-        return false;
+        return { fallbackEngaged: false, basisReceived };
       }
       if (!initializer) {
         inInitializerPhase = false;
         config.onInitializerPhaseComplete?.();
-        return false;
+        return { fallbackEngaged: false, basisReceived };
       }
       logger?.info(`Initializer '${manager.currentName}' is starting.`);
       let result: FDv2SourceResult;
@@ -443,14 +392,17 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         result = await initializer.run();
       } catch (error) {
         if (isStopped(manager)) {
-          return false;
+          return { fallbackEngaged: false, basisReceived };
         }
         logger?.error(`Error running initializer '${manager.currentName}': ${errorMessage(error)}`);
         invokeErrorCallback(config.onSourceError, asError(error));
         continue;
       }
       if (isStopped(manager)) {
-        return false;
+        return { fallbackEngaged: false, basisReceived };
+      }
+      if (result.type === 'changeSet' && result.payload.type === 'full') {
+        basisReceived = true;
       }
       const nonFull = result.type === 'changeSet' && result.payload.type !== 'full';
       const status = result.type === 'status' ? result : undefined;
@@ -463,12 +415,12 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         logger?.warn(`Initializer '${manager.currentName}' failed: response was not a full basis.`);
         report(statusCallback, subsystem.DataSourceState.Interrupted, failureInfo);
         if (isStopped(manager)) {
-          return false;
+          return { fallbackEngaged: false, basisReceived };
         }
       } else {
         applyResult(result, dataCallback, statusCallback, manager);
         if (isStopped(manager)) {
-          return false;
+          return { fallbackEngaged: false, basisReceived };
         }
         failureInfo = status?.errorInfo;
         if (isInitializerFailure(status)) {
@@ -483,7 +435,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         ) {
           invokeErrorCallback(config.onSourceError, statusErrorFromInfo(status.errorInfo));
           if (isStopped(manager)) {
-            return false;
+            return { fallbackEngaged: false, basisReceived };
           }
         }
       }
@@ -492,7 +444,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         // Close the initializer before the manager updates the source slots.
         manager.closeActive();
         if (isStopped(manager)) {
-          return true;
+          return { fallbackEngaged: true, basisReceived };
         }
         if (dataReceived) {
           config.onInitializerPhaseComplete?.();
@@ -501,18 +453,15 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           }
         }
         engageFDv1Fallback(manager, result, failureInfo, statusCallback);
-        return true;
+        return { fallbackEngaged: true, basisReceived };
       }
       if (nonFull) {
         continue;
       }
       if (result.type === 'changeSet' && result.payload.state) {
         inInitializerPhase = false;
-        if (recoveryInitializerRun) {
-          initializerBasisReceived = true;
-        }
         logger?.info(`Initialized via '${manager.currentName}'.`);
-        return false;
+        return { fallbackEngaged: false, basisReceived };
       }
       if (status?.state === 'shutdown') {
         // A source that shuts itself down before producing a basis is a
@@ -524,7 +473,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         continue;
       }
     }
-    return false;
+    return { fallbackEngaged: false, basisReceived };
   }
 
   async function runSynchronizers(
@@ -533,8 +482,10 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     statusCallback: (status: subsystem.DataSourceState, err?: any) => void,
   ): Promise<void> {
     phase = 'synchronizer';
+    // Local to this run, so an old stopped run cannot affect a replacement.
+    let recoveredBasis = false;
     if (config.synchronizerFactories.length === 0 && recoveryDeadline === undefined) {
-      if (initializerBasisReceived) {
+      if (recoveredBasis) {
         // Initializer-only data is in place; the store callback settles
         // readiness.
         return;
@@ -557,15 +508,11 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     let selectPreferred = false;
     while (!isStopped(manager)) {
       manager.unparkExpired();
-      // eslint-disable-next-line no-await-in-loop
-      if (!(await waitForServerDirectedDelay(manager))) {
-        return;
-      }
       if (recoveryDeadline !== undefined && now() >= recoveryDeadline) {
-        // The recovery deadline elapsed during the directed delay. Restart
-        // FDv2 before selecting a source, including the FDv1 fallback.
+        // Restart FDv2 before selecting a source, including the FDv1 fallback.
         // eslint-disable-next-line no-await-in-loop
-        await applyFdv2Recovery(manager, dataCallback, statusCallback);
+        const recoveryBasis = await applyFdv2Recovery(manager, dataCallback, statusCallback);
+        recoveredBasis = recoveryBasis || recoveredBasis;
         selectPreferred = true;
         continue;
       }
@@ -618,7 +565,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           continue;
         }
         if (earliestUnpark === undefined && recoveryAt === undefined) {
-          if (config.synchronizerFactories.length === 0 && initializerBasisReceived) {
+          if (config.synchronizerFactories.length === 0 && recoveredBasis) {
             // Initializer-only data is in place; the store callback settles
             // readiness.
             return;
@@ -691,7 +638,8 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             continue;
           }
           // eslint-disable-next-line no-await-in-loop
-          await applyFdv2Recovery(manager, dataCallback, statusCallback);
+          const recoveryBasis = await applyFdv2Recovery(manager, dataCallback, statusCallback);
+          recoveredBasis = recoveryBasis || recoveredBasis;
         }
         selectPreferred = true;
         continue;
@@ -813,8 +761,19 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             // A recovery event from a timer that was since cleared or replaced
             // is stale; the replacement directive or deadline governs instead.
             if (event.source && recoveryTimer.promise === event.source) {
+              if (recoveryDeadline !== undefined && now() < recoveryDeadline) {
+                // The timer woke before the monotonic deadline; wait the rest.
+                // eslint-disable-next-line no-await-in-loop
+                if (!(await wait(recoveryDeadline - now()))) {
+                  return;
+                }
+                if (isStopped(manager)) {
+                  break;
+                }
+              }
               // eslint-disable-next-line no-await-in-loop
-              await applyFdv2Recovery(manager, dataCallback, statusCallback);
+              const recoveryBasis = await applyFdv2Recovery(manager, dataCallback, statusCallback);
+              recoveredBasis = recoveryBasis || recoveredBasis;
               selectPreferred = true;
               active = false;
             }
@@ -841,6 +800,11 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           const failureInfo = missingBasis
             ? errorInfoFromInvalidData('Received a delta or up-to-date response without a basis.')
             : status?.errorInfo;
+          if (status?.serverDirectedDelay !== undefined) {
+            manager.setCurrentDirectedDelay(status.serverDirectedDelay);
+          } else if (result.type === 'changeSet' || status?.state === 'valid') {
+            manager.clearCurrentDirectedDelay();
+          }
           // A rejected basis-less result is not valid, so the tracker must see
           // an interruption to start its timer.
           conditions.inform(missingBasis ? interrupted() : result, now());
@@ -851,9 +815,13 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             lastReported = reported;
           }
 
-          // Only an unexpected failure parks the source. A normal shutdown
-          // fails over without parking.
-          const unexpected = result.type === 'status' && result.failureClass === 'unexpected';
+          // A synchronizer that ends on its own is treated as an unexpected
+          // failure and parked, matching the reference SDKs. A directive-driven
+          // shutdown uses the reported failure class.
+          const unexpected =
+            result.type === 'status' &&
+            (result.failureClass === 'unexpected' ||
+              (result.state === 'shutdown' && !result.fdv1Fallback));
           // A shutdown result always ends this source instance, whatever its
           // failure class. The error callback contract includes it.
           const isShutdownResult = result.type === 'status' && result.state === 'shutdown';
@@ -907,11 +875,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             // backoff instead of retiring it permanently.
             parkCurrentSynchronizer(manager, name, unexpectedCause(result), serverDirectedDelay);
             failoverAfterPark = !wasFDv1;
-            active = false;
-          } else if (isShutdownResult) {
-            // A normal shutdown ends this source instance and fails over
-            // without parking.
-            manager.blockCurrentSynchronizer();
             active = false;
           }
           // Conditions are evaluated after results as well as on ticks, so a
@@ -1010,10 +973,8 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       dataReceived = false;
       lastReportedState = undefined;
       lastReportedErrorMessage = undefined;
-      serverDirectedDelayUntil = undefined;
       lastError = undefined;
       recoveryDeadline = undefined;
-      initializerBasisReceived = false;
       // Publish the tracked promise before run() executes so a reentrant
       // start() from the initial status callback returns this same run.
       let resolveRun!: () => void;

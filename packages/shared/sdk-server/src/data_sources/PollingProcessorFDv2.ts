@@ -335,6 +335,12 @@ export default class PollingProcessorFDv2
             | undefined;
           const bufferDirectivePayloads = fallbackToFDv1 && !this._processResponseAsFDv1;
           const bufferedPayloads: Array<{ basis: boolean; data: any }> = [];
+          let deliveringPayloads = false;
+          const deliverBufferedPayloads = () => {
+            deliveringPayloads = true;
+            bufferedPayloads.forEach((entry) => dataCallback(entry.basis, entry.data));
+            deliveringPayloads = false;
+          };
           try {
             const payloadProcessor = new internal.PayloadProcessor(
               {
@@ -468,7 +474,7 @@ export default class PollingProcessorFDv2
               // Deliver every valid payload first, then surface the goodbye
               // directive. The orchestrator engages FDv1 after the data is
               // applied, and no further poll is scheduled.
-              bufferedPayloads.forEach((entry) => dataCallback(entry.basis, entry.data));
+              deliverBufferedPayloads();
               if (hadActionableError) {
                 // The body was not fully applied, so drop the cached response.
                 this._invalidateCache();
@@ -487,8 +493,13 @@ export default class PollingProcessorFDv2
             } else if (deferredOrdinaryGoodbye) {
               // Deliver every valid payload, then report the goodbye. The
               // processor polls again with the failure backoff.
-              bufferedPayloads.forEach((entry) => dataCallback(entry.basis, entry.data));
-              if (!requestSelector && !this._orchestratorSelectorGetter() && !missingBasis) {
+              deliverBufferedPayloads();
+              if (
+                producedPayload &&
+                !requestSelector &&
+                !this._orchestratorSelectorGetter() &&
+                !missingBasis
+              ) {
                 this._acceptedSelectorlessResponse = true;
               }
               recordPollFailure();
@@ -507,6 +518,7 @@ export default class PollingProcessorFDv2
                 ),
               );
             } else {
+              deliveringPayloads = true;
               bufferedPayloads.forEach((entry) => {
                 if (fallbackToFDv1) {
                   entry.data.fallbackToFDv1 = true;
@@ -518,6 +530,7 @@ export default class PollingProcessorFDv2
                 }
                 dataCallback(entry.basis, entry.data);
               });
+              deliveringPayloads = false;
               if (missingBasis) {
                 this._invalidateCache();
                 recordPollFailure();
@@ -535,7 +548,12 @@ export default class PollingProcessorFDv2
                 }
               }
             }
-          } catch {
+          } catch (parseError) {
+            if (deliveringPayloads) {
+              // A consumer callback threw. Do not treat it as a parse failure
+              // or replay payloads that were already delivered.
+              throw parseError;
+            }
             // The body could not be parsed, so it was never applied. Drop the
             // cached response so the next poll refetches it instead of
             // revalidating it.

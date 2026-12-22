@@ -1511,6 +1511,63 @@ describe('given a polling processor', () => {
     }
   });
 
+  it('does not treat a 304 as valid after an empty ordinary goodbye', async () => {
+    jest.useFakeTimers();
+    try {
+      const shortProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        0.05,
+        new TestLogger(),
+      );
+      const emptyGoodbye = JSON.stringify({
+        events: [{ event: 'goodbye', data: { reason: 'server shutdown' } }],
+      });
+      let callCount = 0;
+      requestor.requestAllData = jest.fn((cb) => {
+        callCount += 1;
+        if (callCount === 1) {
+          cb(undefined, emptyGoodbye, headers, false, undefined, 200);
+        } else {
+          cb(undefined, null, headers, false, undefined, 304);
+        }
+      });
+
+      const first = await shortProcessor.next();
+      expect(first).toMatchObject({ state: 'goodbye' });
+
+      await jest.advanceTimersByTimeAsync(1000);
+      const second = await shortProcessor.next();
+      expect(second).toMatchObject({
+        state: 'interrupted',
+        errorInfo: expect.objectContaining({ kind: DataSourceErrorKind.InvalidData }),
+      });
+      shortProcessor.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not replay a payload when the consumer callback throws before a fallback goodbye', () => {
+    const body = JSON.stringify({
+      events: [
+        ...allFDv2Events.events,
+        { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
+      ],
+    });
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, body, headers, false));
+    const dataCallback = jest.fn(() => {
+      throw new Error('consumer failed');
+    });
+    const statusCallback = jest.fn();
+
+    expect(() => processor.start(dataCallback, statusCallback)).toThrow('consumer failed');
+    expect(dataCallback).toHaveBeenCalledTimes(1);
+    expect(statusCallback).not.toHaveBeenCalledWith(
+      subsystem.DataSourceState.Interrupted,
+      expect.any(GoodbyeSignal),
+    );
+  });
+
   it('delivers a completed payload before an ordinary goodbye and uses the directed delay', () => {
     jest.useFakeTimers();
     try {

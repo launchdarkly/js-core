@@ -50,7 +50,7 @@ export default class OneShotInitializerFDv2
           return;
         }
 
-        const { fallbackDirective } = resolveRequestorResponse(
+        const { fallbackDirective, status: resolvedStatus } = resolveRequestorResponse(
           headers,
           fallbackToFDv1,
           fallbackDirectiveOrStatus,
@@ -83,7 +83,7 @@ export default class OneShotInitializerFDv2
             new LDFlagDeliveryFallbackError(
               DataSourceErrorKind.ErrorResponse,
               message,
-              err?.status ?? statusArg,
+              err?.status ?? resolvedStatus,
               fallbackDirective.fdv1FallbackTtlMs,
               serverDirectedDelay,
             ),
@@ -98,7 +98,7 @@ export default class OneShotInitializerFDv2
             return;
           }
 
-          const status = err.status ?? statusArg;
+          const status = err.status ?? resolvedStatus;
           const message = httpErrorMessage(err, 'initializer', 'initializer does not retry');
           this._logger?.error(message);
           statusCallback(

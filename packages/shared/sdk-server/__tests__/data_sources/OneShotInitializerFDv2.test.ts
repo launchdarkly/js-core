@@ -391,6 +391,40 @@ describe('given a one shot initializer', () => {
     initializer.close();
   });
 
+  it('keeps the response status from a legacy numeric fifth argument', async () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(new Error('body read failed'), undefined, undefined, false, 401),
+    );
+
+    const result = await initializer.run();
+
+    expect(result).toMatchObject({
+      state: 'shutdown',
+      failureClass: 'unexpected',
+      errorInfo: expect.objectContaining({
+        kind: DataSourceErrorKind.ErrorResponse,
+        statusCode: 401,
+      }),
+    });
+    initializer.close();
+  });
+
+  it('keeps the response status from a legacy numeric fifth argument on a fallback error', async () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(new Error('body read failed'), undefined, { 'x-ld-fd-fallback': 'true' }, true, 401),
+    );
+
+    const result = await initializer.run();
+
+    expect(result).toMatchObject({
+      state: 'shutdown',
+      failureClass: 'unexpected',
+      fdv1Fallback: true,
+      errorInfo: expect.objectContaining({ statusCode: 401 }),
+    });
+    initializer.close();
+  });
+
   it('keeps the response status on a body-read failure', async () => {
     requestor.requestAllData = jest.fn((cb) =>
       cb(new Error('body read failed'), undefined, undefined, false, undefined, 401),

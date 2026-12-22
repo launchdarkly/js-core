@@ -82,6 +82,21 @@ it('does not fire early for a delay above the platform timer limit', async () =>
   timer.close();
 });
 
+it('does not follow wall-clock changes', async () => {
+  const timer = createFDv2RecoveryTimer();
+  timer.schedule(1000);
+  let settled = false;
+  void timer.promise!.then(() => {
+    settled = true;
+  });
+
+  jest.setSystemTime(Date.now() - 10000);
+  await jest.advanceTimersByTimeAsync(1000);
+
+  expect(settled).toBe(true);
+  timer.close();
+});
+
 it('cancels a pending deadline on close and refuses later schedules', async () => {
   const timer = createFDv2RecoveryTimer();
   timer.schedule(1000);

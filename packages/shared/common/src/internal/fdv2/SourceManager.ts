@@ -2,7 +2,7 @@ import type { LDLogger } from '../../api';
 import { monotonicNow } from '../../utils/time';
 import type { Initializer, InitializerFactory } from './Initializer';
 import { failoverDelayMs, PARK_INITIAL_DELAY_MS, parkDelayMs } from './Retry';
-import { MAX_SERVER_DIRECTED_DELAY_MS } from './serverDirectedDelay';
+import { normalizeServerDirectedDelayMs } from './serverDirectedDelay';
 import type { Synchronizer, SynchronizerFactory } from './Synchronizer';
 import type { SynchronizerSlot } from './SynchronizerSlot';
 
@@ -35,6 +35,10 @@ export interface SourceManager {
    * never shortens the park.
    */
   parkCurrentSynchronizer(serverDirectedDelayMs?: number): number;
+  /** Holds the current synchronizer out of selection until its directed delay elapses. */
+  setCurrentDirectedDelay(serverDirectedDelayMs: number): void;
+  /** Clears the current synchronizer's directed delay. */
+  clearCurrentDirectedDelay(): void;
   resetCurrentParkCount(): void;
   earliestUnpark(): number | undefined;
   failoverDelay(): number;
@@ -94,9 +98,10 @@ export function createSourceManager(
     slots.forEach((slot) => {
       if (slot.parkedUntil !== undefined && now() >= slot.parkedUntil) {
         slot.parkedUntil = undefined;
-        if (slot.state !== 'blocked') {
-          logger?.info(`Synchronizer '${slot.factory.name}' is eligible to run again.`);
-        }
+        logger?.info(`Synchronizer '${slot.factory.name}' is eligible to run again.`);
+      }
+      if (slot.directedDelayUntil !== undefined && now() >= slot.directedDelayUntil) {
+        slot.directedDelayUntil = undefined;
       }
     });
   }
@@ -107,8 +112,12 @@ export function createSourceManager(
     return slot.parkedUntil !== undefined && now() < slot.parkedUntil;
   }
 
+  function isDirectedDelayed(slot: SynchronizerSlot): boolean {
+    return slot.directedDelayUntil !== undefined && now() < slot.directedDelayUntil;
+  }
+
   function isEligible(slot: SynchronizerSlot): boolean {
-    return slot.state !== 'blocked' && !isParked(slot);
+    return slot.state !== 'blocked' && !isParked(slot) && !isDirectedDelayed(slot);
   }
 
   function getNextSynchronizer(): Synchronizer | undefined {
@@ -188,10 +197,7 @@ export function createSourceManager(
         throw new Error('No current synchronizer to park.');
       }
       slot.parkCount = (slot.parkCount ?? 0) + 1;
-      const directedDelayMs = serverDirectedDelayMs ?? 0;
-      const directedDelay = Number.isFinite(directedDelayMs)
-        ? Math.min(Math.max(directedDelayMs, 0), MAX_SERVER_DIRECTED_DELAY_MS)
-        : 0;
+      const directedDelay = normalizeServerDirectedDelayMs(serverDirectedDelayMs ?? 0);
       // The wait must not be shorter than the source's operating cadence. A
       // non-finite or negative cadence is ignored so it cannot overflow timers
       // or disable the park.
@@ -216,6 +222,24 @@ export function createSourceManager(
       return delayMs;
     },
 
+    setCurrentDirectedDelay(serverDirectedDelayMs: number): void {
+      const slot = slots[currentIndex];
+      if (!slot) {
+        return;
+      }
+      const delayMs = normalizeServerDirectedDelayMs(serverDirectedDelayMs);
+      if (delayMs > 0) {
+        slot.directedDelayUntil = now() + delayMs;
+      }
+    },
+
+    clearCurrentDirectedDelay(): void {
+      const slot = slots[currentIndex];
+      if (slot) {
+        slot.directedDelayUntil = undefined;
+      }
+    },
+
     resetCurrentParkCount(): void {
       const slot = slots[currentIndex];
       if (slot) {
@@ -227,8 +251,11 @@ export function createSourceManager(
     earliestUnpark(): number | undefined {
       unparkExpired();
       const times = slots
-        .filter((slot) => slot.state !== 'blocked' && isParked(slot))
-        .map((slot) => slot.parkedUntil!);
+        .filter((slot) => slot.state !== 'blocked')
+        .flatMap((slot) => [
+          ...(isParked(slot) ? [slot.parkedUntil!] : []),
+          ...(isDirectedDelayed(slot) ? [slot.directedDelayUntil!] : []),
+        ]);
       return times.length > 0 ? Math.min(...times) : undefined;
     },
 

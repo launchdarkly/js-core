@@ -21,6 +21,8 @@ export interface SynchronizerSlot {
   state: SynchronizerSlotState;
   /** The manager's clock reading at which the slot leaves its park. */
   parkedUntil?: number;
+  /** The manager's clock reading at which the slot's server-directed delay ends. */
+  directedDelayUntil?: number;
   /** Unexpected failures since the last retry reset; drives the escalating delay. */
   parkCount?: number;
 }
