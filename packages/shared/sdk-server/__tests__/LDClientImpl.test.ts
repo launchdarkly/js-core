@@ -109,6 +109,21 @@ describe('LDClientImpl', () => {
     expect(callbacks.onError).toBeCalled();
   });
 
+  it('keeps the failure state when error and failed listeners throw', async () => {
+    callbacks.onError.mockImplementationOnce(() => {
+      throw new Error('error listener failed');
+    });
+    callbacks.onFailed.mockImplementationOnce(() => {
+      throw new Error('failed listener failed');
+    });
+    client = createClient({ updateProcessor: getUpdateProcessorFactory(true) });
+    await expect(client.waitForInitialization({ timeout: 10 })).rejects.toThrow('failed');
+
+    expect(client.initialized()).toBeFalsy();
+    expect(callbacks.onError).toBeCalled();
+    expect(callbacks.onFailed).toBeCalled();
+  });
+
   it('initialization promise is rejected even if the failure happens before wait is called', (done) => {
     client = createClient({ updateProcessor: getUpdateProcessorFactory(true) });
 

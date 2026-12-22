@@ -87,11 +87,12 @@ export const createPayloadListener =
       converted,
       () => {
         acknowledge?.();
-        if (payload.type === 'full') {
-          onFullPayloadApplied();
-        }
+        // Readiness runs before deferred failure handling for this payload.
         if (payload.state !== '' || (payload.type === 'full' && !isInInitializerPhase())) {
           initializedCallback();
+        }
+        if (payload.type === 'full') {
+          onFullPayloadApplied();
         }
       },
       initMetadata,

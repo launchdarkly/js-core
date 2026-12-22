@@ -133,6 +133,71 @@ it('applies directive data before selecting the FDv1 fallback', async () => {
   await running;
 });
 
+it('does not delay FDv1 fallback for a server-directed delay', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 };
+    const primary: SynchronizerFactory = {
+      name: 'primary',
+      create: () => ({
+        next: jest
+          .fn()
+          .mockResolvedValueOnce(
+            interrupted(errorInfoFromUnknown('busy'), directive, 'normal', false, 3600000),
+          )
+          .mockReturnValueOnce(new Promise<FDv2SourceResult>(() => {})),
+        close: jest.fn(),
+      }),
+    };
+    const fdv1Create = jest.fn(() => pendingSynchronizer('fdv1').create(() => undefined));
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [primary],
+      fdv1FallbackSynchronizer: { name: 'fdv1', create: fdv1Create },
+      logger,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(fdv1Create).toHaveBeenCalledTimes(1);
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('does not start FDv1 fallback when onInitializersExhausted stops the source', async () => {
+  const fdv1Create = jest.fn(() => pendingSynchronizer('fdv1').create(() => undefined));
+  const selectorless = { ...payload, state: '' };
+  const initializer: InitializerFactory = {
+    name: 'initializer',
+    create: () => ({
+      run: jest
+        .fn()
+        .mockResolvedValue(
+          changeSet(selectorless, undefined, { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 }),
+        ),
+      close: jest.fn(),
+    }),
+  };
+  const source = createFDv2DataSource({
+    initializerFactories: [initializer],
+    synchronizerFactories: [pendingSynchronizer('primary')],
+    fdv1FallbackSynchronizer: { name: 'fdv1', create: fdv1Create },
+    onInitializersExhausted: () => source.stop(),
+    logger,
+  });
+
+  await source.start(jest.fn(), jest.fn(), () => undefined);
+
+  expect(fdv1Create).not.toHaveBeenCalled();
+  expect(logger.info).not.toHaveBeenCalledWith('Falling back to FDv1 fallback synchronizer.');
+});
+
 it('falls back when initialization data does not arrive', async () => {
   jest.useFakeTimers();
   const fallback = pendingSynchronizer('fallback');
@@ -1042,7 +1107,7 @@ it('omits the no-data wording when exhaustion happens after receiving data', asy
   );
 });
 
-it('honors a server-directed delay before starting the next synchronizer', async () => {
+it('does not gate the next synchronizer on a server-directed delay', async () => {
   jest.useFakeTimers();
   jest.setSystemTime(0);
   try {
@@ -1068,8 +1133,6 @@ it('honors a server-directed delay before starting the next synchronizer', async
 
     const running = source.start(jest.fn(), jest.fn(), () => undefined);
     await jest.advanceTimersByTimeAsync(10000);
-    expect(fallbackCreate).not.toHaveBeenCalled();
-    await jest.advanceTimersByTimeAsync(3590000);
     expect(fallbackCreate).toHaveBeenCalledTimes(1);
     source.stop();
     await running;

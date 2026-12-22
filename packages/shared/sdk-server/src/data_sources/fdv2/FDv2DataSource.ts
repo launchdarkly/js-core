@@ -144,9 +144,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   let directedFallbackError: DataSourceStatusErrorInfo | undefined;
   let lastReportedState: subsystem.DataSourceState | undefined;
   let lastReportedErrorMessage: string | undefined;
-  let serverDirectedDelayUntil: number | undefined;
-  let pendingDelayTimer: ReturnType<typeof setTimeout> | undefined;
-  let pendingDelayWake: (() => void) | undefined;
   let phase: 'initializer' | 'synchronizer' = 'initializer';
 
   function report(
@@ -170,38 +167,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
 
   function isStopped(manager: SourceManager): boolean {
     return closed || sourceManager !== manager;
-  }
-
-  async function waitForServerDirectedDelay(manager: SourceManager): Promise<boolean> {
-    while (!isStopped(manager)) {
-      const deadline = serverDirectedDelayUntil;
-      if (deadline === undefined) {
-        return true;
-      }
-      const remaining = deadline - now();
-      if (remaining <= 0) {
-        if (serverDirectedDelayUntil === deadline) {
-          serverDirectedDelayUntil = undefined;
-        }
-        return true;
-      }
-      // eslint-disable-next-line no-await-in-loop
-      await new Promise<void>((resolve) => {
-        const wake = () => {
-          if (pendingDelayTimer !== undefined) {
-            clearTimeout(pendingDelayTimer);
-            pendingDelayTimer = undefined;
-          }
-          if (pendingDelayWake === wake) {
-            pendingDelayWake = undefined;
-          }
-          resolve();
-        };
-        pendingDelayWake = wake;
-        pendingDelayTimer = setTimeout(wake, Math.min(remaining, MAX_TIMER_DELAY_MS));
-      });
-    }
-    return false;
   }
 
   // A consumer error callback must not stop failover or initialization.
@@ -360,6 +325,9 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         }
         if (dataReceived) {
           config.onInitializersExhausted?.();
+          if (isStopped(manager)) {
+            return true;
+          }
         }
         manager.fdv1Fallback();
         logger?.info('Falling back to FDv1 fallback synchronizer.');
@@ -409,13 +377,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   ): Promise<void> {
     phase = 'synchronizer';
     if (config.synchronizerFactories.length === 0 && !directedFallback) {
-      if (directedFallback) {
-        // The server directed the SDK off FDv2 and no FDv1 fallback is
-        // configured. Halt with an interrupted status and preserve the
-        // originating error context.
-        reportUnrecoverable(statusCallback, manager);
-        return;
-      }
       if (config.initializerFactories.length === 0) {
         logger?.warn(
           'The data source will not connect to LaunchDarkly for feature flag data due to no initializers or synchronizers configured.',
@@ -433,10 +394,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
 
     let selectPreferred = false;
     while (!isStopped(manager)) {
-      // eslint-disable-next-line no-await-in-loop
-      if (!(await waitForServerDirectedDelay(manager))) {
-        return;
-      }
       let synchronizer: Synchronizer | undefined;
       try {
         synchronizer = selectPreferred
@@ -590,11 +547,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           const failureInfo = missingBasis
             ? errorInfoFromInvalidData('Received a delta or up-to-date response without a basis.')
             : status?.errorInfo;
-          if (status?.serverDirectedDelay !== undefined) {
-            serverDirectedDelayUntil = now() + status.serverDirectedDelay;
-          } else if (result.type === 'changeSet' || status?.state === 'valid') {
-            serverDirectedDelayUntil = undefined;
-          }
           // A rejected basis-less result is not valid, so the tracker must see
           // an interruption to start its timer.
           conditions.inform(missingBasis ? interrupted() : result, now());
@@ -705,7 +657,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       directedFallbackError = undefined;
       lastReportedState = undefined;
       lastReportedErrorMessage = undefined;
-      serverDirectedDelayUntil = undefined;
       // Publish the tracked promise before run() executes so a reentrant
       // start() from the initial status callback returns this same run.
       let resolveRun!: () => void;
@@ -742,11 +693,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       // never settles.
       activeEvents?.put({ type: 'tick' });
       sourceManager?.close();
-      if (pendingDelayTimer !== undefined) {
-        clearTimeout(pendingDelayTimer);
-        pendingDelayTimer = undefined;
-      }
-      pendingDelayWake?.();
     },
   };
 }

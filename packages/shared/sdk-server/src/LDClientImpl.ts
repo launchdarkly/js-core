@@ -108,6 +108,20 @@ export interface LDClientCallbacks {
   hasEventListeners: () => boolean;
 }
 
+// An update listener exception must not stop data source processing.
+function safeOnUpdate(
+  callbacks: LDClientCallbacks,
+  logger: LDLogger | undefined,
+): (key: string) => void {
+  return (key) => {
+    try {
+      callbacks.onUpdate(key);
+    } catch (err) {
+      logger?.error(`update listener error: ${safeString(err)}`);
+    }
+  };
+}
+
 const BOOL_VARIATION_METHOD_NAME = 'LDClient.boolVariation';
 const NUMBER_VARIATION_METHOD_NAME = 'LDClient.numberVariation';
 const STRING_VARIATION_METHOD_NAME = 'LDClient.stringVariation';
@@ -150,7 +164,7 @@ function constructFDv1(
   onFailed: (err: Error) => void;
   onReady: () => void;
 } {
-  const { onUpdate, hasEventListeners } = callbacks;
+  const { hasEventListeners } = callbacks;
 
   const hookRunner = new HookRunner(config.logger, hooks);
 
@@ -158,6 +172,7 @@ function constructFDv1(
     throw new Error('You must configure the client with an SDK key');
   }
   const { logger } = config;
+  const onUpdate = safeOnUpdate(callbacks, logger);
   const baseHeaders = defaultHeaders(
     sdkKey,
     platform.info,
@@ -321,7 +336,6 @@ function constructFDv2(
   config: Configuration,
   callbacks: LDClientCallbacks,
   initSuccess: () => void,
-  onUnrecoverableError: (e: any) => void,
   onDataSourceError: (e: any) => void,
   hooks: Hook[],
   instanceId: string | undefined,
@@ -336,6 +350,7 @@ function constructFDv2(
   overrides: OverrideComponents | undefined;
   dataSource: subsystem.DataSource | undefined;
   payloadListener: ((payload: any) => void) | undefined;
+  handleDataSourceError: ((e: any) => void) | undefined;
   eventProcessor: subsystem.LDEventProcessor;
   bigSegmentsManager: BigSegmentsManager;
   hookRunner: HookRunner;
@@ -343,7 +358,7 @@ function constructFDv2(
   onFailed: (err: Error) => void;
   onReady: () => void;
 } {
-  const { onUpdate, hasEventListeners } = callbacks;
+  const { hasEventListeners } = callbacks;
 
   const hookRunner = new HookRunner(config.logger, hooks);
 
@@ -352,6 +367,7 @@ function constructFDv2(
   }
 
   const { logger } = config;
+  const onUpdate = safeOnUpdate(callbacks, logger);
 
   if (config.payloadFilterKey !== undefined) {
     logger?.warn(
@@ -461,6 +477,7 @@ function constructFDv2(
 
   let dataSource: subsystem.DataSource | undefined;
   let payloadListener: ((payload: any) => void) | undefined;
+  let handleDataSourceError: ((e: any) => void) | undefined;
   if (!(config.offline || config.dataSystem!.useLdd)) {
     const initializers: internal.InitializerFactory[] = [];
     const synchronizers: internal.SynchronizerFactory[] = [];
@@ -654,11 +671,18 @@ function constructFDv2(
     }
 
     let memoryStoreInitialized = false;
-    // An unrecoverable error can arrive while a valid basis is still being
-    // written to the store. Defer the failure decision until that write
-    // finishes so a basis that establishes readiness is not rejected.
+    // A failure can arrive while a valid basis is still being written to the
+    // store. Defer the failure decision until that write finishes so a basis
+    // that establishes readiness is not rejected.
     let pendingFullPayloads = 0;
-    let deferredUnrecoverableError: { error: any } | undefined;
+    let deferredDataSourceError: { error: any } | undefined;
+    handleDataSourceError = (e: any) => {
+      if (pendingFullPayloads > 0) {
+        deferredDataSourceError = { error: e };
+        return;
+      }
+      onDataSourceError(e);
+    };
     const orchestrator = createFDv2DataSource({
       initializerFactories: initializers,
       synchronizerFactories: synchronizers,
@@ -669,13 +693,7 @@ function constructFDv2(
           initSuccess();
         }
       },
-      onUnrecoverableError: (e) => {
-        if (pendingFullPayloads > 0) {
-          deferredUnrecoverableError = { error: e };
-          return;
-        }
-        onUnrecoverableError(e);
-      },
+      onUnrecoverableError: handleDataSourceError,
       onSourceError: (e) => {
         logger?.warn(`Data source error: ${errorMessage(e)}`);
       },
@@ -689,9 +707,9 @@ function constructFDv2(
       () => {
         memoryStoreInitialized = true;
         pendingFullPayloads = Math.max(0, pendingFullPayloads - 1);
-        if (pendingFullPayloads === 0 && deferredUnrecoverableError) {
-          const { error } = deferredUnrecoverableError;
-          deferredUnrecoverableError = undefined;
+        if (pendingFullPayloads === 0 && deferredDataSourceError) {
+          const { error } = deferredDataSourceError;
+          deferredDataSourceError = undefined;
           try {
             onDataSourceError(error);
           } catch (callbackError) {
@@ -717,6 +735,7 @@ function constructFDv2(
     overrides,
     dataSource,
     payloadListener,
+    handleDataSourceError,
     eventProcessor,
     bigSegmentsManager,
     hookRunner,
@@ -885,6 +904,14 @@ export default class LDClientImpl implements LDClient {
       let transactionalStore: LDTransactionalFeatureStore;
       let payloadListener: ((payload: any) => void) | undefined;
       let overrides: OverrideComponents | undefined;
+      let handleDataSourceError: ((e: any) => void) | undefined;
+      const onDataSourceError = (e: any) => {
+        if (this.initialized()) {
+          this._reportErrorToListener(e);
+        } else {
+          this._dataSourceErrorHandler(e);
+        }
+      };
       ({
         config: this._config,
         logger: this._logger,
@@ -894,6 +921,7 @@ export default class LDClientImpl implements LDClient {
         overrides,
         dataSource: this._dataSource,
         payloadListener,
+        handleDataSourceError,
         eventProcessor: this._eventProcessor,
         bigSegmentsManager: this._bigSegmentsManager,
         hookRunner: this._hookRunner,
@@ -906,14 +934,7 @@ export default class LDClientImpl implements LDClient {
         config,
         callbacks,
         () => this._initSuccess(),
-        (e) => {
-          if (this.initialized()) {
-            this._onError(e);
-          } else {
-            this._dataSourceErrorHandler(e);
-          }
-        },
-        (e) => this._onError(e),
+        onDataSourceError,
         hooks,
         internalOptions?.instanceId,
         internalOptions?.userAgentHeaderName,
@@ -946,7 +967,7 @@ export default class LDClientImpl implements LDClient {
           },
           (state, err) => {
             if (state === subsystem.DataSourceState.Closed && err) {
-              this._dataSourceErrorHandler(err);
+              handleDataSourceError?.(err);
             }
           },
           () => (acceptedPayload ? selector : transactionalStore.getSelector?.()),
@@ -1824,12 +1845,24 @@ export default class LDClientImpl implements LDClient {
       });
   }
 
+  private _reportErrorToListener(error: any) {
+    try {
+      this._onError(error);
+    } catch (err) {
+      this._logger?.error(`error listener error: ${safeString(err)}`);
+    }
+  }
+
   private _dataSourceErrorHandler(e: any) {
     const error =
       e.code === 401 ? new Error('Authentication failed. Double check your SDK key.') : e;
 
-    this._onError(error);
-    this._onFailed(error);
+    this._reportErrorToListener(error);
+    try {
+      this._onFailed(error);
+    } catch (err) {
+      this._logger?.error(`failed listener error: ${safeString(err)}`);
+    }
 
     if (!this.initialized()) {
       this._initState = InitState.Failed;
@@ -1842,7 +1875,11 @@ export default class LDClientImpl implements LDClient {
     if (!this.initialized()) {
       this._initState = InitState.Initialized;
       this._initResolve?.(this);
-      this._onReady();
+      try {
+        this._onReady();
+      } catch (err) {
+        this._logger?.error(`ready listener error: ${safeString(err)}`);
+      }
     }
   }
 
