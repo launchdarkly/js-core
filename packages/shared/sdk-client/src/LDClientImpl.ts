@@ -424,6 +424,7 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
       );
     }
 
+    this.dataManager.supersedePendingIdentify?.();
     const callSitePromise = this._identifyQueue
       .execute(
         {

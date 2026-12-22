@@ -626,6 +626,16 @@ export function createFDv2DataManagerBase(
       });
     },
 
+    supersedePendingIdentify(): void {
+      if (pendingIdentifyResolve) {
+        logger.debug(`${logTag} Identification superseded by a new identify call.`);
+        const resolve = pendingIdentifyResolve;
+        pendingIdentifyResolve = undefined;
+        pendingIdentifyReject = undefined;
+        resolve();
+      }
+    },
+
     close(): void {
       closed = true;
       dataSource?.close();

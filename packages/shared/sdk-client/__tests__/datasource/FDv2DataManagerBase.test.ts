@@ -1207,6 +1207,18 @@ it('uses per-mode fdv1Fallback pollInterval from MODE_TABLE for background mode'
   manager.close();
 });
 
+it('supersedes a pending identify without rejecting it', async () => {
+  autoResolveStart = false;
+  const manager = createFDv2DataManagerBase(makeBaseConfig({ foregroundMode: 'streaming' }));
+  const { resolve, reject } = await identifyManager(manager);
+
+  manager.supersedePendingIdentify?.();
+
+  expect(resolve).toHaveBeenCalledTimes(1);
+  expect(reject).not.toHaveBeenCalled();
+  manager.close();
+});
+
 it('resolves identify immediately when initial mode has no sources', async () => {
   // Use a custom mode table where the initial mode has empty initializers and synchronizers.
   const sourceFactoryProvider = makeSourceFactoryProvider();
