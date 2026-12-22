@@ -276,6 +276,37 @@ describe('FDv2 selectorless readiness', () => {
     expect(client.initialized()).toBe(true);
   });
 
+  it('becomes ready from a selectorless basis when a directed fallback has no FDv1 fallback', async () => {
+    const platform = makeFDv2Platform();
+    platform.requests.fetch = jest.fn(async (url: string) => {
+      if (url.startsWith('http://directive')) {
+        return {
+          status: 200,
+          headers: new Headers({ 'x-ld-fd-fallback': 'true' }),
+          text: async () => fullPayload(''),
+        };
+      }
+      return new Promise(() => {});
+    });
+    createClient(platform, {
+      dataSourceOptionsType: 'custom',
+      initializers: [{ type: 'polling', baseUri: 'http://directive' }],
+      synchronizers: [{ type: 'polling', baseUri: 'http://sync' }],
+    });
+
+    await client.waitForInitialization({ timeout: 1 });
+    expect(client.initialized()).toBe(true);
+    expect(callbacks.onReady).toHaveBeenCalledTimes(1);
+    expect(await client.boolVariation('flag', { key: 'user' }, false)).toBe(true);
+    expect(callbacks.onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message:
+          'The server directed FDv1 fallback and no FDv1 fallback synchronizer is configured.',
+      }),
+    );
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
+  });
+
   it('keeps readiness when a basis is still saving during a directed fallback with no FDv1 fallback', async () => {
     const platform = makeFDv2Platform();
     platform.requests.fetch = jest.fn(async (url: string) => {

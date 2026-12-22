@@ -676,7 +676,9 @@ function constructFDv2(
         }
         onUnrecoverableError(e);
       },
-      onSourceError: onDataSourceError,
+      onSourceError: (e) => {
+        logger?.warn(`Data source error: ${errorMessage(e)}`);
+      },
     });
     dataSource = orchestrator;
     const applyPayload = createPayloadListener(

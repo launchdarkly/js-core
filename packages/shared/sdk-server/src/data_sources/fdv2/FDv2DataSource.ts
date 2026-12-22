@@ -35,7 +35,7 @@ export interface FDv2DataSourceConfig {
   // fallback to run. The client reports this error.
   onUnrecoverableError?: (error: Error) => void;
   // Called when a source reports a terminal or unexpected error. The
-  // orchestrator still moves to the next source. The client reports this error
+  // orchestrator still moves to the next source. The client logs this error
   // without treating initialization as failed.
   onSourceError?: (error: Error) => void;
   conditions?: ConditionConfig;
@@ -357,6 +357,9 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         manager.closeActive();
         if (isStopped(manager)) {
           return true;
+        }
+        if (dataReceived) {
+          config.onInitializersExhausted?.();
         }
         manager.fdv1Fallback();
         logger?.info('Falling back to FDv1 fallback synchronizer.');
