@@ -133,6 +133,8 @@ export function createStreamingBase(config: {
   let streamResetTimer: ReturnType<typeof setTimeout> | undefined;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let nextServerDirectedDelayMs: number | undefined;
+  // The latest SSE retry base applies to failure results until the server replaces it.
+  let sseRetryDelayMs: number | undefined;
 
   function clearStreamHealth(): void {
     streamHealthy = false;
@@ -288,9 +290,10 @@ export function createStreamingBase(config: {
     const headerReader = {
       get: (name: string) => errHeaders[name.toLowerCase()] ?? null,
     };
-    const serverDirectedDelay = readServerDirectedDelayMs(headerReader);
+    const headerServerDirectedDelay = readServerDirectedDelayMs(headerReader);
+    const serverDirectedDelay = headerServerDirectedDelay ?? sseRetryDelayMs;
     const directive = internal.readFallbackDirective(headerReader);
-    nextServerDirectedDelayMs = failureClass === 'normal' ? serverDirectedDelay : undefined;
+    nextServerDirectedDelayMs = failureClass === 'normal' ? headerServerDirectedDelay : undefined;
 
     if (directive.fdv1Fallback) {
       nextServerDirectedDelayMs = undefined;
@@ -333,7 +336,9 @@ export function createStreamingBase(config: {
     },
     setGoodSince: (): undefined => undefined,
     setBaseDelay: (baseDelayMs: number): void => {
-      retryState.applyServerDirectedRetry(baseDelayMs);
+      if (retryState.setServerDirectedBase(baseDelayMs)) {
+        sseRetryDelayMs = baseDelayMs;
+      }
     },
   };
 

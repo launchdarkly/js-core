@@ -1332,6 +1332,101 @@ it('forwards a normal Retry-After and returns it from the retry strategy', async
   base.close();
 });
 
+it('retains an SSE retry base and doubles it after later failures', async () => {
+  const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+
+  try {
+    options.retryDelayStrategy.setBaseDelay(7000);
+
+    expect(simulateErrorFilter(mockRequests, { status: 503, message: 'unavailable' })).toBe(true);
+    expect(await base.takeResult()).toMatchObject({
+      state: 'interrupted',
+      serverDirectedDelay: 7000,
+    });
+    expect(options.retryDelayStrategy.nextRetryDelay(0)).toBe(7000);
+
+    expect(simulateErrorFilter(mockRequests, { status: 503, message: 'unavailable' })).toBe(true);
+    expect(await base.takeResult()).toMatchObject({
+      state: 'interrupted',
+      serverDirectedDelay: 7000,
+    });
+    expect(options.retryDelayStrategy.nextRetryDelay(0)).toBe(14000);
+  } finally {
+    base.close();
+    random.mockRestore();
+  }
+});
+
+it('keeps the retained SSE retry base when a later value is invalid', async () => {
+  const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+  options.retryDelayStrategy.setBaseDelay(7000);
+  options.retryDelayStrategy.setBaseDelay(Number.NaN);
+
+  try {
+    expect(simulateErrorFilter(mockRequests, { status: 503, message: 'unavailable' })).toBe(true);
+    expect(await base.takeResult()).toMatchObject({
+      state: 'interrupted',
+      serverDirectedDelay: 7000,
+    });
+    expect(options.retryDelayStrategy.nextRetryDelay(0)).toBe(7000);
+  } finally {
+    base.close();
+    random.mockRestore();
+  }
+});
+
+it('prefers an HTTP Retry-After header over the retained SSE retry base', async () => {
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+  options.retryDelayStrategy.setBaseDelay(7000);
+
+  expect(
+    simulateErrorFilter(mockRequests, {
+      status: 503,
+      message: 'unavailable',
+      headers: { 'retry-after': '12' },
+    }),
+  ).toBe(true);
+  expect(await base.takeResult()).toMatchObject({
+    state: 'interrupted',
+    serverDirectedDelay: 12000,
+  });
+  expect(options.retryDelayStrategy.nextRetryDelay(0)).toBe(12000);
+
+  base.close();
+});
+
+it('forwards an SSE retry value on an unexpected failure to extend the park', async () => {
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+  options.retryDelayStrategy.setBaseDelay(400000);
+
+  expect(simulateErrorFilter(mockRequests, { status: 401, message: 'unauthorized' })).toBe(false);
+  expect(await base.takeResult()).toMatchObject({
+    state: 'shutdown',
+    failureClass: 'unexpected',
+    serverDirectedDelay: 400000,
+  });
+
+  base.close();
+});
+
 it('emits a payload-free retryReset after 60 seconds of valid stream health', async () => {
   jest.useFakeTimers();
   const mockEventSource = createMockEventSource();

@@ -239,19 +239,25 @@ export default class EventSource<E extends string = never> {
           }(${this._xhr.readyState}), status: ${this._xhr.status}`,
         );
 
+        const successfulResponse = this._xhr.status >= 200 && this._xhr.status < 400;
         if (
           this._xhr.readyState !== XMLHttpRequest.DONE &&
-          this._xhr.readyState !== XMLHttpRequest.LOADING
+          this._xhr.readyState !== XMLHttpRequest.LOADING &&
+          !(this._xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED && successfulResponse)
         ) {
           return;
         }
 
-        if (this._xhr.status >= 200 && this._xhr.status < 400) {
+        if (successfulResponse) {
           if (this._status === this.CONNECTING) {
             this._retryCount = 0;
             this._status = this.OPEN;
             this.dispatch('open', { type: 'open', headers: responseHeaders(this._xhr) });
             this._logger?.debug('[EventSource][onreadystatechange][OPEN] Connection opened.');
+          }
+
+          if (this._xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED) {
+            return;
           }
 
           // retry from server gets set here

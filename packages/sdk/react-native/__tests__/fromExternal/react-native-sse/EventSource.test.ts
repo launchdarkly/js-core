@@ -290,7 +290,8 @@ describe('EventSource', () => {
     );
   });
 
-  test('passes response headers to the open event', () => {
+  it('opens when response headers are available and does not reopen at DONE', () => {
+    (window.XMLHttpRequest as any).HEADERS_RECEIVED = 2;
     (window.XMLHttpRequest as any).DONE = 4;
 
     const es = new EventSource<EventName>(uri, { logger });
@@ -302,14 +303,43 @@ describe('EventSource', () => {
 
     jest.runAllTimers();
     mockXhr.status = 200;
-    mockXhr.readyState = 4;
+    mockXhr.responseText = '';
+    mockXhr.readyState = 2;
     mockXhr.onreadystatechange();
 
+    expect(openListener).toHaveBeenCalledTimes(1);
     expect(openListener).toHaveBeenCalledWith(
       expect.objectContaining({ headers: { 'retry-after': '30' } }),
     );
-    expect(openProperty).toHaveBeenCalledWith(
-      expect.objectContaining({ headers: { 'retry-after': '30' } }),
-    );
+    expect(openProperty).toHaveBeenCalledTimes(1);
+
+    mockXhr.readyState = 4;
+    mockXhr.responseText = '';
+    mockXhr.onreadystatechange();
+
+    expect(openListener).toHaveBeenCalledTimes(1);
+    expect(openProperty).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not open or report an error for an error status before DONE', () => {
+    (window.XMLHttpRequest as any).HEADERS_RECEIVED = 2;
+    (window.XMLHttpRequest as any).DONE = 4;
+
+    eventSource.onopen = jest.fn();
+    eventSource.onerror = jest.fn();
+    jest.runAllTimers();
+    mockXhr.status = 500;
+    mockXhr.responseText = 'failure';
+    mockXhr.readyState = 2;
+    mockXhr.onreadystatechange();
+
+    expect(eventSource.onopen).not.toHaveBeenCalled();
+    expect(eventSource.onerror).not.toHaveBeenCalled();
+
+    mockXhr.readyState = 4;
+    mockXhr.onreadystatechange();
+
+    expect(eventSource.onopen).not.toHaveBeenCalled();
+    expect(eventSource.onerror).toHaveBeenCalledTimes(1);
   });
 });

@@ -46,6 +46,7 @@ import {
 } from './context/createActiveContextTracker';
 import { ensureKey } from './context/ensureKey';
 import { DataManager, DataManagerFactory } from './DataManager';
+import { IdentifySupersededError } from './datasource/IdentifySupersededError';
 import type { InternalDataSystemOptions } from './datasource/LDClientDataSystemOptions';
 import { supportsCustomMethod } from './datasource/SourceFactoryProvider';
 import createDiagnosticsManager from './diagnostics/createDiagnosticsManager';
@@ -100,6 +101,7 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
   protected initializedPromise?: Promise<LDWaitForInitializationResult>;
   protected initResolve?: (result: LDWaitForInitializationResult) => void;
   protected initializeResult?: LDWaitForInitializationResult;
+  private _activeIdentifySupersede?: () => void;
 
   // NOTE: this is used to ease the transition to the new initialization pattern.
   // All client SDKs should set this to true with the exception of React Native which is
@@ -424,7 +426,20 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
       );
     }
 
-    this.dataManager.supersedePendingIdentify?.();
+    this._activeIdentifySupersede?.();
+    // A task superseded before its data-manager call settles itself when the queue runs it.
+    let superseded = false;
+    let dataManagerIdentifyStarted = false;
+    const supersede = () => {
+      if (!this.dataManager.supersedePendingIdentify) {
+        return;
+      }
+      superseded = true;
+      if (dataManagerIdentifyStarted) {
+        this.dataManager.supersedePendingIdentify();
+      }
+    };
+    this._activeIdentifySupersede = supersede;
     const callSitePromise = this._identifyQueue
       .execute(
         {
@@ -448,6 +463,9 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
             };
           },
           execute: async (beforeResult) => {
+            if (superseded) {
+              throw new IdentifySupersededError();
+            }
             const { context, checkedContext } = beforeResult!;
 
             if (!checkedContext.valid) {
@@ -464,6 +482,7 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
               this._activeContextTracker.newIdentificationPromise();
             this.logger.debug(`Identifying ${JSON.stringify(checkedContext)}`);
 
+            dataManagerIdentifyStarted = true;
             await this.dataManager.identify(
               identifyResolve,
               identifyReject,
@@ -478,6 +497,8 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
               beforeResult?.afterIdentify?.({ status: 'completed' });
             } else if (res.status === 'shed') {
               beforeResult?.afterIdentify?.({ status: 'shed' });
+            } else if (res.status === 'error' && res.error instanceof IdentifySupersededError) {
+              beforeResult?.afterIdentify?.({ status: 'shed' });
             } else if (res.status === 'error') {
               beforeResult?.afterIdentify?.({ status: 'error' });
             }
@@ -486,6 +507,9 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
         identifyOptions?.sheddable ?? false,
       )
       .then((res) => {
+        if (res.status === 'error' && res.error instanceof IdentifySupersededError) {
+          return { status: 'shed' } as LDIdentifyShed;
+        }
         if (res.status === 'error') {
           const errorResult = { status: 'error', error: res.error } as LDIdentifyError;
           // Track initialization state for waitForInitialization
@@ -499,6 +523,11 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
         // Track initialization state for waitForInitialization
         this.maybeSetInitializationResult({ status: 'complete' });
         return successResult;
+      })
+      .finally(() => {
+        if (this._activeIdentifySupersede === supersede) {
+          this._activeIdentifySupersede = undefined;
+        }
       });
 
     if (noTimeout) {

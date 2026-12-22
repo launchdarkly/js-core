@@ -15,7 +15,7 @@ jest.mock('@launchdarkly/js-sdk-common', () => ({
   monotonicNow: jest.fn(),
 }));
 
-const { interrupted, shutdown, valid } = internal;
+const { goodbye, interrupted, shutdown, valid } = internal;
 const { createSynchronizerSlot } = internal;
 type FDv2SourceResult = internal.FDv2SourceResult;
 const mockMonotonicNow = monotonicNow as jest.MockedFunction<typeof monotonicNow>;
@@ -194,6 +194,7 @@ it('parks a synchronizer whose construction throws', async () => {
   await expect(start).resolves.toBeUndefined();
   expect(slots[0].parkCount).toBe(1);
   expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('build failed'));
+  expect(logger.error).toHaveBeenCalledWith("Error running synchronizer 'broken': build failed");
   ds.close();
 });
 
@@ -442,6 +443,186 @@ it('does not loop forever when a failing initializer close throws', async () => 
     'Failed to close source broken initializer: close failed',
   );
   expect(logger.info).toHaveBeenCalledWith("Initialized via 'working initializer'.");
+  ds.close();
+});
+
+it('does not accumulate parked waits, close listeners, or timers across repeated park cycles', async () => {
+  let creations = 0;
+  const factory = jest.fn(() => {
+    creations += 1;
+    return makeMockSynchronizer([shutdown(makeErrorInfo(), { fdv1Fallback: false }, 'unexpected')]);
+  });
+  const thenSpy = jest.spyOn(Promise.prototype, 'then');
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [createSynchronizerSlot({ name: 'flaky', create: factory })],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    random: () => 0,
+  });
+
+  try {
+    const start = ds.start();
+    start.catch(() => undefined);
+    // Complete the failover delay and enter the first parked wait.
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(creations).toBe(1);
+    expect(jest.getTimerCount()).toBe(1);
+    const oneArgThenCalls = thenSpy.mock.calls.filter((call) => call.length === 1).length;
+
+    for (const delay of [299000, 600000, 1200000]) {
+      // Each advance must finish before the next park cycle starts.
+      // eslint-disable-next-line no-await-in-loop
+      await jest.advanceTimersByTimeAsync(delay);
+      expect(jest.getTimerCount()).toBe(1);
+      expect(thenSpy.mock.calls.filter((call) => call.length === 1)).toHaveLength(oneArgThenCalls);
+    }
+    expect(creations).toBe(4);
+
+    ds.close();
+    await jest.advanceTimersByTimeAsync(0);
+    await expect(start).rejects.toThrow('closed before initialization');
+    expect(jest.getTimerCount()).toBe(0);
+    const creationsAtClose = creations;
+    await jest.advanceTimersByTimeAsync(10_000_000);
+    expect(creations).toBe(creationsAtClose);
+  } finally {
+    ds.close();
+    thenSpy.mockRestore();
+  }
+});
+
+it('clamps the parked wait timer to MAX_TIMER_DELAY_MS', async () => {
+  const maxTimerDelayMs = 2 ** 31 - 1;
+  const setTimeoutSpy = jest.spyOn(global, 'setTimeout');
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [
+      createSynchronizerSlot({
+        name: 'slow',
+        operatingCadenceMs: maxTimerDelayMs + 5000,
+        create: () =>
+          makeMockSynchronizer([shutdown(makeErrorInfo(), { fdv1Fallback: false }, 'unexpected')]),
+      }),
+    ],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    random: () => 0,
+  });
+
+  try {
+    const start = ds.start();
+    start.catch(() => undefined);
+    // Pass the failover delay so the parked wait timer is armed.
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), maxTimerDelayMs);
+  } finally {
+    ds.close();
+    setTimeoutSpy.mockRestore();
+  }
+});
+
+it('logs initializer success and goodbye outcomes', async () => {
+  const logger = makeLogger();
+  const payload = makePayload({ state: 'initialized' });
+  const ds = createFDv2DataSource({
+    initializerFactories: [
+      {
+        name: 'goodbye initializer',
+        create: () => ({
+          run: () => Promise.resolve(goodbye('reconnect', { fdv1Fallback: false })),
+          close: jest.fn(),
+        }),
+      },
+      {
+        name: 'working initializer',
+        create: () => ({
+          run: () => Promise.resolve(changeSet(payload, { fdv1Fallback: false })),
+          close: jest.fn(),
+        }),
+      },
+    ],
+    synchronizerSlots: [],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    logger,
+  });
+
+  await ds.start();
+
+  expect(logger.warn).toHaveBeenCalledWith("Initializer 'goodbye initializer' ended with goodbye.");
+  expect(logger.info).toHaveBeenCalledWith("Initializer 'working initializer' succeeded.");
+  ds.close();
+});
+
+it('logs synchronizer start and status transitions with the source name', async () => {
+  const logger = makeLogger();
+  const sync = makeMockSynchronizer([
+    changeSet(makePayload({ state: 'selector' }), { fdv1Fallback: false }),
+  ]);
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [createSynchronizerSlot({ name: 'primary', create: () => sync })],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    logger,
+  });
+
+  await ds.start();
+
+  expect(logger.info).toHaveBeenCalledWith("Synchronizer 'primary' is starting.");
+  expect(logger.info).toHaveBeenCalledWith("Synchronizer 'primary' reported status: VALID.");
+  ds.close();
+});
+
+it('logs the synchronizer name and message when a read rejects', async () => {
+  const logger = makeLogger();
+  const sync: internal.Synchronizer = {
+    next: jest.fn().mockRejectedValue(new Error('read failed')),
+    close: jest.fn(),
+  };
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [createSynchronizerSlot({ name: 'streaming', create: () => sync })],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    logger,
+    random: () => 0,
+  });
+
+  try {
+    const start = ds.start();
+    start.catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(logger.error).toHaveBeenCalledWith("Synchronizer 'streaming' read failed: read failed");
+  } finally {
+    ds.close();
+  }
+});
+
+it('logs the active synchronizer name and message when dataCallback throws', async () => {
+  const logger = makeLogger();
+  const sync = makeMockSynchronizer([
+    changeSet(makePayload({ state: 'selector' }), { fdv1Fallback: false }),
+  ]);
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [createSynchronizerSlot({ name: 'primary', create: () => sync })],
+    dataCallback: () => {
+      throw new Error('callback boom');
+    },
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    logger,
+  });
+
+  await expect(ds.start()).rejects.toThrow('callback boom');
+  expect(logger.error).toHaveBeenCalledWith("Error running synchronizer 'primary': callback boom");
   ds.close();
 });
 

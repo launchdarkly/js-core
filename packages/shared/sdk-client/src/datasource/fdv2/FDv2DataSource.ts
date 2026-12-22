@@ -29,6 +29,15 @@ const {
 type Initializer = internal.Initializer;
 type Synchronizer = internal.Synchronizer;
 
+// Normalizes an unknown rejection value without letting a hostile value throw.
+function asError(error: unknown): Error {
+  try {
+    return error instanceof Error ? error : new Error(String(error));
+  } catch {
+    return new Error('Unknown error');
+  }
+}
+
 /**
  * Callback invoked when the orchestrator produces a changeSet payload.
  */
@@ -464,7 +473,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             // fails as that source alone, not as the whole data source. It
             // is routed through the same unexpected-result handling as a
             // rejection.
-            pendingNext = Promise.reject(error instanceof Error ? error : new Error(String(error)));
+            pendingNext = Promise.reject(asError(error));
           }
           // The read's single subscription; a rejection settles as an
           // unexpected interruption so it parks the source instead of
@@ -472,7 +481,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           pendingNext.then(
             (result) => events.put({ type: 'result', result }),
             (error) => {
-              const failure = error instanceof Error ? error : new Error(String(error));
+              const failure = asError(error);
               logger?.error(`Synchronizer '${name}' read failed: ${failure.message}`);
               events.put({
                 type: 'result',
@@ -522,7 +531,13 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         let reported: 'VALID' | 'INTERRUPTED' | undefined;
 
         if (result.type === 'changeSet') {
-          applyChangeSet(result);
+          try {
+            applyChangeSet(result);
+          } catch (error) {
+            const failure = asError(error);
+            logger?.error(`Error running synchronizer '${name}': ${failure.message}`);
+            throw failure;
+          }
           if (!initialized) {
             markInitialized();
           }
@@ -641,10 +656,10 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           ? sourceManager.selectPreferredSynchronizer()
           : sourceManager.getNextSynchronizer();
       } catch (error) {
-        const cause = error instanceof Error ? error : new Error(String(error));
+        const normalizedError = asError(error);
         const name = sourceManager.currentName ?? 'unknown';
-        logger?.error(`Error running synchronizer '${name}': ${cause.message}`);
-        const errorInfo = errorInfoFromError(cause);
+        logger?.error(`Error running synchronizer '${name}': ${normalizedError.message}`);
+        const errorInfo = errorInfoFromError(normalizedError);
         statusManager.reportError(errorInfo.kind, errorInfo.message, errorInfo.statusCode, true);
         const failure = interrupted(errorInfo, { fdv1Fallback: false }, 'unexpected');
         parkCurrentSynchronizer(failure);
@@ -803,7 +818,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           })
           .catch((err) => {
             if (!initialized) {
-              initReject?.(err instanceof Error ? err : new Error(String(err)));
+              initReject?.(asError(err));
               initResolve = undefined;
               initReject = undefined;
             } else {

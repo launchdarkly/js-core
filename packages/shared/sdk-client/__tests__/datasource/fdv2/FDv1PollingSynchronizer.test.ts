@@ -1,4 +1,4 @@
-import { internal } from '@launchdarkly/js-sdk-common';
+import { internal, MAX_TIMER_DELAY_MS } from '@launchdarkly/js-sdk-common';
 
 import { createFDv1PollingSynchronizer } from '../../../src/datasource/fdv2/FDv1PollingSynchronizer';
 import { LDRequestError, Requestor } from '../../../src/datasource/Requestor';
@@ -475,6 +475,22 @@ it('stamps a fallback directive from an error response onto the interruption', a
   }
 
   synchronizer.close();
+});
+
+it('clamps the poll timer delay to MAX_TIMER_DELAY_MS', async () => {
+  const setTimeoutSpy = jest.spyOn(global, 'setTimeout');
+  const requestor = makeFDv1Requestor(makeFDv1Flags({ flag: { value: true } }));
+  const synchronizer = createFDv1PollingSynchronizer(requestor, MAX_TIMER_DELAY_MS + 1000, logger);
+
+  try {
+    const first = synchronizer.next();
+    await jest.advanceTimersByTimeAsync(0);
+    expect((await first).type).toBe('changeSet');
+    expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), MAX_TIMER_DELAY_MS);
+  } finally {
+    synchronizer.close();
+    setTimeoutSpy.mockRestore();
+  }
 });
 
 it('backs off exponentially on consecutive normal FDv1 failures', async () => {

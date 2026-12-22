@@ -1,3 +1,5 @@
+import { MAX_TIMER_DELAY_MS } from '@launchdarkly/js-sdk-common';
+
 import { FDv2Requestor } from '../../../src/datasource/fdv2/FDv2Requestor';
 import { createPollingSynchronizer } from '../../../src/datasource/fdv2/PollingSynchronizer';
 import { makeHeaders, makeLogger, makeSuccessResponse } from './testHelpers';
@@ -292,6 +294,28 @@ it('backs off exponentially on consecutive normal failures', async () => {
   } finally {
     synchronizer.close();
     random.mockRestore();
+  }
+});
+
+it('clamps the poll timer delay to MAX_TIMER_DELAY_MS', async () => {
+  const setTimeoutSpy = jest.spyOn(global, 'setTimeout');
+  const requestor: FDv2Requestor = {
+    poll: jest.fn().mockResolvedValue(makeSuccessResponse({ flag: { value: true } })),
+  };
+  const synchronizer = createPollingSynchronizer(
+    requestor,
+    logger,
+    () => undefined,
+    MAX_TIMER_DELAY_MS + 1000,
+  );
+
+  try {
+    await jest.advanceTimersByTimeAsync(0);
+    expect((await synchronizer.next()).type).toBe('changeSet');
+    expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), MAX_TIMER_DELAY_MS);
+  } finally {
+    synchronizer.close();
+    setTimeoutSpy.mockRestore();
   }
 });
 

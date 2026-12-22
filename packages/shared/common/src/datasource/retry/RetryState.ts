@@ -161,8 +161,10 @@ export interface RetryState {
    * resets until it is replaced. Setting the base does not change failure
    * classification or regime bounds. Non-finite or negative values are ignored;
    * callers validate and cap accepted values at their point of entry.
+   *
+   * @returns Whether the value was accepted.
    */
-  setServerDirectedBase(delayMs: number): void;
+  setServerDirectedBase(delayMs: number): boolean;
 }
 
 /**
@@ -265,12 +267,13 @@ export function createRetryState(config: RetryStateConfig): RetryState {
       pendingServerDirectedDelayMs = delayMs;
     },
 
-    setServerDirectedBase(delayMs: number): void {
+    setServerDirectedBase(delayMs: number): boolean {
       if (typeof delayMs !== 'number' || !Number.isFinite(delayMs) || delayMs < 0) {
-        return;
+        return false;
       }
       serverDirectedBaseMs = delayMs;
       attempts = 0;
+      return true;
     },
   };
 }

@@ -2,11 +2,6 @@
 # (v3) release line against the React Native client-side SDK. Add a path per
 # line. Lines beginning with '#' are comments.
 
-# RN's forked EventSource still dispatches `open` only at readyState DONE
-# rather than when response headers arrive. A fallback directive on a
-# successful long-lived stream is therefore not observed at connection open.
-streaming/fdv2/FDv1 fallback directive/directive on streaming success applies payload then engages FDv1
-
 # Client SDKs always configure an FDv1 fallback synchronizer when the platform
 # provides FDv1 endpoints, regardless of whether a fallback config is present
 # (see FDv2DataManagerBase.ts's fdv1Endpoints && synchronizerSlots.length > 0

@@ -285,9 +285,8 @@ it('reruns initializers at the TTL when only an FDv1 synchronizer slot is config
 });
 
 it('replaces the pending recovery TTL when a real FDv1 poll carries a directive', async () => {
-  // DATASYSTEM 1.6.4.6: a repeated directive supersedes the original TTL
-  // without restarting FDv1. The header arrives on a successful poll, so the
-  // synchronizer must surface it on the result for the orchestrator to see.
+  // A repeated directive replaces the original TTL without restarting FDv1.
+  // The successful poll result carries the header to the orchestrator.
   const fdv1Requestor: Requestor = {
     requestPayload: jest.fn(),
     requestPayloadWithHeaders: jest.fn().mockResolvedValue({
@@ -474,6 +473,57 @@ it('restarts parked FDv1 at its unpark time without starting FDv2 early', async 
   await jest.advanceTimersByTimeAsync(1);
   expect(fdv1Creations).toBe(2);
   expect(fdv2Creations).toBe(1);
+  ds.close();
+});
+
+it('restarts FDv2 at a 100ms directed TTL after an FDv1 unexpected failure without failover delay', async () => {
+  let fdv2Creations = 0;
+  const fdv2Factory = jest.fn(() => {
+    fdv2Creations += 1;
+    return fdv2Creations === 1
+      ? makeMockSynchronizer([
+          changeSet(makePayload({ state: 'initial' }), {
+            fdv1Fallback: true,
+            fdv1FallbackTtlMs: 1000,
+          }),
+        ])
+      : makeMockSynchronizer([
+          changeSet(makePayload({ state: 'recovered' }), { fdv1Fallback: false }),
+        ]);
+  });
+  const fdv1Factory = jest.fn(() =>
+    makeMockSynchronizer([
+      shutdown(makeErrorInfo(), { fdv1Fallback: true, fdv1FallbackTtlMs: 100 }, 'unexpected'),
+    ]),
+  );
+  const logger = makeLogger();
+  const dataCallback = jest.fn();
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [
+      createSynchronizerSlot({ create: fdv2Factory }),
+      createSynchronizerSlot({ create: fdv1Factory }, { isFDv1Fallback: true }),
+    ],
+    dataCallback,
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    logger,
+    recoveryTimeoutMs: 1,
+    random: () => 0,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(fdv1Factory).toHaveBeenCalledTimes(1);
+  expect(logger.info).toHaveBeenCalledWith('Falling back to FDv1 fallback synchronizer.');
+  expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('FDv2 retry scheduled'));
+
+  await jest.advanceTimersByTimeAsync(99);
+  expect(fdv2Creations).toBe(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(fdv2Creations).toBe(2);
+  expect(dataCallback).toHaveBeenCalledWith(makePayload({ state: 'recovered' }));
+  expect(logger.info).toHaveBeenCalledWith('Fallback TTL elapsed, restarting FDv2 data sources.');
   ds.close();
 });
 

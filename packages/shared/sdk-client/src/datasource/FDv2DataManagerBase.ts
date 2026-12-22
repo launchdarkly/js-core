@@ -26,6 +26,7 @@ import { createFDv1PollingSynchronizer } from './fdv2/FDv1PollingSynchronizer';
 import { createFDv2DataSource, FDv2DataSource } from './fdv2/FDv2DataSource';
 import { makeFDv2Requestor } from './fdv2/FDv2Requestor';
 import { flagEvalPayloadToItemDescriptors } from './flagEvalMapper';
+import { IdentifySupersededError } from './IdentifySupersededError';
 import { resolveConnectionMode } from './ModeResolver';
 import { makeRequestor } from './Requestor';
 import { SourceFactoryContext, SourceFactoryProvider } from './SourceFactoryProvider';
@@ -627,12 +628,12 @@ export function createFDv2DataManagerBase(
     },
 
     supersedePendingIdentify(): void {
-      if (pendingIdentifyResolve) {
+      if (pendingIdentifyReject) {
         logger.debug(`${logTag} Identification superseded by a new identify call.`);
-        const resolve = pendingIdentifyResolve;
+        const reject = pendingIdentifyReject;
         pendingIdentifyResolve = undefined;
         pendingIdentifyReject = undefined;
-        resolve();
+        reject(new IdentifySupersededError());
       }
     },
 

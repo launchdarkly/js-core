@@ -340,6 +340,57 @@ describe('given a mock platform for a BrowserClient', () => {
     expect(platform.requests.fetch.mock.calls.length).toBe(2);
   });
 
+  it('does not initialize when a pending identify is superseded', async () => {
+    platform.requests.fetch = jest.fn(() => new Promise(() => {}));
+    const hookResults: string[] = [];
+    const client = makeClient(
+      'client-side-id',
+      { key: 'user-key-0', kind: 'user' },
+      AutoEnvAttributes.Disabled,
+      {
+        streaming: false,
+        logger,
+        diagnosticOptOut: true,
+        sendEvents: false,
+        fetchGoals: false,
+        hooks: [
+          {
+            afterIdentify: (_hookContext, data, result) => {
+              hookResults.push(result.status);
+              return data;
+            },
+            getMetadata: () => ({ name: 'test-hook', version: '1.0.0' }),
+          },
+        ],
+        // @ts-ignore dataSystem is internal.
+        dataSystem: {},
+      },
+      platform,
+    );
+
+    let startResult: { status: string } | undefined;
+    let replacementResult: { status: string } | undefined;
+    let latestResult: { status: string } | undefined;
+    client.start().then((result) => {
+      startResult = result;
+    });
+    client.identify({ key: 'user-key-1', kind: 'user' }).then((result) => {
+      replacementResult = result;
+    });
+    await jest.advanceTimersByTimeAsync(0);
+
+    client.identify({ key: 'user-key-2', kind: 'user' }).then((result) => {
+      latestResult = result;
+    });
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(replacementResult).toEqual({ status: 'shed' });
+    expect(hookResults).toEqual(['shed', 'shed']);
+    expect(startResult).toBeUndefined();
+    expect(latestResult).toBeUndefined();
+    client.close();
+  });
+
   it('calls beforeIdentify in order', async () => {
     const order: string[] = [];
     const client = makeClient(

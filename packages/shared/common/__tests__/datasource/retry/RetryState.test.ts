@@ -117,7 +117,9 @@ it('accepts a custom implementation without restartHealthyInterval', () => {
     recordFailure(): void {},
     recordSuccess(): void {},
     applyServerDirectedRetry(): void {},
-    setServerDirectedBase(): void {},
+    setServerDirectedBase(): boolean {
+      return true;
+    },
   };
 
   // The streaming source invokes the method only when it is present.
@@ -404,7 +406,7 @@ it('consumes a pending server-directed retry time once and falls back to backoff
 
 it('applies a persistent server-directed base to later failures', () => {
   const state = streamingState();
-  state.setServerDirectedBase(7000);
+  expect(state.setServerDirectedBase(7000)).toBe(true);
   state.recordFailure('normal');
   expect(state.nextDelay).toEqual(7000);
 
@@ -442,7 +444,7 @@ it.each([Number.NaN, -1, Number.POSITIVE_INFINITY])(
   'ignores the invalid persistent server-directed base %p',
   (value) => {
     const state = streamingState();
-    state.setServerDirectedBase(value);
+    expect(state.setServerDirectedBase(value)).toBe(false);
     state.recordFailure('normal');
     expect(state.nextDelay).toEqual(1000);
   },
