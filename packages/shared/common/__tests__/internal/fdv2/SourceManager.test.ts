@@ -802,6 +802,45 @@ it('logs when a blocked synchronizer leaves its park', () => {
   manager.close();
 });
 
+it('replaces a directed delay with a zero or invalid value', () => {
+  let nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.setCurrentDirectedDelay(5000);
+  expect(manager.earliestUnpark()).toBe(5000);
+
+  nowMs = 1000;
+  manager.setCurrentDirectedDelay(0);
+  expect(manager.earliestUnpark()).toBeUndefined();
+  manager.closeActive();
+  expect(manager.getNextSynchronizer()).toBeDefined();
+  manager.close();
+});
+
+it('counts a held active source as a fallback candidate', () => {
+  const nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('secondary'), isFDv1Fallback: false, state: 'available' },
+    ],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.setCurrentDirectedDelay(5000);
+
+  expect(manager.eligibleCount).toBe(1);
+  expect(manager.fallbackCandidateCount).toBe(2);
+  manager.close();
+});
+
 it('restores FDv2 preference order without resetting park counts', () => {
   let nowMs = 0;
   const manager = createSourceManager(

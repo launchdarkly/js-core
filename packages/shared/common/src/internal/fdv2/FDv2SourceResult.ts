@@ -30,8 +30,9 @@ export interface DataSourceStatusErrorInfo {
  *   synchronizer; an unexpected one is parked by the orchestrator.
  * - `shutdown`: The source stopped and will produce no further results. A
  *   graceful local close carries no error. A failed source carries the error
- *   info and its failure class. An unexpected failure parks the source; a
- *   normal failure fails over without parking.
+ *   info and its failure class. An unprompted shutdown is parked regardless of
+ *   its reported failure class; a directive-driven shutdown uses its reported
+ *   failure class.
  * - `goodbye`: Server-initiated disconnect. Synchronizers reconnect internally
  *   and may still produce results. Initializers are single-shot, so the
  *   orchestrator moves on to the next one.

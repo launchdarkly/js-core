@@ -512,7 +512,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         // Restart FDv2 before selecting a source, including the FDv1 fallback.
         // eslint-disable-next-line no-await-in-loop
         const recoveryBasis = await applyFdv2Recovery(manager, dataCallback, statusCallback);
-        recoveredBasis = recoveryBasis || recoveredBasis;
+        recoveredBasis = recoveryBasis;
         selectPreferred = true;
         continue;
       }
@@ -639,7 +639,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
           }
           // eslint-disable-next-line no-await-in-loop
           const recoveryBasis = await applyFdv2Recovery(manager, dataCallback, statusCallback);
-          recoveredBasis = recoveryBasis || recoveredBasis;
+          recoveredBasis = recoveryBasis;
         }
         selectPreferred = true;
         continue;
@@ -666,7 +666,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         clearConditionTimer();
         const conditionDeadline = conditions.nextDeadlineMs(
           dataReceived,
-          manager.eligibleCount,
+          manager.fallbackCandidateCount,
           manager.hasMorePreferredEligible(),
         );
         const unparkDeadline = manager.earliestUnpark();
@@ -747,7 +747,9 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
               logger?.info(`Recovery condition met, moving from synchronizer '${name}'.`);
               selectPreferred = true;
               active = false;
-            } else if (conditions.shouldFallback(now(), dataReceived, manager.eligibleCount)) {
+            } else if (
+              conditions.shouldFallback(now(), dataReceived, manager.fallbackCandidateCount)
+            ) {
               logger?.info(`Fallback condition met, falling back from synchronizer '${name}'.`);
               active = false;
             }
@@ -773,7 +775,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
               }
               // eslint-disable-next-line no-await-in-loop
               const recoveryBasis = await applyFdv2Recovery(manager, dataCallback, statusCallback);
-              recoveredBasis = recoveryBasis || recoveredBasis;
+              recoveredBasis = recoveryBasis;
               selectPreferred = true;
               active = false;
             }
@@ -884,7 +886,9 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
               logger?.info(`Recovery condition met, moving from synchronizer '${name}'.`);
               selectPreferred = true;
               active = false;
-            } else if (conditions.shouldFallback(now(), dataReceived, manager.eligibleCount)) {
+            } else if (
+              conditions.shouldFallback(now(), dataReceived, manager.fallbackCandidateCount)
+            ) {
               logger?.info(`Fallback condition met, falling back from synchronizer '${name}'.`);
               active = false;
             }

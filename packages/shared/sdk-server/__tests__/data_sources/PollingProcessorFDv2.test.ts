@@ -1568,6 +1568,25 @@ describe('given a polling processor', () => {
     );
   });
 
+  it('does not replay a payload when the goodbye status callback throws', () => {
+    const body = JSON.stringify({
+      events: [
+        ...allFDv2Events.events,
+        { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
+      ],
+    });
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, body, headers, false));
+    const dataCallback = jest.fn();
+    const statusCallback = jest.fn((state: any) => {
+      if (state === subsystem.DataSourceState.Interrupted) {
+        throw new Error('status failed');
+      }
+    });
+
+    expect(() => processor.start(dataCallback, statusCallback)).toThrow('status failed');
+    expect(dataCallback).toHaveBeenCalledTimes(1);
+  });
+
   it('delivers a completed payload before an ordinary goodbye and uses the directed delay', () => {
     jest.useFakeTimers();
     try {

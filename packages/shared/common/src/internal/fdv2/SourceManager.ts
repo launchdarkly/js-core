@@ -25,6 +25,12 @@ export interface SourceManager {
   readonly currentName: string | undefined;
   readonly isCurrentFDv1Fallback: boolean;
   readonly eligibleCount: number;
+  /**
+   * Slots that can serve as the active or fallback source. Counts the active
+   * slot even while its own directed delay holds it, so fallback conditions
+   * still see an eligible alternative.
+   */
+  readonly fallbackCandidateCount: number;
   readonly hasFDv1Fallback: boolean;
   getNextInitializer(): Initializer | undefined;
   getNextSynchronizer(): Synchronizer | undefined;
@@ -160,6 +166,11 @@ export function createSourceManager(
       return slots.filter(isEligible).length;
     },
 
+    get fallbackCandidateCount(): number {
+      unparkExpired();
+      return slots.filter((slot, index) => index === currentIndex || isEligible(slot)).length;
+    },
+
     get hasFDv1Fallback(): boolean {
       return slots.some((slot) => slot.isFDv1Fallback);
     },
@@ -228,9 +239,7 @@ export function createSourceManager(
         return;
       }
       const delayMs = normalizeServerDirectedDelayMs(serverDirectedDelayMs);
-      if (delayMs > 0) {
-        slot.directedDelayUntil = now() + delayMs;
-      }
+      slot.directedDelayUntil = delayMs > 0 ? now() + delayMs : undefined;
     },
 
     clearCurrentDirectedDelay(): void {

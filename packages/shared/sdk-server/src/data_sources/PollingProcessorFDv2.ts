@@ -336,10 +336,12 @@ export default class PollingProcessorFDv2
           const bufferDirectivePayloads = fallbackToFDv1 && !this._processResponseAsFDv1;
           const bufferedPayloads: Array<{ basis: boolean; data: any }> = [];
           let deliveringPayloads = false;
+          let deliveredPayloads = false;
           const deliverBufferedPayloads = () => {
             deliveringPayloads = true;
             bufferedPayloads.forEach((entry) => dataCallback(entry.basis, entry.data));
             deliveringPayloads = false;
+            deliveredPayloads = true;
           };
           try {
             const payloadProcessor = new internal.PayloadProcessor(
@@ -549,9 +551,9 @@ export default class PollingProcessorFDv2
               }
             }
           } catch (parseError) {
-            if (deliveringPayloads) {
-              // A consumer callback threw. Do not treat it as a parse failure
-              // or replay payloads that were already delivered.
+            if (deliveringPayloads || deliveredPayloads) {
+              // A callback threw after delivery started. Do not treat it as a
+              // parse failure or replay payloads that were already delivered.
               throw parseError;
             }
             // The body could not be parsed, so it was never applied. Drop the
