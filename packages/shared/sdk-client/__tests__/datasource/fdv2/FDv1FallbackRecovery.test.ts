@@ -5,6 +5,7 @@ import { createFDv1PollingSynchronizer } from '../../../src/datasource/fdv2/FDv1
 import { createFDv2DataSource } from '../../../src/datasource/fdv2/FDv2DataSource';
 import { Requestor } from '../../../src/datasource/Requestor';
 import {
+  makeCacheInitFactory,
   makeErrorInfo,
   makeLogger,
   makeMockInitializer,
@@ -360,6 +361,66 @@ it('reschedules recovery when an initializer-only recovery rerun fails', async (
   expect(creations).toBe(2);
   await jest.advanceTimersByTimeAsync(3600000);
   expect(creations).toBe(3);
+  expect(dataCallback).toHaveBeenCalledWith(makePayload({ state: 'recovered' }));
+  ds.close();
+});
+
+it('does not treat a cache hit as a successful recovery when the network fails', async () => {
+  const cacheInitializer = makeCacheInitFactory({
+    run: () => Promise.resolve(changeSet(makePayload({ state: '' }), { fdv1Fallback: false })),
+    close: jest.fn(),
+  });
+  let networkCreations = 0;
+  const networkFactory = {
+    name: 'polling initializer',
+    create: jest.fn(() => {
+      networkCreations += 1;
+      if (networkCreations === 1) {
+        return {
+          run: () =>
+            Promise.resolve(
+              changeSet(makePayload({ state: 'initial' }), {
+                fdv1Fallback: true,
+                fdv1FallbackTtlMs: 1000,
+              }),
+            ),
+          close: jest.fn(),
+        };
+      }
+      if (networkCreations === 2) {
+        return {
+          run: () => Promise.resolve(interrupted(makeErrorInfo(), { fdv1Fallback: false })),
+          close: jest.fn(),
+        };
+      }
+      return {
+        run: () =>
+          Promise.resolve(changeSet(makePayload({ state: 'recovered' }), { fdv1Fallback: false })),
+        close: jest.fn(),
+      };
+    }),
+  };
+  const fdv1Factory = jest.fn(() => makeMockSynchronizer([]));
+  const dataCallback = jest.fn();
+  const ds = createFDv2DataSource({
+    initializerFactories: [cacheInitializer, networkFactory],
+    synchronizerSlots: [createSynchronizerSlot({ create: fdv1Factory }, { isFDv1Fallback: true })],
+    dataCallback,
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    recoveryTimeoutMs: 1,
+    random: () => 0,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(1000);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(networkCreations).toBe(2);
+  expect(fdv1Factory).toHaveBeenCalledTimes(2);
+
+  await jest.advanceTimersByTimeAsync(3600000);
+  expect(networkCreations).toBe(3);
+  expect(fdv1Factory).toHaveBeenCalledTimes(2);
   expect(dataCallback).toHaveBeenCalledWith(makePayload({ state: 'recovered' }));
   ds.close();
 });

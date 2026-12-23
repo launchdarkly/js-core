@@ -1,4 +1,9 @@
-import { internal, monotonicNow } from '@launchdarkly/js-sdk-common';
+import {
+  DataSourceErrorKind,
+  internal,
+  LDPollingError,
+  monotonicNow,
+} from '@launchdarkly/js-sdk-common';
 
 import { createFDv2DataSource } from '../../../src/datasource/fdv2/FDv2DataSource';
 import {
@@ -730,6 +735,38 @@ it('logs the synchronizer name and message when a read rejects', async () => {
     start.catch(() => undefined);
     await jest.advanceTimersByTimeAsync(0);
     expect(logger.error).toHaveBeenCalledWith("Synchronizer 'streaming' read failed: read failed");
+  } finally {
+    ds.close();
+  }
+});
+
+it('preserves SDK error kind and status when a synchronizer read rejects', async () => {
+  const statusManager = makeStatusManager();
+  const sync: internal.Synchronizer = {
+    next: jest
+      .fn()
+      .mockRejectedValue(new LDPollingError(DataSourceErrorKind.ErrorResponse, 'denied', 401)),
+    close: jest.fn(),
+  };
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [createSynchronizerSlot({ name: 'polling', create: () => sync })],
+    dataCallback: jest.fn(),
+    statusManager,
+    selectorGetter: noSelector,
+    random: () => 0,
+  });
+
+  try {
+    const start = ds.start();
+    start.catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(statusManager.reportError).toHaveBeenCalledWith(
+      DataSourceErrorKind.ErrorResponse,
+      'denied',
+      401,
+      true,
+    );
   } finally {
     ds.close();
   }

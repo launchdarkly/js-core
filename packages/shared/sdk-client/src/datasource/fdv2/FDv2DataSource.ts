@@ -43,7 +43,16 @@ function errorMessage(error: unknown): string {
 
 // Normalizes an unknown rejection value without letting a hostile value throw.
 function asError(error: unknown): Error {
-  return new Error(errorMessage(error));
+  const normalized = new Error(errorMessage(error));
+  if (error instanceof Error) {
+    try {
+      Object.setPrototypeOf(normalized, Object.getPrototypeOf(error));
+      Object.assign(normalized, error);
+    } catch {
+      return new Error('Unknown error');
+    }
+  }
+  return normalized;
 }
 
 /**
@@ -270,9 +279,11 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     // failed shutdown). Used below so the cache-only exhaustion branch does
     // not overwrite that error status with VALID.
     let errorReportedDuringInit = false;
-    let receivedData = false;
+    let receivedBasis = false;
+    let initializerRunIndex = -1;
 
     while (!closed) {
+      initializerRunIndex += 1;
       let initializer: Initializer | undefined;
       const previousName = sourceManager.currentName;
       try {
@@ -304,7 +315,9 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
 
       if (result.type === 'changeSet' && result.payload.type !== 'none') {
         logger?.info(`Initializer '${name}' succeeded.`);
-        receivedData = true;
+        if (result.payload.state && !initializerFactories[initializerRunIndex]?.isCache) {
+          receivedBasis = true;
+        }
         applyChangeSet(result);
 
         // Data was received. Recorded before the fallback check below so that
@@ -390,7 +403,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       // reported -- the status will be driven by the synchronizers.
       markInitialized();
     }
-    return receivedData;
+    return receivedBasis;
   }
 
   async function runSynchronizer(
