@@ -276,7 +276,7 @@ describe('FDv2 selectorless readiness', () => {
 
     await waitFor(() => (callbacks.onReady as jest.Mock).mock.calls.length > 0);
     await waitFor(() => (callbacks.onError as jest.Mock).mock.calls.length > 0);
-    expect(callbacks.onFailed).not.toHaveBeenCalled();
+    expect(callbacks.onFailed).toHaveBeenCalledTimes(1);
     expect(client.initialized()).toBe(true);
   });
 
@@ -308,10 +308,10 @@ describe('FDv2 selectorless readiness', () => {
           'The server directed FDv1 fallback and no FDv1 fallback synchronizer is configured.',
       }),
     );
-    expect(callbacks.onFailed).not.toHaveBeenCalled();
+    expect(callbacks.onFailed).toHaveBeenCalledTimes(1);
   });
 
-  it('reports an FDv1 failure as an error after readiness from a selectorless basis', async () => {
+  it('reports an FDv1 failure after readiness from a selectorless basis', async () => {
     const platform = makeFDv2Platform();
     platform.requests.fetch = jest.fn(async (url: string) => {
       if (url.startsWith('http://directive')) {
@@ -341,7 +341,7 @@ describe('FDv2 selectorless readiness', () => {
     await waitFor(() => (callbacks.onError as jest.Mock).mock.calls.length > 0);
 
     expect(callbacks.onReady).toHaveBeenCalledTimes(1);
-    expect(callbacks.onFailed).not.toHaveBeenCalled();
+    expect(callbacks.onFailed).toHaveBeenCalledTimes(1);
     expect((callbacks.onReady as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
       (callbacks.onError as jest.Mock).mock.invocationCallOrder[0],
     );
@@ -398,7 +398,7 @@ describe('FDv2 selectorless readiness', () => {
     await waitFor(() => (callbacks.onError as jest.Mock).mock.calls.length > 0);
 
     expect(callbacks.onReady).toHaveBeenCalledTimes(1);
-    expect(callbacks.onFailed).not.toHaveBeenCalled();
+    expect(callbacks.onFailed).toHaveBeenCalledTimes(1);
     expect((callbacks.onReady as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
       (callbacks.onError as jest.Mock).mock.invocationCallOrder[0],
     );
@@ -455,7 +455,7 @@ describe('FDv2 selectorless readiness', () => {
           'The server directed FDv1 fallback and no FDv1 fallback synchronizer is configured.',
       }),
     );
-    expect(callbacks.onFailed).not.toHaveBeenCalled();
+    expect(callbacks.onFailed).toHaveBeenCalledTimes(1);
     expect(client.initialized()).toBe(true);
   });
 
@@ -502,7 +502,7 @@ describe('FDv2 selectorless readiness', () => {
 
     await initialization;
     expect(client.initialized()).toBe(true);
-    expect(callbacks.onFailed).not.toHaveBeenCalled();
+    expect(callbacks.onFailed).toHaveBeenCalledTimes(1);
   });
 
   it('does not become ready at initializer exhaustion from an initialized persistent store alone', async () => {

@@ -202,6 +202,58 @@ describe('FDv2 source errors', () => {
     expect(client.initialized()).toBe(false);
   });
 
+  it('preserves the original 401 error after readiness', async () => {
+    jest.useFakeTimers();
+    try {
+      const logger = makeMockLogger();
+      const platform = createBasicPlatform();
+      let calls = 0;
+      platform.requests.fetch = jest.fn(() => {
+        calls += 1;
+        if (calls === 1) {
+          return Promise.resolve({
+            status: 200,
+            headers: new Headers(),
+            text: async () => fdv2FullPayload({ flag: singleValueFlag('flag', true) }),
+          });
+        }
+        return Promise.resolve({
+          status: 401,
+          headers: new Headers({ 'x-ld-fd-fallback': 'true' }),
+          text: async () => '',
+        });
+      });
+      client = new LDClientImpl(
+        'sdk-key',
+        platform,
+        {
+          logger,
+          sendEvents: false,
+          diagnosticOptOut: true,
+          dataSystem: {
+            dataSource: {
+              dataSourceOptionsType: 'custom',
+              initializers: [],
+              synchronizers: [{ type: 'polling', pollInterval: 30 }],
+            },
+            fdv1Fallback: null,
+          },
+        },
+        callbacks,
+      );
+
+      await client.waitForInitialization({ timeout: 10 });
+      await jest.advanceTimersByTimeAsync(30000);
+      await waitFor(() => (callbacks.onError as jest.Mock).mock.calls.length > 0);
+
+      expect(callbacks.onError).toHaveBeenCalledWith(expect.objectContaining({ code: 401 }));
+      expect(callbacks.onFailed).toHaveBeenCalledWith(expect.objectContaining({ code: 401 }));
+      expect(client.initialized()).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('keeps synchronizing when a ready listener throws during synchronization', async () => {
     jest.useFakeTimers();
     try {

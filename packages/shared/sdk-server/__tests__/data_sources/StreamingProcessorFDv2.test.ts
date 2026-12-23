@@ -713,10 +713,6 @@ describe('given a stream processor with mock event source', () => {
     });
 
     await expect(pending).resolves.toMatchObject({
-      type: 'changeSet',
-      payload: { type: 'partial' },
-    });
-    await expect(streamingProcessor.next()).resolves.toMatchObject({
       state: 'interrupted',
       failureClass: 'normal',
       errorInfo: expect.objectContaining({
@@ -740,6 +736,43 @@ describe('given a stream processor with mock event source', () => {
       state: 'valid',
       retryReset: false,
     });
+    streamingProcessor.close();
+  });
+
+  it('rejects a basis-less delta with a fallback directive and preserves the TTL', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    const pending = streamingProcessor.next();
+    mockEventSource.onopen({
+      headers: { ...openHeaders, 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '60' },
+    });
+    const intent = mockEventSource.addEventListener.mock.calls[0][1];
+    const transferred = mockEventSource.addEventListener.mock.calls[3][1];
+    intent({ data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-changes"}]}' });
+    transferred({ data: '{"state":"basis-2","version":2}' });
+
+    await expect(pending).resolves.toMatchObject({
+      state: 'interrupted',
+      errorInfo: expect.objectContaining({
+        message: 'Received a delta or up-to-date response without a basis.',
+      }),
+      fdv1Fallback: true,
+      fdv1FallbackTtlMs: 60000,
+    });
+    expect(mockEventSource.close).toHaveBeenCalled();
+    const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+    const before = createEventSource.mock.calls.length;
+    jest.advanceTimersByTime(2100);
+    expect(createEventSource.mock.calls.length).toBe(before);
     streamingProcessor.close();
   });
 
@@ -815,7 +848,6 @@ describe('given a stream processor with mock event source', () => {
 
     await expect(pending).resolves.toMatchObject({ type: 'changeSet' });
     await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'valid' });
-    await expect(streamingProcessor.next()).resolves.toMatchObject({ type: 'changeSet' });
     await expect(streamingProcessor.next()).resolves.toMatchObject({ type: 'changeSet' });
     await expect(streamingProcessor.next()).resolves.toMatchObject({
       state: 'interrupted',
@@ -947,10 +979,6 @@ describe('given a stream processor with mock event source', () => {
     nextIntent({ data: '{"payloads":[{"id":"mockId","target":0,"intentCode":"xfer-changes"}]}' });
     nextTransferred({ data: '{"state":"basis-2","version":2}' });
 
-    await expect(streamingProcessor.next()).resolves.toMatchObject({
-      type: 'changeSet',
-      payload: { type: 'partial' },
-    });
     await expect(streamingProcessor.next()).resolves.toMatchObject({
       state: 'interrupted',
       errorInfo: expect.objectContaining({
@@ -2777,10 +2805,11 @@ describe('given a stream processor with mock event source', () => {
     transferred({ data: '{"state":"basis-2","version":2}' });
 
     await expect(first).resolves.toMatchObject({
-      type: 'changeSet',
-      payload: { type: 'partial' },
+      state: 'interrupted',
+      errorInfo: expect.objectContaining({
+        message: 'Received a delta or up-to-date response without a basis.',
+      }),
     });
-    await expect(streamingProcessor.next()).resolves.toMatchObject({ state: 'interrupted' });
     streamingProcessor.close();
   });
 
@@ -2831,12 +2860,11 @@ describe('given a stream processor with mock event source', () => {
       transferred({ data: '{"state":"basis-2","version":2}' });
 
       await expect(first).resolves.toMatchObject({
-        type: 'changeSet',
-        payload: { type: 'partial' },
-      });
-      await expect(streamingProcessor.next()).resolves.toMatchObject({
         state: 'interrupted',
         serverDirectedDelay: 7000,
+        errorInfo: expect.objectContaining({
+          message: 'Received a delta or up-to-date response without a basis.',
+        }),
       });
       expect(mockEventSource.options.retryDelayStrategy.nextRetryDelay(0)).toBe(7000);
     } finally {
@@ -2858,12 +2886,11 @@ describe('given a stream processor with mock event source', () => {
       transferred({ data: '{"state":"basis-2","version":2}' });
 
       await expect(first).resolves.toMatchObject({
-        type: 'changeSet',
-        payload: { type: 'partial' },
-      });
-      await expect(streamingProcessor.next()).resolves.toMatchObject({
         state: 'interrupted',
         serverDirectedDelay: 0,
+        errorInfo: expect.objectContaining({
+          message: 'Received a delta or up-to-date response without a basis.',
+        }),
       });
       expect(mockEventSource.options.retryDelayStrategy.nextRetryDelay(0)).toBe(1);
 

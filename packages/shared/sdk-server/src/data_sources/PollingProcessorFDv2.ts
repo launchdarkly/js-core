@@ -364,6 +364,23 @@ export default class PollingProcessorFDv2
           // directive on the data callback, so emit the directive directly. The
           // FDv1 fallback source ignores the directive and keeps polling.
           if (bufferDirectivePayloads) {
+            if (missingBasis) {
+              // A delta without a basis is a protocol violation. Report the
+              // interruption without delivering the delta and preserve the
+              // fallback directive on the interrupted result.
+              this._requestor.invalidateETagCache();
+              statusCallback(
+                subsystemCommon.DataSourceState.Interrupted,
+                new LDFlagDeliveryFallbackError(
+                  DataSourceErrorKind.InvalidData,
+                  'Received a delta or up-to-date response without a basis.',
+                  undefined,
+                  fallbackTtlMs,
+                  serverDirectedDelay,
+                ),
+              );
+              return;
+            }
             const valid = producedPayload && !payloadFailed && !missingBasis;
             bufferedDirectivePayloads.forEach((entry, index) => {
               if (index === bufferedDirectivePayloads.length - 1) {

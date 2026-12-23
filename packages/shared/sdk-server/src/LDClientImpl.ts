@@ -1847,16 +1847,19 @@ export default class LDClientImpl implements LDClient {
   }
 
   private _dataSourceErrorHandler(e: any) {
+    const initialized = this.initialized();
     const error =
-      e.code === 401 ? new Error('Authentication failed. Double check your SDK key.') : e;
+      !initialized && e.code === 401
+        ? new Error('Authentication failed. Double check your SDK key.')
+        : e;
 
     this._reportErrorToListener(error);
-    if (!this.initialized()) {
-      try {
-        this._onFailed(error);
-      } catch (err) {
-        this._logger?.error(`failed listener error: ${safeString(err)}`);
-      }
+    try {
+      this._onFailed(error);
+    } catch (err) {
+      this._logger?.error(`failed listener error: ${safeString(err)}`);
+    }
+    if (!initialized) {
       this._initState = InitState.Failed;
       this._rejectionReason = error;
       this._initReject?.(error);

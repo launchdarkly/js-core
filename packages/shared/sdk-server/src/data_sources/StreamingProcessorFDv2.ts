@@ -517,6 +517,43 @@ export default class StreamingProcessorFDv2
           data.fdv1FallbackTtlMs = fallbackTtlMs;
           this._logger?.warn(`Response header indicates to fallback to FDv1`);
         }
+        if (payload.type !== 'full' && !this._hasBasis) {
+          // A delta without a basis is a protocol violation. Report the
+          // interruption without delivering the delta and preserve any
+          // fallback directive on the interrupted result.
+          const message = 'Received a delta or up-to-date response without a basis.';
+          const error = fallbackRequested
+            ? new LDFlagDeliveryFallbackError(
+                DataSourceErrorKind.InvalidData,
+                message,
+                undefined,
+                fallbackTtlMs,
+                pendingSseRetryDelayMs,
+              )
+            : new LDStreamingError(
+                DataSourceErrorKind.InvalidData,
+                message,
+                undefined,
+                true,
+                pendingSseRetryDelayMs,
+              );
+          statusCallback(subsystemCommon.DataSourceState.Interrupted, error);
+          if (fallbackRequested) {
+            if (!this._isStale(generation)) {
+              this.stop();
+            }
+          } else if (!this._isStale(generation)) {
+            this.stop();
+            this._scheduleReconnect(
+              dataCallback,
+              statusCallback,
+              selectorGetter,
+              pendingSseRetryDelayMs,
+            );
+          }
+          return;
+        }
+
         dataCallback(payload.type === 'full' && !!payload.state, data);
         // A data callback can replace or stop this stream. Do not update shared
         // state for the payload that caused the replacement.
@@ -527,41 +564,15 @@ export default class StreamingProcessorFDv2
           this._hasBasis = !!payload.state;
         }
 
-        if (payload.type !== 'full' && !this._hasBasis) {
-          // A delta without a basis is rejected by the orchestrator. Report the
-          // interruption so the adapter clears its reset timer and health state,
-          // then reconnect so the next stream can fetch a full basis.
-          statusCallback(
-            subsystemCommon.DataSourceState.Interrupted,
-            new LDStreamingError(
-              DataSourceErrorKind.InvalidData,
-              'Received a delta or up-to-date response without a basis.',
-              undefined,
-              true,
-              pendingSseRetryDelayMs,
-            ),
-          );
-          // A data callback can start a replacement stream or stop this source.
-          if (!fallbackRequested && !this._isStale(generation)) {
-            this.stop();
-            this._scheduleReconnect(
-              dataCallback,
-              statusCallback,
-              selectorGetter,
-              pendingSseRetryDelayMs,
-            );
-          }
-        } else {
-          this._sseRetryDelayMs = undefined;
-          if (!streamHealthy) {
-            // The first valid payload makes the stream healthy for the reset
-            // timer. Later payloads on the same healthy stream do not start a new
-            // health interval, so report Valid only once per established connection.
-            streamHealthy = true;
-            this._retryState.restartHealthyInterval?.();
-            this._retryState.recordSuccess();
-            statusCallback(subsystemCommon.DataSourceState.Valid);
-          }
+        this._sseRetryDelayMs = undefined;
+        if (!streamHealthy) {
+          // The first valid payload makes the stream healthy for the reset
+          // timer. Later payloads on the same healthy stream do not start a new
+          // health interval, so report Valid only once per established connection.
+          streamHealthy = true;
+          this._retryState.restartHealthyInterval?.();
+          this._retryState.recordSuccess();
+          statusCallback(subsystemCommon.DataSourceState.Valid);
         }
 
         if (fallbackRequested && !this._isStale(generation)) {

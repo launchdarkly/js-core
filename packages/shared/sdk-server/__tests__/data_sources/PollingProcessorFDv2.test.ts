@@ -2059,6 +2059,78 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
     processor.close();
   });
 
+  it('does not count a basis-less delta carrying a directive toward the polling reset', async () => {
+    const selectorlessFullBody = JSON.stringify({
+      events: [
+        {
+          event: 'server-intent',
+          data: { payloads: [{ intentCode: 'xfer-full', id: 'mockId' }] },
+        },
+        {
+          event: 'put-object',
+          data: {
+            kind: 'flag',
+            key: 'flagA',
+            version: 1,
+            object: { objectFieldA: 'a' },
+          },
+        },
+        {
+          event: 'payload-transferred',
+          data: { state: '', version: 0 },
+        },
+      ],
+    });
+    const partialBody = JSON.stringify({
+      events: [
+        {
+          event: 'server-intent',
+          data: { payloads: [{ intentCode: 'xfer-changes', id: 'mockId' }] },
+        },
+        {
+          event: 'payload-transferred',
+          data: { state: 'mockState', version: 1 },
+        },
+      ],
+    });
+    const headers = { 'x-ld-envid': 'envKey' };
+    let callCount = 0;
+    const requestor = {
+      requestAllData: jest.fn((cb) => {
+        callCount += 1;
+        if (callCount === 1) {
+          cb(undefined, selectorlessFullBody, headers);
+        } else {
+          cb(undefined, partialBody, { ...headers, 'x-ld-fd-fallback': 'true' }, true, 200);
+        }
+      }),
+      invalidateETagCache: jest.fn(),
+    };
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+    );
+
+    await expect(processor.next()).resolves.toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'full', state: '' },
+    });
+    await expect(processor.next()).resolves.toMatchObject({ state: 'valid' });
+    const directive = processor.next();
+    await jest.advanceTimersByTimeAsync(30000);
+    await expect(directive).resolves.toMatchObject({
+      state: 'interrupted',
+      errorInfo: expect.objectContaining({
+        message: 'Received a delta or up-to-date response without a basis.',
+      }),
+      retryReset: false,
+      fdv1Fallback: true,
+    });
+    expect(requestor.invalidateETagCache).toHaveBeenCalled();
+    processor.close();
+  });
+
   it('engages FDv1 from a polling goodbye directive without an error report', async () => {
     const goodbyeBody = JSON.stringify({
       events: [
