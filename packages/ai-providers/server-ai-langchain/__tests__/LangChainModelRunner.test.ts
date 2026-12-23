@@ -86,14 +86,42 @@ describe('LangChainModelRunner', () => {
 
   it('exposes parsed structured output via parsed', async () => {
     const data = { name: 'Ada', age: 36 };
-    const invoke = jest.fn().mockResolvedValue(data);
+    const raw = new AIMessage(JSON.stringify(data));
+    raw.usage_metadata = { total_tokens: 12, input_tokens: 7, output_tokens: 5 };
+    const invoke = jest.fn().mockResolvedValue({ raw, parsed: data });
     mockLLM.withStructuredOutput.mockReturnValue({ invoke });
 
     const result = await runner.run('hi', { type: 'object' });
 
+    expect(mockLLM.withStructuredOutput).toHaveBeenCalledWith(
+      { type: 'object' },
+      { includeRaw: true },
+    );
     expect(result.parsed).toEqual(data);
     expect(result.content).toBe(JSON.stringify(data));
-    expect(result.metrics.success).toBe(true);
+    expect(result.raw).toBe(raw);
+    expect(result.metrics).toEqual({
+      success: true,
+      tokens: { total: 12, input: 7, output: 5 },
+    });
+  });
+
+  it('returns success=false with token usage when structured output cannot be parsed', async () => {
+    const raw = new AIMessage('not json');
+    raw.usage_metadata = { total_tokens: 12, input_tokens: 7, output_tokens: 5 };
+    const invoke = jest.fn().mockResolvedValue({ raw, parsed: null });
+    mockLLM.withStructuredOutput.mockReturnValue({ invoke });
+
+    const result = await runner.run('hi', { type: 'object' });
+
+    expect(result.content).toBe('');
+    expect(result.parsed).toBeUndefined();
+    expect(result.raw).toBe(raw);
+    expect(result.metrics).toEqual({
+      success: false,
+      tokens: { total: 12, input: 7, output: 5 },
+    });
+    expect(mockLogger.warn).toHaveBeenCalled();
   });
 
   it('returns success=false when structured invoke throws', async () => {
