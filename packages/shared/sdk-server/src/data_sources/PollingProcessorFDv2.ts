@@ -369,19 +369,23 @@ export default class PollingProcessorFDv2
           // directive on the data callback, so emit the directive directly. The
           // FDv1 fallback source ignores the directive and keeps polling.
           if (bufferDirectivePayloads) {
+            const validEntries = bufferedDirectivePayloads.filter((entry) => !entry.missingBasis);
+            const valid = producedPayload && !payloadFailed && !missingBasis;
+            validEntries.forEach((entry, index) => {
+              if (index === validEntries.length - 1) {
+                entry.data.fallbackToFDv1 = true;
+                entry.data.fdv1FallbackTtlMs = fallbackTtlMs;
+                if (valid) {
+                  entry.data.countAsSuccessfulPoll = true;
+                }
+                this._logger?.warn(`Response header indicates to fallback to FDv1`);
+              }
+              dataCallback(entry.basis, entry.data);
+            });
             if (missingBasis) {
               // A delta without a basis is a protocol violation. The orchestrator
               // still needs the fallback directive to leave FDv2.
               this._requestor.invalidateETagCache();
-              const validEntries = bufferedDirectivePayloads.filter((entry) => !entry.missingBasis);
-              validEntries.forEach((entry, index) => {
-                if (index === validEntries.length - 1) {
-                  entry.data.fallbackToFDv1 = true;
-                  entry.data.fdv1FallbackTtlMs = fallbackTtlMs;
-                  this._logger?.warn(`Response header indicates to fallback to FDv1`);
-                }
-                dataCallback(entry.basis, entry.data);
-              });
               statusCallback(
                 subsystemCommon.DataSourceState.Interrupted,
                 new LDFlagDeliveryFallbackError(
@@ -394,18 +398,6 @@ export default class PollingProcessorFDv2
               );
               return;
             }
-            const valid = producedPayload && !payloadFailed && !missingBasis;
-            bufferedDirectivePayloads.forEach((entry, index) => {
-              if (index === bufferedDirectivePayloads.length - 1) {
-                entry.data.fallbackToFDv1 = true;
-                entry.data.fdv1FallbackTtlMs = fallbackTtlMs;
-                if (valid) {
-                  entry.data.countAsSuccessfulPoll = true;
-                }
-                this._logger?.warn(`Response header indicates to fallback to FDv1`);
-              }
-              dataCallback(entry.basis, entry.data);
-            });
             if (deferredFallback || (!producedPayload && !payloadFailed)) {
               emitFallback();
             }
