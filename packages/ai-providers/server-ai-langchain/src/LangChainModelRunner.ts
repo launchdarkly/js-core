@@ -113,29 +113,30 @@ export class LangChainModelRunner implements Runner {
     outputType: Record<string, unknown>,
   ): Promise<RunnerResult> {
     try {
-      const response = (await this._llm
-        .withStructuredOutput(outputType)
-        .invoke(messages)) as Record<string, unknown>;
+      // The parsed output alone has no usage data, so the raw message is needed too.
+      const { raw, parsed } = await this._llm
+        .withStructuredOutput(outputType, { includeRaw: true })
+        .invoke(messages);
+      const metrics = getAIMetricsFromResponse(raw as AIMessage);
 
-      const metrics = {
-        success: true,
-        tokens: { total: 0, input: 0, output: 0 },
-      };
+      // With includeRaw, a parsing failure gives a null result instead of throwing.
+      if (!parsed) {
+        this._logger?.warn('LangChain structured response could not be parsed');
+        metrics.success = false;
+        return { content: '', metrics, raw };
+      }
 
       return {
-        content: JSON.stringify(response),
+        content: JSON.stringify(parsed),
         metrics,
-        raw: response,
-        parsed: response,
+        raw,
+        parsed,
       };
     } catch (error) {
       this._logger?.warn('LangChain structured model invocation failed:', error);
       return {
         content: '',
-        metrics: {
-          success: false,
-          tokens: { total: 0, input: 0, output: 0 },
-        },
+        metrics: { success: false },
       };
     }
   }
