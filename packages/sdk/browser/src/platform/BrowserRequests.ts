@@ -37,9 +37,11 @@ export default class BrowserRequests implements Requests {
     this._eventSourceFactory = eventSourceFactory ?? defaultEventSourceFactory;
   }
 
-  fetch(url: string, options?: Options): Promise<Response> {
+  fetch(url: string, options: Options = {}): Promise<Response> {
+    // The native fetch does not know compressBodyIfPossible, so the init does not include it.
+    const { compressBodyIfPossible, ...rest } = options;
     // @ts-ignore
-    return fetch(url, options);
+    return fetch(url, rest);
   }
 
   createEventSource(url: string, eventSourceInitDict: EventSourceInitDict): LDEventSource {
