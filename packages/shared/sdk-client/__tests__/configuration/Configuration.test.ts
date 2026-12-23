@@ -1,7 +1,8 @@
 /* eslint-disable no-console */
-import { createSafeLogger } from '@launchdarkly/js-sdk-common';
+import { ClientContext, createSafeLogger } from '@launchdarkly/js-sdk-common';
 
 import ConfigurationImpl from '../../src/configuration/Configuration';
+import { createBasicPlatform } from '../createBasicPlatform';
 
 describe('Configuration', () => {
   beforeEach(() => {
@@ -417,5 +418,22 @@ describe('dataSystem validation', () => {
     // Other fields should retain their normal defaults
     expect(config.sendEvents).toBe(true);
     expect(config.capacity).toBe(100);
+  });
+
+  it('passes the internal compression options through to the client context', () => {
+    const config = new ConfigurationImpl(
+      {},
+      {
+        getImplementationHooks: () => [],
+        credentialType: 'clientSideId',
+        eventCompressionV2: true,
+        retryWithoutCompression: true,
+      },
+    );
+
+    const context = new ClientContext('sdk-key', config, createBasicPlatform());
+
+    expect(context.basicConfiguration.eventCompressionV2).toBe(true);
+    expect(context.basicConfiguration.retryWithoutCompression).toBe(true);
   });
 });

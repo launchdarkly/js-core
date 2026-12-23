@@ -735,7 +735,7 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
       this._eventProcessor?.sendEvent(
         eventFactory.evalEventClient(
           flagKey,
-          value,
+          successDetail.value,
           defaultValue,
           foundItem.flag,
           evalContext,

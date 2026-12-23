@@ -20,6 +20,11 @@ import {
   RetryStateConfig,
   StreamingErrorHandler,
 } from './datasource';
+import {
+  MAX_SERVER_DIRECTED_DELAY_MS,
+  readErrorServerDirectedDelayMs,
+  readServerDirectedDelayMs,
+} from './internal/fdv2/serverDirectedDelay';
 
 export * from './api';
 export * from './validators';
@@ -51,4 +56,17 @@ export {
   ResetPolicy,
   RetryState,
   RetryStateConfig,
+  MAX_SERVER_DIRECTED_DELAY_MS,
+  readErrorServerDirectedDelayMs,
+  readServerDirectedDelayMs,
 };
+
+export type {
+  ChangeSetMetadata,
+  ChangeSetResult,
+  DataSourceStatusErrorInfo,
+  FailureClass,
+  FDv2SourceResult,
+  SourceState,
+  StatusResult,
+} from './internal/fdv2/FDv2SourceResult';

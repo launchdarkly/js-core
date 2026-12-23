@@ -1,10 +1,9 @@
-import { LDLogger } from '@launchdarkly/js-sdk-common';
+import { internal, LDLogger } from '@launchdarkly/js-sdk-common';
 
-import { createAsyncQueue } from './AsyncQueue';
 import { FDv2Requestor } from './FDv2Requestor';
-import { FDv2SourceResult, shutdown } from './FDv2SourceResult';
 import { poll } from './PollingBase';
-import { Synchronizer } from './Synchronizer';
+
+const { createAsyncQueue, shutdown } = internal;
 
 /**
  * Creates a continuous polling synchronizer that periodically polls for FDv2
@@ -25,10 +24,10 @@ export function createPollingSynchronizer(
   logger: LDLogger | undefined,
   selectorGetter: () => string | undefined,
   pollIntervalMs: number,
-): Synchronizer {
-  const resultQueue = createAsyncQueue<FDv2SourceResult>();
-  let shutdownResolve: ((result: FDv2SourceResult) => void) | undefined;
-  const shutdownPromise = new Promise<FDv2SourceResult>((resolve) => {
+): internal.Synchronizer {
+  const resultQueue = createAsyncQueue<internal.FDv2SourceResult>();
+  let shutdownResolve: ((result: internal.FDv2SourceResult) => void) | undefined;
+  const shutdownPromise = new Promise<internal.FDv2SourceResult>((resolve) => {
     shutdownResolve = resolve;
   });
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
@@ -93,7 +92,7 @@ export function createPollingSynchronizer(
   doPoll();
 
   return {
-    async next(): Promise<FDv2SourceResult> {
+    async next(): Promise<internal.FDv2SourceResult> {
       return Promise.race([shutdownPromise, resultQueue.take()]);
     },
 

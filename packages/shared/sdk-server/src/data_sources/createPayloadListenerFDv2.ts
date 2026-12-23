@@ -16,6 +16,8 @@ const namespaceForKind = (kind: string) => {
 export interface DataCallbackContainer {
   initMetadata?: internal.InitMetadata;
   payload: internal.Payload;
+  fallbackToFDv1?: boolean;
+  fdv1FallbackTtlMs?: number;
 }
 
 export const createPayloadListener =

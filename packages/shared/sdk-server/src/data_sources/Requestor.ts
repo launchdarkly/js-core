@@ -1,6 +1,8 @@
 import {
   DataSourceErrorKind,
   getPollingUri,
+  internal,
+  readServerDirectedDelayMs,
   LDFlagDeliveryFallbackError,
   LDHeaders,
   LDLogger,
@@ -12,6 +14,7 @@ import {
 } from '@launchdarkly/js-sdk-common';
 
 import { LDFeatureRequestor } from '../api/subsystems';
+import type { LDFeatureRequestorCallback } from '../api/subsystems/LDFeatureRequestor';
 import Configuration from '../options/Configuration';
 
 /**
@@ -82,8 +85,23 @@ export default class Requestor implements LDFeatureRequestor {
     return { res, body };
   }
 
+  /**
+   * Drops every cached response, so the next request fetches the full body
+   * instead of revalidating.
+   *
+   * The cache stores a body before the caller validates it. Call this after a
+   * body fails validation. Otherwise the next conditional request gets a 304
+   * and reuses the rejected body, so the data is never applied and is never
+   * refetched.
+   */
+  invalidateETagCache(): void {
+    Object.keys(this._eTagCache).forEach((url) => {
+      delete this._eTagCache[url];
+    });
+  }
+
   async requestAllData(
-    cb: (err: any, body: any, headers: any, fallbackToFDv1?: boolean) => void,
+    cb: LDFeatureRequestorCallback,
     queryParams: { key: string; value: string }[] = [],
   ) {
     const options: Options = {
@@ -107,20 +125,31 @@ export default class Requestor implements LDFeatureRequestor {
       const responseHeaders = Object.fromEntries(res.headers.entries());
 
       if (res.status !== 200 && res.status !== 304) {
+        const serverDirectedDelay = readServerDirectedDelayMs(res.headers);
         const err = fallbackToFDv1
           ? new LDFlagDeliveryFallbackError(
               DataSourceErrorKind.ErrorResponse,
               `Response header indicates to fallback to FDv1.`,
               res.status,
+              internal.readFallbackDirective(res.headers).fdv1FallbackTtlMs,
+              serverDirectedDelay,
             )
           : new LDPollingError(
               DataSourceErrorKind.ErrorResponse,
               `Unexpected status code: ${res.status}`,
               res.status,
+              true,
+              serverDirectedDelay,
             );
-        return cb(err, undefined, responseHeaders, fallbackToFDv1);
+        return cb(err, undefined, responseHeaders, fallbackToFDv1, res.status);
       }
-      return cb(undefined, res.status === 304 ? null : body, responseHeaders, fallbackToFDv1);
+      return cb(
+        undefined,
+        res.status === 304 ? null : body,
+        responseHeaders,
+        fallbackToFDv1,
+        res.status,
+      );
     } catch (err) {
       return cb(err, undefined, undefined, false);
     }

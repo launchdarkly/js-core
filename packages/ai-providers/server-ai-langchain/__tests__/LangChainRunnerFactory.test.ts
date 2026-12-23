@@ -90,6 +90,61 @@ describe('LangChainRunnerFactory', () => {
     expect(runner).toBeInstanceOf(LangChainAgentRunner);
   });
 
+  it('passes tools from the root tools map to createAgent', async () => {
+    const config: LDAIAgentConfig = {
+      key: 'agent',
+      enabled: true,
+      provider: { name: 'openai' },
+      model: { name: 'gpt-4o' },
+      tools: { lookup: { name: 'lookup', description: 'looks up a value' } },
+      createTracker: jest.fn(),
+    };
+
+    await factory.createAgent(config, { lookup: () => 'ok' });
+
+    const passed = mockCreateAgent.mock.calls[0][0].tools as any[];
+    expect(passed.map((t) => [t.name, t.description])).toEqual([['lookup', 'looks up a value']]);
+  });
+
+  it('uses the root definition when a tool is in both parameters.tools and the root tools map', async () => {
+    const config: LDAIAgentConfig = {
+      key: 'agent',
+      enabled: true,
+      provider: { name: 'openai' },
+      model: {
+        name: 'gpt-4o',
+        parameters: {
+          tools: [
+            { name: 'lookup', description: 'lookup from parameters' },
+            {
+              type: 'function',
+              function: { name: 'search', description: 'search from parameters' },
+            },
+            { name: 'fetch', description: 'fetch from parameters' },
+          ],
+        },
+      },
+      tools: {
+        lookup: { name: 'lookup', description: 'lookup from root' },
+        search: { name: 'search', description: 'search from root' },
+      },
+      createTracker: jest.fn(),
+    };
+
+    await factory.createAgent(config, {
+      lookup: () => 'ok',
+      search: () => 'ok',
+      fetch: () => 'ok',
+    });
+
+    const passed = mockCreateAgent.mock.calls[0][0].tools as any[];
+    expect(passed.map((t) => [t.name, t.description])).toEqual([
+      ['fetch', 'fetch from parameters'],
+      ['lookup', 'lookup from root'],
+      ['search', 'search from root'],
+    ]);
+  });
+
   it('passes undefined tools to createAgent when no tool definitions exist', async () => {
     const config: LDAIAgentConfig = {
       key: 'agent',

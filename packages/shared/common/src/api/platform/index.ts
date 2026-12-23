@@ -1,4 +1,5 @@
 export * from './AutoEnv';
+export * from './Compression';
 export * from './Crypto';
 export * from './Encoding';
 export * from './EventSource';

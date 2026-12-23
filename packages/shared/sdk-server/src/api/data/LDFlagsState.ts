@@ -15,6 +15,11 @@ export interface LDFlagsState {
    * Returns the value of an individual feature flag at the time the state was recorded.
    * It will be null if the flag returned the default value, or if there was no such flag.
    *
+   * If the value is an object or an array, this method can return the same object that it keeps in
+   * its flag data. Do not modify this object. A change to it also changes the stored flag value, so
+   * later evaluations and analytics events use the changed value. If you must change the value,
+   * make a copy first, for example with `structuredClone`.
+   *
    * @param key
    *   The flag key.
    */
@@ -23,6 +28,8 @@ export interface LDFlagsState {
   /**
    * Returns the evaluation reason for a feature flag at the time the state was recorded.
    * It will be null if reasons were not recorded, or if there was no such flag.
+   *
+   * The reason object can be shared with other evaluations. Do not modify it.
    *
    * @param key
    *   The flag key.
@@ -35,6 +42,10 @@ export interface LDFlagsState {
    *
    * Do not use this method if you are passing data to the front end to "bootstrap" the
    * JavaScript client. Instead, use {@link toJSON}.
+   *
+   * This method returns the map that this object keeps, not a copy. Do not modify it. Object and
+   * array values in it can be the same objects that the SDK keeps in its flag data. A change to one
+   * of them also changes the stored flag value.
    */
   allValues(): LDFlagSet;
 
@@ -45,6 +56,9 @@ export interface LDFlagsState {
    *
    * Do not rely on the exact shape of this data, as it may change in future to support
    * the needs of the JavaScript client.
+   *
+   * The result is a new object, but the values in it are not copies. Object and array flag values
+   * can be the same objects that the SDK keeps in its flag data. Do not modify them.
    */
   toJSON(): object;
 }

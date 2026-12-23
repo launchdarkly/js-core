@@ -3,6 +3,7 @@ import {
   EventSourceInitDict,
   Headers,
   LDFlagDeliveryFallbackError,
+  LDPollingError,
   Options,
   Requests,
   Response,
@@ -184,6 +185,28 @@ describe('given a requestor', () => {
     expect(requestsMade[2].options.headers?.['if-none-match']).toBe(undefined);
   });
 
+  it('refetches the full body after the cache is invalidated', async () => {
+    const request = () =>
+      promisify<{ err: any; body: any }>((cb) => {
+        requestor.requestAllData((err, body) => cb({ err, body }));
+      });
+
+    testHeaders = { etag: 'abc123' };
+    testResponse = 'first response';
+    await request();
+
+    requestor.invalidateETagCache();
+
+    testResponse = 'second response';
+    const res2 = await request();
+
+    expect(res2.err).toBeUndefined();
+    expect(res2.body).toEqual('second response');
+    // The invalidated request must be unconditional, so the server cannot
+    // answer 304 and reuse the dropped body.
+    expect(requestsMade[1].options.headers?.['if-none-match']).toBe(undefined);
+  });
+
   it('keeps the stored etag when a request fails', async () => {
     const request = () =>
       promisify<{ err: any; body: any }>((cb) => {
@@ -262,6 +285,30 @@ describe('given a requestor', () => {
 
     expect(res.err).toBeInstanceOf(LDFlagDeliveryFallbackError);
     expect(res.fallbackToFDv1).toBe(true);
+  });
+
+  it('reads Retry-After into the polling error on an error response', async () => {
+    testStatus = 429;
+    testHeaders = { 'retry-after': '12' };
+
+    const res = await promisify<{ err: any }>((cb) => {
+      requestor.requestAllData((err) => cb({ err }));
+    });
+
+    expect(res.err).toBeInstanceOf(LDPollingError);
+    expect(res.err.serverDirectedDelay).toEqual(12000);
+  });
+
+  it('reads Retry-After into the fallback error on an error response with the directive', async () => {
+    testStatus = 503;
+    testHeaders = { 'x-ld-fd-fallback': 'true', 'retry-after': '30' };
+
+    const res = await promisify<{ err: any }>((cb) => {
+      requestor.requestAllData((err) => cb({ err }));
+    });
+
+    expect(res.err).toBeInstanceOf(LDFlagDeliveryFallbackError);
+    expect(res.err.serverDirectedDelay).toEqual(30000);
   });
 
   it('passes the configured timeout (converted to milliseconds) in the request options', async () => {

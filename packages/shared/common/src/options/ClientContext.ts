@@ -30,6 +30,17 @@ interface BasicConfiguration {
    * Sets the initial reconnect delay for the streaming connection, in seconds.
    */
   streamInitialReconnectDelay?: number;
+
+  /**
+   * True when the SDK is configured to compress event payloads.
+   */
+  eventCompressionV2?: boolean;
+
+  /**
+   * True when the runtime enforces CORS, so a blocked compressed request looks like a
+   * transport error and the retry sends the body uncompressed.
+   */
+  retryWithoutCompression?: boolean;
 }
 
 /**
@@ -46,6 +57,8 @@ export default class ClientContext implements LDClientContext {
       offline?: boolean;
       serviceEndpoints: ServiceEndpoints;
       tags?: ApplicationTags;
+      eventCompressionV2?: boolean;
+      retryWithoutCompression?: boolean;
     },
     public readonly platform: Platform,
   ) {
@@ -54,6 +67,8 @@ export default class ClientContext implements LDClientContext {
       logger: configuration.logger,
       offline: configuration.offline,
       serviceEndpoints: configuration.serviceEndpoints,
+      eventCompressionV2: configuration.eventCompressionV2,
+      retryWithoutCompression: configuration.retryWithoutCompression,
       sdkKey,
     };
   }

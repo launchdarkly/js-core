@@ -89,8 +89,8 @@ export class VercelRunnerFactory extends AIProvider {
    * Map LaunchDarkly model parameters to Vercel AI SDK parameters.
    *
    * Parameter mappings:
-   * - max_tokens -> maxTokens
-   * - max_completion_tokens -> maxOutputTokens
+   * - max_tokens -> maxOutputTokens
+   * - max_completion_tokens -> maxOutputTokens (takes precedence over max_tokens)
    * - temperature -> temperature
    * - top_p -> topP
    * - top_k -> topK
@@ -107,7 +107,7 @@ export class VercelRunnerFactory extends AIProvider {
     const params: VercelAIModelParameters = {};
 
     if (parameters.max_tokens !== undefined) {
-      params.maxTokens = parameters.max_tokens as number;
+      params.maxOutputTokens = parameters.max_tokens as number;
     }
     if (parameters.max_completion_tokens !== undefined) {
       params.maxOutputTokens = parameters.max_completion_tokens as number;

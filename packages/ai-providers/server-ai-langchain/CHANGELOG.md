@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.8.39](https://github.com/launchdarkly/js-core/compare/server-sdk-ai-langchain-v0.8.38...server-sdk-ai-langchain-v0.8.39) (2026-12-18)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @launchdarkly/server-sdk-ai bumped from ^2.0.27 to ^2.0.28
+  * peerDependencies
+    * @launchdarkly/server-sdk-ai bumped from ^1.1.1 || ^2.0.0 to ^2.0.28
+
+## [0.8.38](https://github.com/launchdarkly/js-core/compare/server-sdk-ai-langchain-v0.8.37...server-sdk-ai-langchain-v0.8.38) (2026-12-17)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @launchdarkly/server-sdk-ai bumped from ^2.0.26 to ^2.0.27
+  * peerDependencies
+    * @launchdarkly/server-sdk-ai bumped from ^1.1.1 || ^2.0.0 to ^2.0.27
+
 ## [0.8.37](https://github.com/launchdarkly/js-core/compare/server-sdk-ai-langchain-v0.8.36...server-sdk-ai-langchain-v0.8.37) (2026-12-08)
 
 

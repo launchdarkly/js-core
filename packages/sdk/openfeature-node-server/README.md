@@ -28,7 +28,7 @@ This matrix mirrors the [feature matrix of the OpenFeature SDK for JavaScript](h
 | ⚠️     | Eventing                        | Only `ConfigurationChanged` is emitted; this provider never emits `Error` or `Stale` because the underlying LaunchDarkly Node.js SDK has no data source status API. This is a limitation of the provider's underlying SDK, not the OpenFeature SDK: [#1886](https://github.com/launchdarkly/js-core/issues/1886). |
 | ✅     | Transaction Context Propagation | Provided by the OpenFeature SDK, which merges the transaction context into the evaluation context before the provider is called; no provider support is required.                                                                                                                                                 |
 | ✅     | Tracking                        | `track` sends a LaunchDarkly custom event for the evaluation context, with the tracking event value and remaining details attached.                                                                                                                                                                               |
-| ✅     | Initialization                  | `initialize` waits for the LaunchDarkly client with the `initTimeoutSeconds` constructor parameter, which defaults to 10 seconds. Zero does not wait, so readiness is reported through provider events, and `'forever'` waits indefinitely.                                                                       |
+| ✅     | Initialization                  | `initialize` waits for the LaunchDarkly client with the `initTimeoutSeconds` constructor parameter, which defaults to 10 seconds. See [Initialization](#initialization).                                                                                                                                          |
 | ✅     | Shutdown                        | `onClose` flushes and closes the LaunchDarkly client. A closed client cannot be restarted, so a new provider instance is required afterward.                                                                                                                                                                      |
 | ✅     | Extending                       | The underlying LaunchDarkly client is available through `getClient()` for functionality with no OpenFeature equivalent.                                                                                                                                                                                           |
 | ✅     | Multi-Provider                  | Provided by the OpenFeature SDK; no provider support is required.                                                                                                                                                                                                                                                 |
@@ -71,6 +71,35 @@ OpenFeature.addHandler(ProviderEvents.ConfigurationChanged, (eventDetails) => {
 // Calling close() flushes SDK events - useful for short-lived processes.
 await OpenFeature.close();
 ```
+
+## Initialization
+
+### Wait with a timeout (recommended)
+
+Use `OpenFeature.setProviderAndWait` to wait until the LaunchDarkly client is ready. The provider's optional third constructor argument, `initTimeoutSeconds`, limits that wait in seconds and defaults to 10. Choose a timeout that fits your application's startup budget:
+
+```typescript
+const provider = new LaunchDarklyProvider('your-sdk-key', {}, 5);
+try {
+  await OpenFeature.setProviderAndWait(provider);
+} catch (error) {
+  console.error('LaunchDarkly provider did not initialize:', error);
+  // Continue with application defaults or fail startup, as appropriate.
+}
+```
+
+If the timeout expires, `setProviderAndWait` rejects. This ends the wait, not the Node.js SDK's background connection retries. Passing `0` is different: initialization succeeds only if the client is already ready.
+
+### Wait without a timeout (not recommended)
+
+Pass `'forever'` as the third constructor argument to remove the timeout:
+
+```typescript
+const provider = new LaunchDarklyProvider('your-sdk-key', {}, 'forever');
+await OpenFeature.setProviderAndWait(provider);
+```
+
+Do not wait indefinitely. The [Node.js SDK initialization API](https://launchdarkly.github.io/js-core/packages/sdk/server-node/docs/interfaces/LDClient.html#waitforinitialization) explains that recoverable connection failures are retried indefinitely. If the SDK cannot connect, this can leave your application stuck waiting to start. An unrecoverable error still rejects the promise.
 
 ## Provider Events
 

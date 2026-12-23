@@ -91,7 +91,10 @@ export default class PollingProcessor implements subsystem.LDStreamProcessor {
         }
         if (!parsed) {
           // Unusable data is a normal failure: record it, report it, and poll
-          // again after the resulting wait.
+          // again after the resulting wait. Drop the cached response so the
+          // next poll refetches it instead of revalidating data that was never
+          // applied.
+          this._requestor.invalidateETagCache();
           this._retryState.recordFailure('normal');
           this._logger?.error('Polling received invalid data');
           this._logger?.debug(`Invalid JSON follows: ${body}`);

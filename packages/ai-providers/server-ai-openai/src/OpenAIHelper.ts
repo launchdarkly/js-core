@@ -28,6 +28,27 @@ export function convertMessagesToOpenAI(messages: LDMessage[]): OpenAIChatMessag
 }
 
 /**
+ * Convert flat AI Config tool definitions (`{ type: 'function', name, ... }`) to the
+ * Chat Completions shape (`{ type: 'function', function: { name, ... } }`).
+ * Entries in any other shape are returned unchanged.
+ */
+export function convertToolsToOpenAI(tools: any[]): any[] {
+  return tools.map((definition) => {
+    const isFlatFunction =
+      definition?.name && !definition.function && (definition.type ?? 'function') === 'function';
+    if (!isFlatFunction) {
+      return definition;
+    }
+    const { name, description, parameters, strict } = definition;
+    // Round-trip through JSON to leave out the fields the definition does not set.
+    return {
+      type: 'function',
+      function: JSON.parse(JSON.stringify({ name, description, parameters, strict })),
+    };
+  });
+}
+
+/**
  * Extract token usage from an OpenAI response.
  */
 export function getAIUsageFromResponse(response: any): LDTokenUsage | undefined {

@@ -1,5 +1,46 @@
 # Changelog
 
+## [1.0.40](https://github.com/launchdarkly/js-core/compare/client-testing-plugin-v1.0.39...client-testing-plugin-v1.0.40) (2026-12-18)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @launchdarkly/react-sdk bumped from 4.2.10 to 4.2.11
+  * peerDependencies
+    * @launchdarkly/react-sdk bumped from ^4.1.4 to ^4.2.11
+
+## [1.0.39](https://github.com/launchdarkly/js-core/compare/client-testing-plugin-v1.0.38...client-testing-plugin-v1.0.39) (2026-12-17)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-client-sdk-common bumped from 1.35.7 to 1.36.0
+  * devDependencies
+    * @launchdarkly/js-client-sdk bumped from 4.14.7 to 4.14.8
+    * @launchdarkly/react-sdk bumped from 4.2.9 to 4.2.10
+  * peerDependencies
+    * @launchdarkly/js-client-sdk bumped from ^4.9.1 to ^4.14.8
+    * @launchdarkly/react-sdk bumped from ^4.1.4 to ^4.2.10
+
+## [1.0.38](https://github.com/launchdarkly/js-core/compare/client-testing-plugin-v1.0.37...client-testing-plugin-v1.0.38) (2026-12-11)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-client-sdk-common bumped from 1.35.6 to 1.35.7
+  * devDependencies
+    * @launchdarkly/js-client-sdk bumped from 4.14.6 to 4.14.7
+    * @launchdarkly/react-sdk bumped from 4.2.8 to 4.2.9
+  * peerDependencies
+    * @launchdarkly/js-client-sdk bumped from ^4.9.1 to ^4.14.7
+    * @launchdarkly/react-sdk bumped from ^4.1.4 to ^4.2.9
+
 ## [1.0.37](https://github.com/launchdarkly/js-core/compare/client-testing-plugin-v1.0.36...client-testing-plugin-v1.0.37) (2026-12-08)
 
 

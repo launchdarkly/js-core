@@ -9,6 +9,7 @@ import TestLogger, { LogLevel } from '../Logger';
 describe('given a polling processor', () => {
   const requestor = {
     requestAllData: jest.fn(),
+    invalidateETagCache: jest.fn(),
   };
   const longInterval = 100000;
   const allData = {
@@ -26,6 +27,7 @@ describe('given a polling processor', () => {
     store = new InMemoryFeatureStore();
     storeFacade = new AsyncStoreFacade(store);
     initSuccessHandler = jest.fn();
+    requestor.invalidateETagCache.mockClear();
 
     processor = new PollingProcessor(
       requestor as unknown as Requestor,
@@ -84,6 +86,7 @@ describe('given a polling processor', () => {
 describe('given a polling processor with a short poll duration', () => {
   const requestor = {
     requestAllData: jest.fn(),
+    invalidateETagCache: jest.fn(),
   };
   const shortInterval = 0.1;
   const allData = { flags: { flag: { version: 1 } }, segments: { segment: { version: 1 } } };
@@ -169,6 +172,19 @@ describe('given a polling processor with a short poll duration', () => {
     setTimeout(() => {
       expect(requestor.requestAllData.mock.calls.length).toBeGreaterThanOrEqual(2);
       expect(testLogger.getCount(LogLevel.Error)).toBeGreaterThan(2);
+      (done as jest.DoneCallback)();
+    }, 300);
+  });
+
+  it('drops the cached response after invalid data', (done) => {
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, '{sad'));
+
+    processor.start();
+
+    // The rejected body must not be revalidated by the next poll.
+    expect(requestor.invalidateETagCache).toHaveBeenCalledTimes(1);
+
+    setTimeout(() => {
       (done as jest.DoneCallback)();
     }, 300);
   });

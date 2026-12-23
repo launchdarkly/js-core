@@ -1,6 +1,10 @@
-import { FDv2SourceResult, shutdown } from './FDv2SourceResult';
+import { internal } from '@launchdarkly/js-sdk-common';
+
 import { StreamingFDv2Base } from './StreamingFDv2Base';
-import { Synchronizer } from './Synchronizer';
+
+const { shutdown } = internal;
+type FDv2SourceResult = internal.FDv2SourceResult;
+type Synchronizer = internal.Synchronizer;
 
 /**
  * Creates a long-lived streaming synchronizer for FDv2.

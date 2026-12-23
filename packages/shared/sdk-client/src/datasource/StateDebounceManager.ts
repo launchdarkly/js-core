@@ -37,10 +37,12 @@ export const DEFAULT_DEBOUNCE_MS = 1000;
 
 /**
  * Manages debouncing of network availability, lifecycle, and
- * connection mode change events. Each event updates the relevant
+ * requested mode changes. Each event updates the relevant
  * component of the pending state and resets the debounce timer.
- * When the timer fires, the reconciliation callback is invoked
- * with the final combined pending state.
+ * An input that the pending state does not hold, such as the
+ * connection mode override, resets only the timer. When the timer
+ * fires, the reconciliation callback is invoked with the final
+ * combined pending state.
  *
  * `identify()` does NOT participate in the debounce window
  * (CONNMODE spec 3.5.6). Consumers must handle identify separately.
@@ -57,16 +59,25 @@ export interface StateDebounceManager {
   setLifecycleState(state: LifecycleState): void;
 
   /**
-   * Update the pending connection mode. Resets the debounce timer.
-   * This is how `setConnectionMode()` participates in debouncing
-   * (CONNMODE spec 3.5.5).
+   * Update the pending requested mode. Resets the debounce timer.
+   * The requested mode is the foreground mode that the platform asks
+   * for. Mode resolution reads it after the connection mode override.
+   * An override change does not use this method. It calls
+   * scheduleReconcile() instead.
    */
   setRequestedMode(mode: FDv2ConnectionMode): void;
 
   /**
+   * Schedules a reconcile without a change to the pending state. Resets the debounce timer.
+   * Use it when an input that the pending state does not hold, such as the connection mode
+   * override, changes.
+   */
+  scheduleReconcile(): void;
+
+  /**
    * Cancel any pending debounce timer and release resources.
-   * After close(), further calls to set* methods will not
-   * trigger reconciliation.
+   * After close(), further calls to the `set*` methods or
+   * `scheduleReconcile()` do not trigger a reconcile.
    */
   close(): void;
 }
@@ -95,7 +106,7 @@ export interface StateDebounceManagerConfig {
  * Creates a {@link StateDebounceManager}.
  *
  * The manager accumulates state changes from network, lifecycle, and
- * connection mode events. Each event updates the relevant component
+ * requested mode events. Each event updates the relevant component
  * of the pending state and resets the debounce timer. When the timer
  * fires, the reconciliation callback receives the final combined state.
  *
@@ -154,6 +165,10 @@ export function createStateDebounceManager(
         return;
       }
       requestedMode = mode;
+      resetTimer();
+    },
+
+    scheduleReconcile(): void {
       resetTimer();
     },
 

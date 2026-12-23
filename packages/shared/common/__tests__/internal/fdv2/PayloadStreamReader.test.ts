@@ -1,4 +1,5 @@
 import { EventListener, EventName, LDLogger } from '../../../src/api';
+import { DataSourceErrorKind } from '../../../src/datasource/DataSourceErrorKinds';
 import { EventStream, PayloadStreamReader } from '../../../src/internal/fdv2/payloadStreamReader';
 import { Payload } from '../../../src/internal/fdv2/protocolHandler';
 
@@ -401,17 +402,17 @@ it('ignores an error event that has no data', () => {
   expect(receivedPayloads).toHaveLength(0);
 });
 
-it('reports missing data for an event type other than error', () => {
+it('reports missing data for an event type other than error as invalid data', () => {
   const mockStream = new MockEventStream();
-  const errorMessages: string[] = [];
+  const errors: Array<{ kind: DataSourceErrorKind; message: string }> = [];
   const receivedPayloads: Payload[] = [];
   const readerUnderTest = new PayloadStreamReader(
     mockStream,
     {
       mockKind: (it) => it, // obj processor that just returns the same obj
     },
-    (_kind, message) => {
-      errorMessages.push(message);
+    (kind, message) => {
+      errors.push({ kind, message });
     },
   );
   readerUnderTest.addPayloadListener((it) => {
@@ -420,6 +421,8 @@ it('reports missing data for an event type other than error', () => {
 
   mockStream.simulateEvent('server-intent', {});
 
-  expect(errorMessages).toEqual(['Event from EventStream missing data.']);
+  expect(errors).toEqual([
+    { kind: DataSourceErrorKind.InvalidData, message: 'Event from EventStream missing data.' },
+  ]);
   expect(receivedPayloads).toHaveLength(0);
 });

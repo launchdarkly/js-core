@@ -1,5 +1,30 @@
 # Changelog
 
+## [4.14.8](https://github.com/launchdarkly/js-core/compare/js-client-sdk-v4.14.7...js-client-sdk-v4.14.8) (2026-12-17)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-client-sdk-common bumped from 1.35.7 to 1.36.0
+  * optionalDependencies
+    * @launchdarkly/eventsource bumped from 0.2.7 to 0.2.8
+
+## [4.14.7](https://github.com/launchdarkly/js-core/compare/js-client-sdk-v4.14.6...js-client-sdk-v4.14.7) (2026-12-11)
+
+
+### Bug Fixes
+
+* **docs:** Remove experimental notices from FDv2 data system APIs ([#2280](https://github.com/launchdarkly/js-core/issues/2280)) ([5626159](https://github.com/launchdarkly/js-core/commit/56261592b419d346f885d39d5e746fadc0f6382f))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-client-sdk-common bumped from 1.35.6 to 1.35.7
+
 ## [4.14.6](https://github.com/launchdarkly/js-core/compare/js-client-sdk-v4.14.5...js-client-sdk-v4.14.6) (2026-12-08)
 
 

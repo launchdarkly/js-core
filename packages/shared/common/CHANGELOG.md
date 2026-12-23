@@ -2,6 +2,19 @@
 
 All notable changes to `@launchdarkly/js-sdk-common` will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org).
 
+## [2.34.0](https://github.com/launchdarkly/js-core/compare/js-sdk-common-v2.33.0...js-sdk-common-v2.34.0) (2026-12-17)
+
+
+### Features
+
+* Add a platform compression capability for event payloads ([#2289](https://github.com/launchdarkly/js-core/issues/2289)) ([df9a8f0](https://github.com/launchdarkly/js-core/commit/df9a8f093bcfe49a5d1a3ae1d3f055054b536620))
+* Parse the FDv1 fallback TTL in the shared directive parser ([#2273](https://github.com/launchdarkly/js-core/issues/2273)) ([84b50ab](https://github.com/launchdarkly/js-core/commit/84b50abae535d81e9a45b814de2a413bcba257fb))
+
+
+### Bug Fixes
+
+* Report the default value in feature events when a flag has no value ([#2301](https://github.com/launchdarkly/js-core/issues/2301)) ([6d372e4](https://github.com/launchdarkly/js-core/commit/6d372e4cf88ee389cf74ba782ed878efe3486180))
+
 ## [2.33.0](https://github.com/launchdarkly/js-core/compare/js-sdk-common-v2.32.4...js-sdk-common-v2.33.0) (2026-12-08)
 
 

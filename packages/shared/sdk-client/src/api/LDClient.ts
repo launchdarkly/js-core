@@ -19,6 +19,10 @@ export interface LDClient {
   /**
    * Returns a map of all available flags to the current context's values.
    *
+   * The returned object is new, but its values are not copies. If a value is an object or an array,
+   * it can be the same object that the SDK keeps in its flag data. Do not modify it. A change to it
+   * also changes the stored flag value.
+   *
    * @returns
    *   An object in which each key is a feature flag key and each value is the flag value.
    *   Note that there is no way to specify a default value for each flag as there is with
@@ -51,6 +55,8 @@ export interface LDClient {
    *
    * For more information, see the [SDK reference
    * guide](https://docs.launchdarkly.com/sdk/features/evaluation-reasons#react-native).
+   *
+   * The `reason` object in the result can be shared with other evaluations. Do not modify it.
    *
    * @param key The unique key of the feature flag.
    * @param defaultValue The default value of the flag, to be used if the value is not available
@@ -123,6 +129,15 @@ export interface LDClient {
    * This version may be favored in TypeScript versus `variation` because it returns
    * an `unknown` type instead of `any`. `unknown` will require a cast before usage.
    *
+   * If the value is an object or an array, the SDK can return the same object that it keeps in its
+   * flag data. Do not modify this object. A change to it also changes the stored flag value, so
+   * later evaluations and analytics events use the changed value. If you must change the value,
+   * make a copy first, for example with `structuredClone`.
+   *
+   * The SDK keeps a reference to the `defaultValue` object until it sends analytics events. Do not
+   * modify `defaultValue` after you call this method. If you modify it, the events contain the
+   * changed value.
+   *
    * @param key The unique key of the feature flag.
    * @param defaultValue The default value of the flag, to be used if the value is not available
    *   from LaunchDarkly.
@@ -143,6 +158,16 @@ export interface LDClient {
    *
    * For more information, see the [SDK reference
    * guide](https://docs.launchdarkly.com/sdk/features/evaluation-reasons#react-native).
+   *
+   * If the `value` property is an object or an array, it can be the same object that the SDK keeps
+   * in its flag data. The `reason` object can also be shared with other evaluations. Do not modify
+   * either object. A change to the value also changes the stored flag value, so later evaluations
+   * and analytics events use the changed value. If you must change the value, make a copy first,
+   * for example with `structuredClone`.
+   *
+   * The SDK keeps a reference to the `defaultValue` object until it sends analytics events. Do not
+   * modify `defaultValue` after you call this method. If you modify it, the events contain the
+   * changed value.
    *
    * @param key The unique key of the feature flag.
    * @param defaultValue The default value of the flag, to be used if the value is not available
@@ -178,6 +203,8 @@ export interface LDClient {
   /**
    * Determines the numeric variation of a feature flag for a context, along with information about
    * how it was calculated.
+   *
+   * The `reason` object in the result can be shared with other evaluations. Do not modify it.
    *
    * @remarks
    * The `reason` property of the result will also be included in analytics events, if you are
@@ -250,6 +277,8 @@ export interface LDClient {
    * Determines the string variation of a feature flag for a context, along with information about
    * how it was calculated.
    *
+   * The `reason` object in the result can be shared with other evaluations. Do not modify it.
+   *
    * @remarks
    * The `reason` property of the result will also be included in analytics events, if you are
    * capturing detailed event data for this flag.
@@ -271,6 +300,9 @@ export interface LDClient {
   /**
    * Track events for experiments.
    *
+   * The SDK keeps a reference to the `data` object until it sends the event. Do not modify `data`
+   * after you call this method. If you modify it, the event contains the changed data.
+   *
    * @param key
    *   The name of the event, which may correspond to a goal in an experiment.
    * @param data
@@ -286,6 +318,15 @@ export interface LDClient {
   /**
    * We recommend using strongly typed variation methods which perform
    * type checks and handle type errors.
+   *
+   * If the value is an object or an array, the SDK can return the same object that it keeps in its
+   * flag data. Do not modify this object. A change to it also changes the stored flag value, so
+   * later evaluations and analytics events use the changed value. If you must change the value,
+   * make a copy first, for example with `structuredClone`.
+   *
+   * The SDK keeps a reference to the `defaultValue` object until it sends analytics events. Do not
+   * modify `defaultValue` after you call this method. If you modify it, the events contain the
+   * changed value.
    *
    * @remarks
    * Determines the variation of a feature flag.
@@ -305,6 +346,16 @@ export interface LDClient {
   /**
    * We recommend using strongly typed variation detail methods which perform
    * type checks and handle type errors.
+   *
+   * If the `value` property is an object or an array, it can be the same object that the SDK keeps
+   * in its flag data. The `reason` object can also be shared with other evaluations. Do not modify
+   * either object. A change to the value also changes the stored flag value, so later evaluations
+   * and analytics events use the changed value. If you must change the value, make a copy first,
+   * for example with `structuredClone`.
+   *
+   * The SDK keeps a reference to the `defaultValue` object until it sends analytics events. Do not
+   * modify `defaultValue` after you call this method. If you modify it, the events contain the
+   * changed value.
    *
    * @remarks
    * Determines the variation of a feature flag for a context, along with information about how it was

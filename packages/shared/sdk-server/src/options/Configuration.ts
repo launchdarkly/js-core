@@ -15,6 +15,7 @@ import {
 import { LDBigSegmentsOptions, LDOptions, LDProxyOptions, LDTLSOptions } from '../api';
 import { Hook } from '../api/integrations';
 import {
+  CustomDataSourceOptions,
   DataSourceOptions,
   FDv1FallbackConfiguration,
   isCustomOptions,
@@ -26,6 +27,7 @@ import {
   PollingDataSourceOptions,
   StandardDataSourceOptions,
   StreamingDataSourceOptions,
+  SynchronizerDataSource,
 } from '../api/options/LDDataSystemOptions';
 import {
   LDDataSourceUpdates,
@@ -271,6 +273,42 @@ function rejectDataSourceBaseUri(dataSource: Options, validatedDataSource: Optio
   return [OptionMessages.unknownOption('dataSystem.dataSource.baseUri')];
 }
 
+function validateSynchronizers(
+  synchronizers: SynchronizerDataSource[],
+  errors: string[],
+): SynchronizerDataSource[] {
+  const validator = validations.pollInterval as NumberWithMinimum;
+  return synchronizers.map((synchronizer, index) => {
+    if (synchronizer?.type !== 'polling') {
+      return synchronizer;
+    }
+    const { pollInterval } = synchronizer;
+    if (pollInterval === undefined || validator.is(pollInterval)) {
+      return synchronizer;
+    }
+    const name = `dataSystem.dataSource.synchronizers[${index}].pollInterval`;
+    if (TypeValidators.Number.is(pollInterval)) {
+      errors.push(OptionMessages.optionBelowMinimum(name, pollInterval, validator.min));
+      return { ...synchronizer, pollInterval: validator.min };
+    }
+    errors.push(OptionMessages.wrongOptionType(name, validator.getType(), typeof pollInterval));
+    const { pollInterval: _dropped, ...rest } = synchronizer;
+    return rest;
+  });
+}
+
+function validateCustomOptions(options: CustomDataSourceOptions): {
+  errors: string[];
+  validatedOptions: CustomDataSourceOptions;
+} {
+  const errors: string[] = [];
+  if (!Array.isArray(options.synchronizers)) {
+    return { errors, validatedOptions: options };
+  }
+  const synchronizers = validateSynchronizers(options.synchronizers, errors);
+  return { errors, validatedOptions: { ...options, synchronizers } };
+}
+
 function validateDataSystemOptions(options: Options): {
   errors: string[];
   validatedOptions: Options;
@@ -354,8 +392,9 @@ function validateDataSystemOptions(options: Options): {
       ));
       errors.push(...rejectDataSourceBaseUri(options.dataSource, validatedDataSourceOptions));
     } else if (isCustomOptions(options.dataSource)) {
-      validatedDataSourceOptions = options.dataSource;
-      errors = [];
+      ({ errors, validatedOptions: validatedDataSourceOptions } = validateCustomOptions(
+        options.dataSource,
+      ));
     } else {
       // provided datasource options don't fit any expected form, drop them and use defaults
       validatedDataSourceOptions = defaultStandardDataSourceOptions;

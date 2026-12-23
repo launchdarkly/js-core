@@ -1,5 +1,29 @@
 # Changelog
 
+## [4.5.0](https://github.com/launchdarkly/js-core/compare/node-client-sdk-v4.4.8...node-client-sdk-v4.5.0) (2026-12-17)
+
+
+### Features
+
+* Add a platform compression capability for event payloads ([#2289](https://github.com/launchdarkly/js-core/issues/2289)) ([df9a8f0](https://github.com/launchdarkly/js-core/commit/df9a8f093bcfe49a5d1a3ae1d3f055054b536620))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/eventsource bumped from 0.2.7 to 0.2.8
+    * @launchdarkly/js-client-sdk-common bumped from 1.35.7 to 1.36.0
+
+## [4.4.8](https://github.com/launchdarkly/js-core/compare/node-client-sdk-v4.4.7...node-client-sdk-v4.4.8) (2026-12-11)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-client-sdk-common bumped from 1.35.6 to 1.35.7
+
 ## [4.4.7](https://github.com/launchdarkly/js-core/compare/node-client-sdk-v4.4.6...node-client-sdk-v4.4.7) (2026-12-08)
 
 

@@ -25,7 +25,6 @@ import { DataSourceEndpoints, fdv2Endpoints } from './Endpoints';
 import { createFDv1PollingSynchronizer } from './fdv2/FDv1PollingSynchronizer';
 import { createFDv2DataSource, FDv2DataSource } from './fdv2/FDv2DataSource';
 import { makeFDv2Requestor } from './fdv2/FDv2Requestor';
-import { createSynchronizerSlot, InitializerFactory, SynchronizerSlot } from './fdv2/SourceManager';
 import { flagEvalPayloadToItemDescriptors } from './flagEvalMapper';
 import { resolveConnectionMode } from './ModeResolver';
 import { makeRequestor } from './Requestor';
@@ -246,18 +245,18 @@ export function createFDv2DataManagerBase(
   }
 
   /**
-   * Convert a ModeDefinition's entries into concrete InitializerFactory[]
-   * and SynchronizerSlot[] using the source factory provider.
+   * Convert a ModeDefinition's entries into concrete internal.InitializerFactory[]
+   * and internal.SynchronizerSlot[] using the source factory provider.
    */
   function buildFactories(
     modeDef: ModeDefinition,
     ctx: SourceFactoryContext,
     includeInitializers: boolean,
   ): {
-    initializerFactories: InitializerFactory[];
-    synchronizerSlots: SynchronizerSlot[];
+    initializerFactories: internal.InitializerFactory[];
+    synchronizerSlots: internal.SynchronizerSlot[];
   } {
-    const initializerFactories: InitializerFactory[] = [];
+    const initializerFactories: internal.InitializerFactory[] = [];
     if (includeInitializers) {
       modeDef.initializers
         // Skip cache when bootstrapped — bootstrap data was applied to the
@@ -275,7 +274,7 @@ export function createFDv2DataManagerBase(
         });
     }
 
-    const synchronizerSlots: SynchronizerSlot[] = [];
+    const synchronizerSlots: internal.SynchronizerSlot[] = [];
     modeDef.synchronizers.forEach((entry) => {
       const slot = sourceFactoryProvider.createSynchronizerSlot(entry, ctx);
       if (slot) {
@@ -324,7 +323,9 @@ export function createFDv2DataManagerBase(
           createFDv1PollingSynchronizer(fdv1RequestorFactory(), fallbackPollIntervalMs, logger),
       };
 
-      synchronizerSlots.push(createSynchronizerSlot(fdv1SyncFactory, { isFDv1Fallback: true }));
+      synchronizerSlots.push(
+        internal.createSynchronizerSlot(fdv1SyncFactory, { isFDv1Fallback: true }),
+      );
     }
 
     return { initializerFactories, synchronizerSlots };
@@ -607,6 +608,10 @@ export function createFDv2DataManagerBase(
         pendingIdentifyResolve = undefined;
         pendingIdentifyReject = undefined;
 
+        // Record the mode, also when no data source starts. The reconcile
+        // compares the next mode with this value.
+        currentResolvedMode = mode;
+
         // Only create a data source if the mode has synchronizers.
         // For one-shot (no synchronizers), there's nothing more to do.
         const modeDef = getModeDefinition(mode);
@@ -658,12 +663,14 @@ export function createFDv2DataManagerBase(
     },
 
     setConnectionMode(mode?: FDv2ConnectionMode): void {
-      connectionModeOverride = mode;
-      if (mode !== undefined) {
-        debounceManager?.setRequestedMode(mode);
-      } else {
-        pushForegroundMode();
+      // The pending state does not hold the override, so an override change schedules the
+      // reconcile itself. A call that repeats the current override does nothing, so repeated
+      // calls do not delay a pending transition.
+      if (connectionModeOverride === mode) {
+        return;
       }
+      connectionModeOverride = mode;
+      debounceManager?.scheduleReconcile();
     },
 
     getCurrentMode(): FDv2ConnectionMode {

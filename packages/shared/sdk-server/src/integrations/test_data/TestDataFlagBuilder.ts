@@ -99,6 +99,10 @@ export default class TestDataFlagBuilder {
    * or object. For instance, a boolean flag normally has `variations(true, false)`;
    * a string-valued flag might have `variations("red", "green")`; etc.
    *
+   * The flag data keeps references to object and array values. It does not copy them. Do not modify
+   * a value after you pass it to this method. A change to it also changes the flag data, so
+   * evaluations return the changed value.
+   *
    * @param values any number of variation values
    * @return the flag builder
    */
@@ -191,6 +195,10 @@ export default class TestDataFlagBuilder {
    * only a single variation, which is this value, and to return the same variation
    * regardless of whether targeting is on or off. Any existing targets or rules
    * are removed.
+   *
+   * The flag data keeps a reference to an object or array value. It does not copy it. Do not modify
+   * the value after you pass it to this method. A change to it also changes the flag data, so
+   * evaluations return the changed value.
    *
    * @param value The desired value to be returned for all contexts.
    * @return the flag builder
