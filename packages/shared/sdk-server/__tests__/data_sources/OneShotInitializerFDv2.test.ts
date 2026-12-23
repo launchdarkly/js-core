@@ -220,10 +220,9 @@ describe('given a one shot initializer', () => {
     expect(lastCall[1].serverDirectedDelay).toEqual(4000);
   });
 
-  // The one-shot buffers payloads like the polling listener. A trailing actionable error
-  // in the same response must retract the payloads so the initializer does not settle
-  // with data from a protocol-errored response.
-  it('resolves interrupted without applying data when a trailing event is an actionable error', async () => {
+  // A result-producing event ends processing. A trailing actionable error after a
+  // completed full payload is ignored, so the full payload is still applied.
+  it('applies a completed full payload when a trailing event is an actionable error', async () => {
     const trailingErrorEvents = {
       events: [
         {
@@ -251,6 +250,40 @@ describe('given a one shot initializer', () => {
       ],
     };
     requestor.requestAllData = jest.fn((cb) => cb(undefined, JSON.stringify(trailingErrorEvents)));
+
+    const result = await initializer.run();
+
+    expect(result).toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'full', state: 'mockState' },
+    });
+    initializer.close();
+  });
+
+  it('resolves interrupted without applying data when an error precedes the payload', async () => {
+    const errorFirstEvents = {
+      events: [
+        // An empty payloads array is an actionable MISSING_PAYLOAD error.
+        {
+          event: 'server-intent',
+          data: { payloads: [] },
+        },
+        {
+          event: 'put-object',
+          data: {
+            kind: 'flag',
+            key: 'flagA',
+            version: 123,
+            object: { objectFieldA: 'objectValueA' },
+          },
+        },
+        {
+          event: 'payload-transferred',
+          data: { state: 'mockState', version: 1 },
+        },
+      ],
+    };
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, JSON.stringify(errorFirstEvents)));
 
     const result = await initializer.run();
 

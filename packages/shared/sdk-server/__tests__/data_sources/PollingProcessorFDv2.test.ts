@@ -370,7 +370,7 @@ describe('given a polling processor', () => {
     expect(statusCallback).not.toHaveBeenCalledWith(subsystem.DataSourceState.Valid);
   });
 
-  it('preserves a deferred fallback goodbye when a later event is an actionable error', async () => {
+  it('does not deliver payloads from a response with an actionable error before a fallback goodbye', async () => {
     const mixedEvents = {
       events: [
         ...allFDv2Events.events,
@@ -389,13 +389,10 @@ describe('given a polling processor', () => {
 
     await new Promise<void>((resolve) => setImmediate(resolve));
 
-    expect(dataCallback).toHaveBeenCalledTimes(1);
-    const lastCall = statusCallback.mock.calls[statusCallback.mock.calls.length - 1];
-    expect(lastCall[0]).toBe(subsystem.DataSourceState.Interrupted);
-    expect(lastCall[1]).toBeInstanceOf(GoodbyeSignal);
-    expect(lastCall[1].fallback).toEqual({ fdv1Fallback: true, fdv1FallbackTtlMs: 60000 });
-    expect(dataCallback.mock.invocationCallOrder[0]).toBeLessThan(
-      statusCallback.mock.invocationCallOrder[statusCallback.mock.invocationCallOrder.length - 1],
+    expect(dataCallback).not.toHaveBeenCalled();
+    expect(statusCallback).not.toHaveBeenCalledWith(
+      subsystem.DataSourceState.Interrupted,
+      expect.any(GoodbyeSignal),
     );
   });
 
@@ -423,6 +420,36 @@ describe('given a polling processor', () => {
     expect(dataCallback.mock.invocationCallOrder[0]).toBeLessThan(
       statusCallback.mock.invocationCallOrder[statusCallback.mock.invocationCallOrder.length - 1],
     );
+  });
+
+  it('records only one failure per poll with multiple error events', () => {
+    jest.useFakeTimers();
+    try {
+      jest.spyOn(Math, 'random').mockReturnValue(0);
+      const events = {
+        events: [
+          { event: 'error', data: { id: 'first', reason: 'first error' } },
+          { event: 'error', data: { id: 'second', reason: 'second error' } },
+        ],
+      };
+      requestor.requestAllData = jest.fn((cb) => cb(undefined, JSON.stringify(events), headers));
+      const processor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        30,
+        new TestLogger(),
+      );
+      // Put the retry state into the extended regime so a second failure changes the delay.
+      // eslint-disable-next-line no-underscore-dangle
+      (processor as any)._retryState.recordFailure('unexpected');
+
+      processor.start(jest.fn(), jest.fn());
+
+      // eslint-disable-next-line no-underscore-dangle
+      expect((processor as any)._retryState.nextDelay).toBe(600000);
+      processor.stop();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('preserves a deferred fallback goodbye when a later event throws', async () => {

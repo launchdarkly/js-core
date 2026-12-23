@@ -183,10 +183,10 @@ export default class PollingProcessorFDv2
           serverDirectedDelay !== undefined
             ? Math.max(serverDirectedDelay, this._pollInterval * 1000)
             : undefined;
-        const recordPollFailure = () => {
+        const recordPollFailure = once(() => {
           pollFailed = true;
           this._retryState.recordFailure('normal');
-        };
+        });
 
         // Helper to emit the FDv1 fallback signal. Callers must `return` after
         // invoking this; no further poll is scheduled unless the source is the
@@ -474,14 +474,16 @@ export default class PollingProcessorFDv2
               return;
             }
             if (deferredGoodbye) {
+              if (hadActionableError) {
+                // The response already failed validation. Do not apply its
+                // payloads or honor a later goodbye. Drop the cached response.
+                this._invalidateCache();
+                return;
+              }
               // Deliver every valid payload first, then surface the goodbye
               // directive. The orchestrator engages FDv1 after the data is
               // applied, and no further poll is scheduled.
               deliverBufferedPayloads();
-              if (hadActionableError) {
-                // The body was not fully applied, so drop the cached response.
-                this._invalidateCache();
-              }
               statusCallback(
                 subsystemCommon.DataSourceState.Interrupted,
                 new GoodbyeSignal(deferredGoodbye.reason, deferredGoodbye.fallback),

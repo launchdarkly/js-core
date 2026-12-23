@@ -140,12 +140,11 @@ export default class OneShotInitializerFDv2
 
         try {
           const parsed = JSON.parse(body) as internal.FDv2EventsCollection;
-          // One actionable protocol error anywhere in the response makes the
-          // whole fetch a failure. Payload delivery and the Valid report are
-          // suppressed for the entire response. There is no per-event rollback,
-          // so a partially applied response would leave the store with mixed
-          // data.
+          // A result-producing event ends processing. Later events, including
+          // errors, are ignored. An error before any result-producing event
+          // makes the whole fetch a failure and suppresses payload delivery.
           let hadActionableError = false;
+          let resultProduced = false;
           const deliveredPayloads: { basis: boolean; data: any }[] = [];
           const payloadProcessor = new internal.PayloadProcessor(
             {
@@ -159,6 +158,9 @@ export default class OneShotInitializerFDv2
               },
             },
             (errorKind: DataSourceErrorKind, message: string) => {
+              if (resultProduced) {
+                return;
+              }
               hadActionableError = true;
               // If a per-event error fires while the fallback directive is in flight, route it
               // through the LDFlagDeliveryFallbackError path so the orchestrator still engages
@@ -184,6 +186,7 @@ export default class OneShotInitializerFDv2
           // the fetch's health outcome, so a trailing actionable error suppresses it
           // entirely.
           payloadProcessor.addPayloadListener((payload) => {
+            resultProduced = true;
             const data: {
               initMetadata: any;
               payload: any;
