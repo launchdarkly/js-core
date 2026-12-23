@@ -247,7 +247,7 @@ describe('FDv2 source errors', () => {
       await waitFor(() => (callbacks.onError as jest.Mock).mock.calls.length > 0);
 
       expect(callbacks.onError).toHaveBeenCalledWith(expect.objectContaining({ code: 401 }));
-      expect(callbacks.onFailed).toHaveBeenCalledWith(expect.objectContaining({ code: 401 }));
+      expect(callbacks.onFailed).not.toHaveBeenCalled();
       expect(client.initialized()).toBe(true);
     } finally {
       jest.useRealTimers();

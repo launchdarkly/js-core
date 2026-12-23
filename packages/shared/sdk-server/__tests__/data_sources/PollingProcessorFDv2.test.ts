@@ -317,10 +317,9 @@ describe('given a polling processor', () => {
     });
   });
 
-  // A fallback-marked payload is delivered before the fallback signal even when
-  // a later event in the same poll is an actionable error. The failed poll must
-  // not count as a successful poll or report Valid.
-  it('delivers a fallback-marked payload before the fallback signal when the same poll ends in an actionable error', async () => {
+  // A fallback-marked payload is the first result. A later actionable error is
+  // ignored, so the directive response counts as a successful poll.
+  it('delivers a fallback-marked payload and ignores a later actionable error', async () => {
     const mixedEvents = {
       events: [
         {
@@ -362,21 +361,51 @@ describe('given a polling processor', () => {
       fallbackToFDv1: true,
       payload: { state: 'mockState', type: 'full' },
     });
-    expect(dataCallback.mock.calls[0][1].countAsSuccessfulPoll).toBeUndefined();
-    expect(statusCallback).toHaveBeenCalledWith(
-      subsystem.DataSourceState.Closed,
-      expect.any(LDFlagDeliveryFallbackError),
-    );
-    expect(statusCallback).not.toHaveBeenCalledWith(subsystem.DataSourceState.Valid);
+    expect(dataCallback.mock.calls[0][1].countAsSuccessfulPoll).toBe(true);
+    expect(statusCallback).toHaveBeenCalledTimes(1);
+    expect(statusCallback).toHaveBeenCalledWith(subsystem.DataSourceState.Initializing);
   });
 
-  it('does not deliver payloads from a response with an actionable error before a fallback goodbye', async () => {
+  it('delivers a completed payload and ignores a later goodbye and error', async () => {
+    jest.useFakeTimers();
+    try {
+      const mixedEvents = {
+        events: [
+          ...allFDv2Events.events,
+          { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
+          // An empty payloads array is an actionable MISSING_PAYLOAD error.
+          { event: 'server-intent', data: { payloads: [] } },
+        ],
+      };
+      requestor.requestAllData = jest.fn((cb) =>
+        cb(undefined, JSON.stringify(mixedEvents), headers, false),
+      );
+      const dataCallback = jest.fn();
+      const statusCallback = jest.fn();
+
+      processor.start(dataCallback, statusCallback);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(dataCallback).toHaveBeenCalledTimes(1);
+      expect(statusCallback).toHaveBeenLastCalledWith(subsystem.DataSourceState.Valid, undefined);
+      expect(statusCallback).not.toHaveBeenCalledWith(
+        subsystem.DataSourceState.Interrupted,
+        expect.any(GoodbyeSignal),
+      );
+
+      // The later events are ignored, so polling continues on the normal cadence.
+      await jest.advanceTimersByTimeAsync(longInterval * 1000);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not deliver a payload that follows a fallback goodbye', async () => {
     const mixedEvents = {
       events: [
-        ...allFDv2Events.events,
         { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
-        // An empty payloads array is an actionable MISSING_PAYLOAD error.
-        { event: 'server-intent', data: { payloads: [] } },
+        ...allFDv2Events.events,
       ],
     };
     requestor.requestAllData = jest.fn((cb) =>
@@ -390,36 +419,41 @@ describe('given a polling processor', () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
 
     expect(dataCallback).not.toHaveBeenCalled();
-    expect(statusCallback).not.toHaveBeenCalledWith(
-      subsystem.DataSourceState.Interrupted,
-      expect.any(GoodbyeSignal),
-    );
-  });
-
-  it('delivers a payload that follows a fallback goodbye before the goodbye signal', async () => {
-    const mixedEvents = {
-      events: [
-        { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
-        ...allFDv2Events.events,
-      ],
-    };
-    requestor.requestAllData = jest.fn((cb) =>
-      cb(undefined, JSON.stringify(mixedEvents), headers, false),
-    );
-
-    const dataCallback = jest.fn();
-    const statusCallback = jest.fn();
-    processor.start(dataCallback, statusCallback);
-
-    await new Promise<void>((resolve) => setImmediate(resolve));
-
-    expect(dataCallback).toHaveBeenCalledTimes(1);
     const lastCall = statusCallback.mock.calls[statusCallback.mock.calls.length - 1];
     expect(lastCall[0]).toBe(subsystem.DataSourceState.Interrupted);
     expect(lastCall[1]).toBeInstanceOf(GoodbyeSignal);
-    expect(dataCallback.mock.invocationCallOrder[0]).toBeLessThan(
-      statusCallback.mock.invocationCallOrder[statusCallback.mock.invocationCallOrder.length - 1],
-    );
+  });
+
+  it('schedules the next poll when an error precedes a fallback goodbye', async () => {
+    jest.useFakeTimers();
+    try {
+      const events = {
+        events: [
+          // An empty payloads array is an actionable MISSING_PAYLOAD error.
+          { event: 'server-intent', data: { payloads: [] } },
+          { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
+        ],
+      };
+      requestor.requestAllData = jest.fn((cb) =>
+        cb(undefined, JSON.stringify(events), headers, false),
+      );
+      const dataCallback = jest.fn();
+      const statusCallback = jest.fn();
+
+      processor.start(dataCallback, statusCallback);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(dataCallback).not.toHaveBeenCalled();
+      expect(statusCallback).not.toHaveBeenCalledWith(
+        subsystem.DataSourceState.Interrupted,
+        expect.any(GoodbyeSignal),
+      );
+
+      await jest.advanceTimersByTimeAsync(longInterval * 1000);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('records only one failure per poll with multiple error events', () => {
@@ -452,7 +486,7 @@ describe('given a polling processor', () => {
     }
   });
 
-  it('preserves a deferred fallback goodbye when a later event throws', async () => {
+  it('delivers a completed payload and ignores a later event that throws', async () => {
     const mixedEvents = {
       events: [
         ...allFDv2Events.events,
@@ -471,12 +505,10 @@ describe('given a polling processor', () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
 
     expect(dataCallback).toHaveBeenCalledTimes(1);
-    const lastCall = statusCallback.mock.calls[statusCallback.mock.calls.length - 1];
-    expect(lastCall[0]).toBe(subsystem.DataSourceState.Interrupted);
-    expect(lastCall[1]).toBeInstanceOf(GoodbyeSignal);
-    expect(lastCall[1].fallback).toEqual({ fdv1Fallback: true, fdv1FallbackTtlMs: 60000 });
-    expect(dataCallback.mock.invocationCallOrder[0]).toBeLessThan(
-      statusCallback.mock.invocationCallOrder[statusCallback.mock.invocationCallOrder.length - 1],
+    expect(statusCallback).toHaveBeenLastCalledWith(subsystem.DataSourceState.Valid, undefined);
+    expect(statusCallback).not.toHaveBeenCalledWith(
+      subsystem.DataSourceState.Interrupted,
+      expect.any(GoodbyeSignal),
     );
   });
 
@@ -1501,7 +1533,7 @@ describe('given a polling processor', () => {
     }
   });
 
-  it('treats a 304 as valid after a selectorless full payload delivered before an ordinary goodbye', async () => {
+  it('treats a 304 as valid after a selectorless full payload followed by a goodbye', async () => {
     jest.useFakeTimers();
     try {
       const shortProcessor = new PollingProcessorFDv2(
@@ -1528,7 +1560,7 @@ describe('given a polling processor', () => {
       const first = await shortProcessor.next();
       expect(first.type).toBe('changeSet');
       const second = await shortProcessor.next();
-      expect(second).toMatchObject({ state: 'goodbye' });
+      expect(second).toMatchObject({ state: 'valid' });
 
       await jest.advanceTimersByTimeAsync(1000);
       const third = await shortProcessor.next();
@@ -1597,7 +1629,7 @@ describe('given a polling processor', () => {
     );
   });
 
-  it('does not replay a payload when the goodbye status callback throws', () => {
+  it('does not replay a payload when the valid status callback throws', () => {
     const body = JSON.stringify({
       events: [
         ...allFDv2Events.events,
@@ -1607,7 +1639,7 @@ describe('given a polling processor', () => {
     requestor.requestAllData = jest.fn((cb) => cb(undefined, body, headers, false));
     const dataCallback = jest.fn();
     const statusCallback = jest.fn((state: any) => {
-      if (state === subsystem.DataSourceState.Interrupted) {
+      if (state === subsystem.DataSourceState.Valid) {
         throw new Error('status failed');
       }
     });
@@ -1616,7 +1648,7 @@ describe('given a polling processor', () => {
     expect(dataCallback).toHaveBeenCalledTimes(1);
   });
 
-  it('does not restart polling when a goodbye status callback throws through the real requestor', async () => {
+  it('does not restart polling when a valid status callback throws through the real requestor', async () => {
     jest.useFakeTimers();
     try {
       const body = JSON.stringify({
@@ -1641,7 +1673,7 @@ describe('given a polling processor', () => {
       const realProcessor = new PollingProcessorFDv2(realRequestor, 30, new TestLogger());
       const dataCallback = jest.fn();
       const statusCallback = jest.fn((state: any, _err?: any) => {
-        if (state === subsystem.DataSourceState.Interrupted) {
+        if (state === subsystem.DataSourceState.Valid) {
           throw new Error('status failed');
         }
       });
@@ -1650,11 +1682,10 @@ describe('given a polling processor', () => {
       await jest.advanceTimersByTimeAsync(0);
 
       expect(dataCallback).toHaveBeenCalledTimes(1);
-      const interruptedCalls = statusCallback.mock.calls.filter(
-        ([state]) => state === subsystem.DataSourceState.Interrupted,
+      const validCalls = statusCallback.mock.calls.filter(
+        ([state]) => state === subsystem.DataSourceState.Valid,
       );
-      expect(interruptedCalls).toHaveLength(1);
-      expect(interruptedCalls[0][1]).toBeInstanceOf(GoodbyeSignal);
+      expect(validCalls).toHaveLength(1);
 
       await jest.advanceTimersByTimeAsync(60000);
       expect(platform.requests.fetch).toHaveBeenCalledTimes(1);
@@ -1664,7 +1695,7 @@ describe('given a polling processor', () => {
     }
   });
 
-  it('delivers a completed payload before an ordinary goodbye and uses the directed delay', () => {
+  it('ignores an ordinary goodbye after a completed payload and uses the healthy cadence', () => {
     jest.useFakeTimers();
     try {
       const body = JSON.stringify({
@@ -1688,13 +1719,13 @@ describe('given a polling processor', () => {
         expect.objectContaining({ payload: expect.objectContaining({ type: 'full' }) }),
       );
       expect(mockStatusCallback).toHaveBeenLastCalledWith(
-        subsystem.DataSourceState.Interrupted,
-        expect.any(GoodbyeSignal),
+        subsystem.DataSourceState.Valid,
+        undefined,
       );
       expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
 
-      // The next poll waits for the directed delay, not the healthy cadence.
-      jest.advanceTimersByTime(1999);
+      // The payload is a successful result, so the goodbye and its delay are ignored.
+      jest.advanceTimersByTime(49);
       expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
       jest.advanceTimersByTime(1);
       expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
@@ -2443,7 +2474,7 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
     processor.close();
   });
 
-  it('accepts a full payload and a delta in one response', async () => {
+  it('ignores a delta that follows a full payload in one response', async () => {
     const body = JSON.stringify({
       events: [
         {
@@ -2495,10 +2526,6 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
     await expect(processor.next()).resolves.toMatchObject({
       type: 'changeSet',
       payload: { type: 'full', state: 'basis-1' },
-    });
-    await expect(processor.next()).resolves.toMatchObject({
-      type: 'changeSet',
-      payload: { type: 'partial', state: 'basis-2' },
     });
     await expect(processor.next()).resolves.toMatchObject({ state: 'valid' });
     processor.close();
@@ -2563,7 +2590,7 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
     processor.close();
   });
 
-  it('counts one directive response with two payloads as one successful poll', async () => {
+  it('counts the first payload of a directive response and ignores a later delta', async () => {
     const ordinaryBody = JSON.stringify({
       events: [
         {
@@ -2652,19 +2679,13 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
     await expect(directiveFirst).resolves.toMatchObject({
       type: 'changeSet',
       payload: { type: 'full', state: 'basis-1' },
-      retryReset: false,
-      fdv1Fallback: false,
-    });
-    await expect(processor.next()).resolves.toMatchObject({
-      type: 'changeSet',
-      payload: { type: 'partial', state: 'basis-2' },
       retryReset: true,
       fdv1Fallback: true,
     });
     processor.close();
   });
 
-  it('does not count a payload from a failed directive response', async () => {
+  it('counts a directive payload and ignores a later error', async () => {
     const ordinaryBody = JSON.stringify({
       events: [
         {
@@ -2740,11 +2761,7 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
     await expect(failedDirective).resolves.toMatchObject({
       type: 'changeSet',
       payload: { type: 'full', state: 'basis-1' },
-      retryReset: false,
-    });
-    await expect(processor.next()).resolves.toMatchObject({
-      type: 'status',
-      state: 'shutdown',
+      retryReset: true,
       fdv1Fallback: true,
     });
     processor.close();
@@ -3093,7 +3110,7 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
 });
 
 describe('given a polling synchronizer in the FDv2 data source with recovery', () => {
-  it('applies a valid payload that arrives before an in-band fallback goodbye', async () => {
+  it('applies a valid payload and ignores a later in-band fallback goodbye', async () => {
     const body = JSON.stringify({
       events: [
         {
@@ -3136,7 +3153,7 @@ describe('given a polling synchronizer in the FDv2 data source with recovery', (
     );
 
     const first = await processor.next();
-    // The payload is delivered before the goodbye directive is signaled.
+    // The payload is the first result. The later goodbye directive is ignored.
     expect(first).toMatchObject({ type: 'changeSet' });
     expect(first.fdv1Fallback).toBeFalsy();
 
@@ -3145,10 +3162,8 @@ describe('given a polling synchronizer in the FDv2 data source with recovery', (
 
     expect(second).toMatchObject({
       type: 'status',
-      state: 'goodbye',
-      reason: 'migrate',
-      fdv1Fallback: true,
-      fdv1FallbackTtlMs: 60000,
+      state: 'valid',
+      fdv1Fallback: false,
     });
   });
 

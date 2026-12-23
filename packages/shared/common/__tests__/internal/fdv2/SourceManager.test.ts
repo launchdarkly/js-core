@@ -565,10 +565,10 @@ it('escalates the park delay on later parks', () => {
   manager.close();
 });
 
-it('does not floor the park delay at the configured normal initial delay', () => {
+it('does not floor the park delay at the configured initial reconnect delay', () => {
   const factory = {
     ...synchronizerFactory('primary'),
-    normalInitialDelayMs: 600000,
+    initialReconnectDelayMs: 600000,
   };
   const manager = createSourceManager(
     [],

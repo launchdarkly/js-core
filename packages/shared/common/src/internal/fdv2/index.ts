@@ -44,6 +44,7 @@ import type {
 } from './FDv2SourceResult';
 import type { Initializer, InitializerFactory } from './Initializer';
 import { PayloadProcessor } from './payloadProcessor';
+import type { PayloadEventResult } from './payloadProcessor';
 import { PayloadStreamReader } from './payloadStreamReader';
 import type { FDv2Event, FDv2EventsCollection } from './proto';
 import { createProtocolHandler } from './protocolHandler';
@@ -128,6 +129,7 @@ export type {
   InitializerFactory,
   ObjProcessors,
   Payload,
+  PayloadEventResult,
   PayloadListener,
   PayloadType,
   ProtocolAction,

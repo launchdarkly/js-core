@@ -25,6 +25,14 @@ export type GoodbyeListener = (reason: string, fallback: FallbackDirective) => v
 /** A server-side application error was received. */
 export type ServerErrorListener = (id: string | undefined, reason: string) => void;
 
+/** The result of processing one FDv2 event. */
+export type PayloadEventResult =
+  | { type: 'none' }
+  | { type: 'payload' }
+  | { type: 'goodbye' }
+  | { type: 'serverError' }
+  | { type: 'error' };
+
 /**
  * Parses payloads from a stream of FDv2 events by delegating to a protocol handler.
  * Sends completed payloads to registered listeners.
@@ -63,29 +71,31 @@ export class PayloadProcessor {
     this._serverErrorListeners.push(listener);
   }
 
+  processEvent(event: FDv2Event): PayloadEventResult {
+    const action = this._handler.processEvent(event);
+    switch (action.type) {
+      case 'payload':
+        this._listeners.forEach((it) => it(action.payload));
+        return { type: 'payload' };
+      case 'error':
+        if (isActionableError(action.kind)) {
+          this._errorHandler?.(DataSourceErrorKind.InvalidData, action.message);
+          return { type: 'error' };
+        }
+        this._logger?.warn(action.message);
+        return { type: 'none' };
+      case 'goodbye':
+        this._goodbyeListeners.forEach((it) => it(action.reason, action.fallback));
+        return { type: 'goodbye' };
+      case 'serverError':
+        this._serverErrorListeners.forEach((it) => it(action.id, action.reason));
+        return { type: 'serverError' };
+      default:
+        return { type: 'none' };
+    }
+  }
+
   processEvents(events: FDv2Event[]) {
-    events.forEach((event) => {
-      const action = this._handler.processEvent(event);
-      switch (action.type) {
-        case 'payload':
-          this._listeners.forEach((it) => it(action.payload));
-          break;
-        case 'error':
-          if (isActionableError(action.kind)) {
-            this._errorHandler?.(DataSourceErrorKind.InvalidData, action.message);
-          } else {
-            this._logger?.warn(action.message);
-          }
-          break;
-        case 'goodbye':
-          this._goodbyeListeners.forEach((it) => it(action.reason, action.fallback));
-          break;
-        case 'serverError':
-          this._serverErrorListeners.forEach((it) => it(action.id, action.reason));
-          break;
-        default:
-          break;
-      }
-    });
+    events.forEach((event) => this.processEvent(event));
   }
 }

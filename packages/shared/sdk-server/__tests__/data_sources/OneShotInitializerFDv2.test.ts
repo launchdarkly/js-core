@@ -260,7 +260,22 @@ describe('given a one shot initializer', () => {
     initializer.close();
   });
 
-  it('resolves interrupted without applying data when an error precedes the payload', async () => {
+  it('applies a completed full payload and ignores a later event that throws', async () => {
+    const trailingInvalidEvent = {
+      events: [...allEvents.events, null],
+    };
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, JSON.stringify(trailingInvalidEvent)));
+
+    const result = await initializer.run();
+
+    expect(result).toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'full', state: 'mockState' },
+    });
+    initializer.close();
+  });
+
+  it('reports interrupted without applying data when an error precedes the payload', () => {
     const errorFirstEvents = {
       events: [
         // An empty payloads array is an actionable MISSING_PAYLOAD error.
@@ -268,6 +283,7 @@ describe('given a one shot initializer', () => {
           event: 'server-intent',
           data: { payloads: [] },
         },
+        null,
         {
           event: 'put-object',
           data: {
@@ -284,10 +300,56 @@ describe('given a one shot initializer', () => {
       ],
     };
     requestor.requestAllData = jest.fn((cb) => cb(undefined, JSON.stringify(errorFirstEvents)));
+    const dataCallback = jest.fn();
+    const statusCallback = jest.fn();
+
+    initializer.start(dataCallback, statusCallback);
+
+    expect(dataCallback).not.toHaveBeenCalled();
+    expect(statusCallback).toHaveBeenLastCalledWith(
+      subsystem.DataSourceState.Interrupted,
+      expect.any(LDPollingError),
+    );
+    initializer.close();
+  });
+
+  it('applies a payload when a goodbye precedes it', async () => {
+    const goodbyeFirstEvents = {
+      events: [
+        { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
+        ...allEvents.events,
+      ],
+    };
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, JSON.stringify(goodbyeFirstEvents)));
 
     const result = await initializer.run();
 
-    expect(result).toMatchObject({ type: 'status', state: 'interrupted' });
+    expect(result).toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'full', state: 'mockState' },
+    });
+    initializer.close();
+  });
+
+  it('does not apply a payload that follows a server error', () => {
+    const errorFirstEvents = {
+      events: [
+        { event: 'error', data: { id: 'payload-1', reason: 'server failed' } },
+        null,
+        ...allEvents.events,
+      ],
+    };
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, JSON.stringify(errorFirstEvents)));
+    const dataCallback = jest.fn();
+    const statusCallback = jest.fn();
+
+    initializer.start(dataCallback, statusCallback);
+
+    expect(dataCallback).not.toHaveBeenCalled();
+    expect(statusCallback).toHaveBeenLastCalledWith(
+      subsystem.DataSourceState.Interrupted,
+      expect.objectContaining({ message: 'server failed' }),
+    );
     initializer.close();
   });
 

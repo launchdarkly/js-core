@@ -542,7 +542,7 @@ function constructFDv2(
               : undefined;
             synchronizers.push({
               name: 'StreamingDataSourceV2',
-              normalInitialDelayMs: streamInitialReconnectDelay * 1000,
+              initialReconnectDelayMs: streamInitialReconnectDelay * 1000,
               create: (selectorGetter) =>
                 new StreamingProcessorFDv2(
                   clientContext,
@@ -614,7 +614,7 @@ function constructFDv2(
         const reconnectDelay = dataSystem.dataSource.streamInitialReconnectDelay;
         synchronizers.push({
           name: 'StreamingDataSourceV2',
-          normalInitialDelayMs: reconnectDelay === undefined ? undefined : reconnectDelay * 1000,
+          initialReconnectDelayMs: reconnectDelay === undefined ? undefined : reconnectDelay * 1000,
           create: (selectorGetter) =>
             new StreamingProcessorFDv2(
               clientContext,
@@ -691,10 +691,6 @@ function constructFDv2(
       onDataSourceError(e);
     };
     const reportFdv1FallbackError = (e: any) => {
-      if (isInitialized()) {
-        onDataSourceError(e);
-        return;
-      }
       try {
         callbacks.onError(e);
       } catch (err) {

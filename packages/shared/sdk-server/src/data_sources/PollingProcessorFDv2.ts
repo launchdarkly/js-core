@@ -376,9 +376,8 @@ export default class PollingProcessorFDv2
               this._logger,
             );
 
-            // A goodbye or server error is not a successful poll, so the Valid
-            // report is suppressed for it. A fallback-carrying goodbye is
-            // deferred so a valid payload in the same response is applied first.
+            // Processing stops at the first result-producing event. Later
+            // events are ignored.
             payloadProcessor.addGoodbyeListener((reason, fallback) => {
               payloadFailed = true;
               // A fallback-carrying goodbye defers its signal so a valid payload
@@ -448,7 +447,12 @@ export default class PollingProcessorFDv2
 
             if (!this._processResponseAsFDv1) {
               const parsed = JSON.parse(body) as internal.FDv2EventsCollection;
-              payloadProcessor.processEvents(parsed.events);
+              for (const event of parsed.events) {
+                const eventResult = payloadProcessor.processEvent(event);
+                if (eventResult.type !== 'none') {
+                  break;
+                }
+              }
             } else {
               const parsed = JSON.parse(body) as FlagsAndSegments;
               processFDv1FlagsAndSegments(payloadProcessor, parsed);
@@ -474,16 +478,8 @@ export default class PollingProcessorFDv2
               return;
             }
             if (deferredGoodbye) {
-              if (hadActionableError) {
-                // The response already failed validation. Do not apply its
-                // payloads or honor a later goodbye. Drop the cached response.
-                this._invalidateCache();
-                return;
-              }
-              // Deliver every valid payload first, then surface the goodbye
-              // directive. The orchestrator engages FDv1 after the data is
-              // applied, and no further poll is scheduled.
-              deliverBufferedPayloads();
+              // A fallback goodbye is the first result. Do not apply payloads
+              // that follow it or schedule another poll.
               statusCallback(
                 subsystemCommon.DataSourceState.Interrupted,
                 new GoodbyeSignal(deferredGoodbye.reason, deferredGoodbye.fallback),
@@ -536,6 +532,7 @@ export default class PollingProcessorFDv2
                 dataCallback(entry.basis, entry.data);
               });
               deliveringPayloads = false;
+              deliveredPayloads = true;
               if (missingBasis) {
                 this._invalidateCache();
                 recordPollFailure();
@@ -568,16 +565,6 @@ export default class PollingProcessorFDv2
             // start another poll.
             this._logger?.error('Response contained invalid data');
             this._logger?.debug(`${err} - Body follows: ${body}`);
-
-            // A deferred in-band directive still applies when a later event throws.
-            if (deferredGoodbye) {
-              bufferedPayloads.forEach((entry) => dataCallback(entry.basis, entry.data));
-              statusCallback(
-                subsystemCommon.DataSourceState.Interrupted,
-                new GoodbyeSignal(deferredGoodbye.reason, deferredGoodbye.fallback),
-              );
-              return;
-            }
 
             // The fallback directive must be honored even when the body could not be parsed.
             // Emit it before the generic Interrupted status callback below so the directive

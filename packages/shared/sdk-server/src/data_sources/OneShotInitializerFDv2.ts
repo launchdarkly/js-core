@@ -144,7 +144,6 @@ export default class OneShotInitializerFDv2
           // errors, are ignored. An error before any result-producing event
           // makes the whole fetch a failure and suppresses payload delivery.
           let hadActionableError = false;
-          let resultProduced = false;
           const deliveredPayloads: { basis: boolean; data: any }[] = [];
           const payloadProcessor = new internal.PayloadProcessor(
             {
@@ -158,9 +157,6 @@ export default class OneShotInitializerFDv2
               },
             },
             (errorKind: DataSourceErrorKind, message: string) => {
-              if (resultProduced) {
-                return;
-              }
               hadActionableError = true;
               // If a per-event error fires while the fallback directive is in flight, route it
               // through the LDFlagDeliveryFallbackError path so the orchestrator still engages
@@ -178,15 +174,32 @@ export default class OneShotInitializerFDv2
             this._logger,
           );
 
+          payloadProcessor.addServerErrorListener((_id, reason) => {
+            hadActionableError = true;
+            if (fallbackToFDv1) {
+              emitFallback();
+              return;
+            }
+            statusCallback(
+              subsystemCommon.DataSourceState.Interrupted,
+              new LDPollingError(
+                DataSourceErrorKind.Unknown,
+                reason,
+                undefined,
+                true,
+                serverDirectedDelay,
+              ),
+            );
+          });
+
           // When the fallback directive rides along on a 200 response with a valid payload,
           // the directive must be delivered atomically with the data callback. The legacy
           // adapter resolves the initializer on the first data callback, so a separate
           // status callback emitted afterwards cannot carry the directive. Attach a
-          // fallbackToFDv1 marker to the data object instead. The payload is buffered behind
-          // the fetch's health outcome, so a trailing actionable error suppresses it
-          // entirely.
+          // fallbackToFDv1 marker to the data object instead. A completed payload is
+          // delivered before a later error; an error before any result-producing
+          // event suppresses delivery.
           payloadProcessor.addPayloadListener((payload) => {
-            resultProduced = true;
             const data: {
               initMetadata: any;
               payload: any;
@@ -204,7 +217,18 @@ export default class OneShotInitializerFDv2
             deliveredPayloads.push({ basis: payload.type === 'full' && !!payload.state, data });
           });
 
-          payloadProcessor.processEvents(parsed.events);
+          for (const event of parsed.events) {
+            const eventResult = payloadProcessor.processEvent(event);
+            // A goodbye does not terminate a one-shot initializer. A goodbye-carried
+            // directive applies to Synchronizers only.
+            if (
+              eventResult.type === 'payload' ||
+              eventResult.type === 'error' ||
+              eventResult.type === 'serverError'
+            ) {
+              break;
+            }
+          }
 
           if (hadActionableError) {
             // The error handler already routed the terminal status (an interruption or the

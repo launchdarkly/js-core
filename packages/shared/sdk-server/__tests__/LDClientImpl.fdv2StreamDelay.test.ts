@@ -34,7 +34,7 @@ function streamingNormalInitialDelayMs(): number | undefined {
   const config =
     mockedCreateFDv2DataSource.mock.calls[mockedCreateFDv2DataSource.mock.calls.length - 1][0];
   return config.synchronizerFactories.find((factory) => factory.name === 'StreamingDataSourceV2')
-    ?.normalInitialDelayMs;
+    ?.initialReconnectDelayMs;
 }
 
 it('wires streamInitialReconnectDelay into a custom streaming synchronizer', () => {
