@@ -366,8 +366,6 @@ export default class PollingProcessorFDv2
                 controller.deferFallback();
                 return;
               }
-              // A fallback-carrying goodbye defers its signal so a valid payload
-              // in the same response is delivered first.
               controller.deferGoodbye(
                 reason,
                 fallback,
@@ -479,9 +477,10 @@ export default class PollingProcessorFDv2
             if (deferredGoodbye) {
               // A fallback goodbye is the first result. Do not apply payloads
               // that follow it or schedule another poll.
-              if (!controller.deliveryStarted()) {
+              if (controller.payloads.length === 0) {
                 this._invalidateCache();
               }
+              controller.markResultReporting();
               statusCallback(
                 subsystemCommon.DataSourceState.Interrupted,
                 new GoodbyeSignal(deferredGoodbye.reason, deferredGoodbye.fallback),
@@ -497,7 +496,7 @@ export default class PollingProcessorFDv2
               // Deliver every valid payload, then report the goodbye. The
               // processor polls again with the failure backoff.
               controller.deliver(controller.payloads, (basis, data) => dataCallback(basis, data));
-              if (!controller.deliveryStarted()) {
+              if (controller.payloads.length === 0) {
                 this._invalidateCache();
               }
               if (
@@ -509,6 +508,7 @@ export default class PollingProcessorFDv2
                 this._acceptedSelectorlessResponse = true;
               }
               recordPollFailure();
+              controller.markResultReporting();
               statusCallback(
                 subsystemCommon.DataSourceState.Interrupted,
                 new GoodbyeSignal(
@@ -556,10 +556,11 @@ export default class PollingProcessorFDv2
               }
             }
           } catch (parseError) {
-            if (controller.deliveryStarted()) {
-              // A callback threw after delivery started. Do not treat it as a
-              // parse failure or replay payloads that were already delivered.
-              // The once wrapper ignores any re-invocation from the requestor.
+            if (controller.deliveryStarted() || controller.resultReportingStarted()) {
+              // A callback threw after delivery or result reporting started. Do
+              // not treat it as a parse failure or replay payloads that were
+              // already delivered. The once wrapper ignores any re-invocation
+              // from the requestor.
               throw parseError;
             }
             // The body could not be parsed, so it was never applied. Drop the

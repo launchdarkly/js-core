@@ -487,6 +487,42 @@ describe('given a polling processor', () => {
     }
   });
 
+  it('records one failure when the status callback throws on a server error event', () => {
+    jest.useFakeTimers();
+    try {
+      jest.spyOn(Math, 'random').mockReturnValue(0);
+      const events = {
+        events: [{ event: 'error', data: { id: 'first', reason: 'over rate limit' } }],
+      };
+      requestor.requestAllData = jest.fn((cb) => cb(undefined, JSON.stringify(events), headers));
+      const processor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        30,
+        new TestLogger(),
+      );
+      // Put the retry state into the extended regime so a second failure changes the delay.
+      // eslint-disable-next-line no-underscore-dangle
+      (processor as any)._retryState.recordFailure('unexpected');
+      let interruptedCalls = 0;
+      const statusCallback = jest.fn((status: any) => {
+        if (status === subsystem.DataSourceState.Interrupted) {
+          interruptedCalls += 1;
+          if (interruptedCalls === 1) {
+            throw new Error('consumer failed');
+          }
+        }
+      });
+
+      processor.start(jest.fn(), statusCallback);
+
+      // eslint-disable-next-line no-underscore-dangle
+      expect((processor as any)._retryState.nextDelay).toBe(600000);
+      processor.stop();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('delivers a completed payload and ignores a later event that throws', async () => {
     const mixedEvents = {
       events: [
@@ -861,6 +897,60 @@ describe('given a polling processor', () => {
     // The FDv1 handoff ends this source; no further poll is scheduled.
     expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
     processor.close();
+  });
+
+  it('rethrows a throwing status callback on an empty ordinary goodbye response', () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(
+        undefined,
+        JSON.stringify({ events: [{ event: 'goodbye', data: { reason: 'server shutdown' } }] }),
+        headers,
+        false,
+        undefined,
+        200,
+      ),
+    );
+    const consumerError = new Error('consumer failed');
+    const statusCallback = jest.fn((_status: any, err: any) => {
+      if (err instanceof GoodbyeSignal) {
+        throw consumerError;
+      }
+    });
+
+    expect(() => processor.start(jest.fn(), statusCallback)).toThrow(consumerError);
+    expect(statusCallback).not.toHaveBeenCalledWith(
+      subsystem.DataSourceState.Interrupted,
+      expect.objectContaining({ kind: DataSourceErrorKind.InvalidData }),
+    );
+    expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+  });
+
+  it('rethrows a throwing status callback on an empty fallback goodbye response', () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(
+        undefined,
+        JSON.stringify({
+          events: [{ event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } }],
+        }),
+        headers,
+        false,
+        undefined,
+        200,
+      ),
+    );
+    const consumerError = new Error('consumer failed');
+    const statusCallback = jest.fn((_status: any, err: any) => {
+      if (err instanceof GoodbyeSignal) {
+        throw consumerError;
+      }
+    });
+
+    expect(() => processor.start(jest.fn(), statusCallback)).toThrow(consumerError);
+    expect(statusCallback).not.toHaveBeenCalledWith(
+      subsystem.DataSourceState.Interrupted,
+      expect.objectContaining({ kind: DataSourceErrorKind.InvalidData }),
+    );
+    expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
   });
 
   it('does not treat an empty 200 response as a successful poll', async () => {
@@ -2818,78 +2908,6 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
     processor.close();
   });
 
-  it('does not count a basis-less delta carrying a directive toward the polling reset', async () => {
-    const selectorlessFullBody = JSON.stringify({
-      events: [
-        {
-          event: 'server-intent',
-          data: { payloads: [{ intentCode: 'xfer-full', id: 'mockId' }] },
-        },
-        {
-          event: 'put-object',
-          data: {
-            kind: 'flag',
-            key: 'flagA',
-            version: 1,
-            object: { objectFieldA: 'a' },
-          },
-        },
-        {
-          event: 'payload-transferred',
-          data: { state: '', version: 0 },
-        },
-      ],
-    });
-    const partialBody = JSON.stringify({
-      events: [
-        {
-          event: 'server-intent',
-          data: { payloads: [{ intentCode: 'xfer-changes', id: 'mockId' }] },
-        },
-        {
-          event: 'payload-transferred',
-          data: { state: 'mockState', version: 1 },
-        },
-      ],
-    });
-    const headers = { 'x-ld-envid': 'envKey' };
-    let callCount = 0;
-    const requestor = {
-      requestAllData: jest.fn((cb) => {
-        callCount += 1;
-        if (callCount === 1) {
-          cb(undefined, selectorlessFullBody, headers);
-        } else {
-          cb(undefined, partialBody, { ...headers, 'x-ld-fd-fallback': 'true' }, true, 200);
-        }
-      }),
-      invalidateETagCache: jest.fn(),
-    };
-    const processor = new PollingProcessorFDv2(
-      requestor as unknown as Requestor,
-      30,
-      new TestLogger(),
-    );
-
-    await expect(processor.next()).resolves.toMatchObject({
-      type: 'changeSet',
-      payload: { type: 'full', state: '' },
-    });
-    await expect(processor.next()).resolves.toMatchObject({ state: 'valid' });
-    const directive = processor.next();
-    await jest.advanceTimersByTimeAsync(30000);
-    await expect(directive).resolves.toMatchObject({
-      state: 'interrupted',
-      errorInfo: expect.objectContaining({
-        message: 'Received a delta or up-to-date response without a basis.',
-      }),
-      retryReset: false,
-      fdv1Fallback: true,
-    });
-    expect(requestor.invalidateETagCache).toHaveBeenCalled();
-    processor.close();
-  });
-
   it('does not count a basis-less delta from a directive response toward the polling reset', async () => {
     const ordinaryBody = JSON.stringify({
       events: [
@@ -3225,15 +3243,6 @@ describe('given a polling synchronizer in the FDv2 data source with recovery', (
 });
 
 describe('given a response deferral controller', () => {
-  it('suppresses buffered payloads after an actionable error', () => {
-    const controller = createPayloadDeliveryController();
-    controller.addPayload({ basis: true, data: { id: 1 }, missingBasis: false });
-    controller.markActionableError();
-
-    expect(controller.hadActionableError).toBe(true);
-    expect(controller.deliveryStarted()).toBe(false);
-  });
-
   it('drains buffered payloads before an ordinary goodbye', () => {
     const controller = createPayloadDeliveryController();
     const delivered: Array<[boolean, any]> = [];

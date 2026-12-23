@@ -35,6 +35,8 @@ export interface PayloadDeliveryController {
     callback: (basis: boolean, data: any) => void,
   ): void;
   deliveryStarted(): boolean;
+  markResultReporting(): void;
+  resultReportingStarted(): boolean;
 }
 
 export function createPayloadDeliveryController(): PayloadDeliveryController {
@@ -46,6 +48,7 @@ export function createPayloadDeliveryController(): PayloadDeliveryController {
   let fallbackDeferred = false;
   let goodbye: (DeferredGoodbye & { directive: boolean }) | undefined;
   let delivery: 'pending' | 'delivering' | 'delivered' = 'pending';
+  let resultReporting = false;
 
   return {
     get payloads(): ReadonlyArray<BufferedPollingPayload> {
@@ -120,6 +123,14 @@ export function createPayloadDeliveryController(): PayloadDeliveryController {
 
     deliveryStarted(): boolean {
       return delivery !== 'pending';
+    },
+
+    markResultReporting(): void {
+      resultReporting = true;
+    },
+
+    resultReportingStarted(): boolean {
+      return resultReporting;
     },
   };
 }
