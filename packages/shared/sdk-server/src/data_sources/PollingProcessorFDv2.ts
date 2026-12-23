@@ -247,7 +247,11 @@ export default class PollingProcessorFDv2
           let producedPayload = false;
           let missingBasis = false;
           let deferredFallback = false;
-          const bufferedDirectivePayloads: Array<{ basis: boolean; data: any }> = [];
+          const bufferedDirectivePayloads: Array<{
+            basis: boolean;
+            data: any;
+            missingBasis: boolean;
+          }> = [];
           const payloadProcessor = new internal.PayloadProcessor(
             {
               flag: (flag: Flag) => {
@@ -335,6 +339,7 @@ export default class PollingProcessorFDv2
               bufferedDirectivePayloads.push({
                 basis: payload.type === 'full' && !!payload.state,
                 data,
+                missingBasis: payload.type !== 'full' && !hasBasis,
               });
               return;
             }
@@ -365,10 +370,18 @@ export default class PollingProcessorFDv2
           // FDv1 fallback source ignores the directive and keeps polling.
           if (bufferDirectivePayloads) {
             if (missingBasis) {
-              // A delta without a basis is a protocol violation. Report the
-              // interruption without delivering the delta and preserve the
-              // fallback directive on the interrupted result.
+              // A delta without a basis is a protocol violation. The orchestrator
+              // still needs the fallback directive to leave FDv2.
               this._requestor.invalidateETagCache();
+              const validEntries = bufferedDirectivePayloads.filter((entry) => !entry.missingBasis);
+              validEntries.forEach((entry, index) => {
+                if (index === validEntries.length - 1) {
+                  entry.data.fallbackToFDv1 = true;
+                  entry.data.fdv1FallbackTtlMs = fallbackTtlMs;
+                  this._logger?.warn(`Response header indicates to fallback to FDv1`);
+                }
+                dataCallback(entry.basis, entry.data);
+              });
               statusCallback(
                 subsystemCommon.DataSourceState.Interrupted,
                 new LDFlagDeliveryFallbackError(

@@ -1859,7 +1859,7 @@ export default class LDClientImpl implements LDClient {
     } catch (err) {
       this._logger?.error(`failed listener error: ${safeString(err)}`);
     }
-    if (!initialized) {
+    if (!this.initialized()) {
       this._initState = InitState.Failed;
       this._rejectionReason = error;
       this._initReject?.(error);

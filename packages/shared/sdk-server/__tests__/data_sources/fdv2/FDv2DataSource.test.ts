@@ -47,6 +47,23 @@ function pendingSynchronizer(name: string): SynchronizerFactory {
   };
 }
 
+function onceThenPending(result: internal.FDv2SourceResult) {
+  let resolveRead: ((r: internal.FDv2SourceResult) => void) | undefined;
+  return {
+    next: jest
+      .fn<Promise<internal.FDv2SourceResult>, []>()
+      .mockResolvedValueOnce(result)
+      .mockReturnValue(
+        new Promise<internal.FDv2SourceResult>((resolve) => {
+          resolveRead = resolve;
+        }),
+      ),
+    close: jest.fn(() => {
+      resolveRead?.(shutdown());
+    }),
+  };
+}
+
 it('applies an initializer basis before starting a synchronizer', async () => {
   const dataCallback = jest.fn();
   const initializer: InitializerFactory = {
@@ -1141,6 +1158,42 @@ it('does not gate the next synchronizer on a server-directed delay', async () =>
   }
 });
 
+it('does not rotate after an up-to-date response confirms the basis', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(0);
+  try {
+    const primaryCreate = jest.fn(() =>
+      onceThenPending(
+        changeSet(
+          { version: 1, state: 'selector-1', type: 'none', updates: [] },
+          undefined,
+          noFallback,
+        ),
+      ),
+    );
+    const fallbackCreate = jest.fn(() => pendingSynchronizer('fallback').create(() => undefined));
+    const source = createFDv2DataSource({
+      initializerFactories: [],
+      synchronizerFactories: [
+        { name: 'primary', create: primaryCreate },
+        { name: 'fallback', create: fallbackCreate },
+      ],
+      logger,
+      now: () => Date.now(),
+    });
+
+    const running = source.start(jest.fn(), jest.fn(), () => 'selector-1');
+    await jest.advanceTimersByTimeAsync(10000);
+
+    expect(primaryCreate).toHaveBeenCalledTimes(1);
+    expect(fallbackCreate).not.toHaveBeenCalled();
+    source.stop();
+    await running;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it('keeps a normal interruption on the same synchronizer', async () => {
   let resolveRead: ((r: FDv2SourceResult) => void) | undefined;
   const next = jest
@@ -1529,23 +1582,6 @@ function pendingWithShutdown(name: string): SynchronizerFactory {
         }),
       };
     },
-  };
-}
-
-function onceThenPending(result: internal.FDv2SourceResult) {
-  let resolveRead: ((r: internal.FDv2SourceResult) => void) | undefined;
-  return {
-    next: jest
-      .fn<Promise<internal.FDv2SourceResult>, []>()
-      .mockResolvedValueOnce(result)
-      .mockReturnValue(
-        new Promise<internal.FDv2SourceResult>((resolve) => {
-          resolveRead = resolve;
-        }),
-      ),
-    close: jest.fn(() => {
-      resolveRead?.(shutdown());
-    }),
   };
 }
 

@@ -2200,6 +2200,32 @@ describe('given a stream processor with mock event source', () => {
     }
   });
 
+  it('caps an SSE retry value at one hour for reconnect', async () => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      useOrchestratorProcessor();
+      const pending = streamingProcessor.next();
+      const createEventSource = basicPlatform.requests.createEventSource as jest.Mock;
+      const callsBefore = createEventSource.mock.calls.length;
+      mockEventSource.options.retryDelayStrategy.setBaseDelay(3605000);
+
+      mockEventSource.addEventListener.mock.calls[0][1]({ data: '{bad' });
+
+      await expect(pending).resolves.toMatchObject({
+        state: 'interrupted',
+        serverDirectedDelay: 3600000,
+      });
+      expect(mockEventSource.options.retryDelayStrategy.nextRetryDelay(0)).toBe(3600000);
+      jest.advanceTimersByTime(3599999);
+      expect(createEventSource.mock.calls.length).toBe(callsBefore);
+      jest.advanceTimersByTime(1);
+      expect(createEventSource.mock.calls.length).toBe(callsBefore + 1);
+    } finally {
+      streamingProcessor.close();
+      random.mockRestore();
+    }
+  });
+
   it('reports a recoverable interruption for hostile error and header accessors', async () => {
     useOrchestratorProcessor();
     const pending = streamingProcessor.next();

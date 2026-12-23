@@ -206,7 +206,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       if (isStopped(manager)) {
         return undefined;
       }
-      if (hasPayloadData(result)) {
+      if (hasPayloadData(result) || (result.payload.type === 'none' && hasSelector())) {
         dataReceived = true;
       }
       report(statusCallback, subsystem.DataSourceState.Valid);

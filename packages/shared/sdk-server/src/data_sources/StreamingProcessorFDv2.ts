@@ -17,6 +17,7 @@ import {
   LDHeaders,
   LDLogger,
   LDStreamingError,
+  MAX_SERVER_DIRECTED_DELAY_MS,
   MAX_TIMER_DELAY_MS,
   Requests,
   RetryState,
@@ -338,7 +339,7 @@ export default class StreamingProcessorFDv2
       setGoodSince: () => this._retryState.recordSuccess(),
       setBaseDelay: (baseDelayMs: number) => {
         if (typeof baseDelayMs === 'number' && Number.isFinite(baseDelayMs) && baseDelayMs >= 0) {
-          this._sseRetryDelayMs = baseDelayMs;
+          this._sseRetryDelayMs = Math.min(baseDelayMs, MAX_SERVER_DIRECTED_DELAY_MS);
         }
       },
     };
@@ -518,9 +519,8 @@ export default class StreamingProcessorFDv2
           this._logger?.warn(`Response header indicates to fallback to FDv1`);
         }
         if (payload.type !== 'full' && !this._hasBasis) {
-          // A delta without a basis is a protocol violation. Report the
-          // interruption without delivering the delta and preserve any
-          // fallback directive on the interrupted result.
+          // A delta without a basis is a protocol violation. The orchestrator
+          // still needs the fallback directive to leave FDv2.
           const message = 'Received a delta or up-to-date response without a basis.';
           const error = fallbackRequested
             ? new LDFlagDeliveryFallbackError(

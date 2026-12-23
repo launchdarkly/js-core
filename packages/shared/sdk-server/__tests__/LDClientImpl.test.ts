@@ -131,6 +131,26 @@ describe('LDClientImpl', () => {
     );
   });
 
+  it('keeps readiness when an error listener completes initialization', async () => {
+    let markReady: (() => void) | undefined;
+    callbacks.onError.mockImplementationOnce(() => markReady?.());
+    client = createClient({
+      updateProcessor: (_context, _store, initSuccess, errorHandler) => {
+        markReady = initSuccess;
+        return {
+          start: jest.fn(() => errorHandler?.(new Error('source failed'))),
+          close: jest.fn(),
+          eventSource: {},
+        };
+      },
+    });
+
+    await expect(client.waitForInitialization({ timeout: 10 })).resolves.toBe(client);
+    expect(client.initialized()).toBe(true);
+    expect(callbacks.onReady).toHaveBeenCalledTimes(1);
+    expect(callbacks.onFailed).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the failure state when error and failed listeners throw', async () => {
     callbacks.onError.mockImplementationOnce(() => {
       throw new Error('error listener failed');

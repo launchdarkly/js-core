@@ -2131,6 +2131,144 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
     processor.close();
   });
 
+  it('delivers a valid full payload before a basis-less delta in a directive response', async () => {
+    const body = JSON.stringify({
+      events: [
+        {
+          event: 'server-intent',
+          data: { payloads: [{ intentCode: 'xfer-full', id: 'mockId' }] },
+        },
+        {
+          event: 'put-object',
+          data: {
+            kind: 'flag',
+            key: 'flagA',
+            version: 1,
+            object: { objectFieldA: 'a' },
+          },
+        },
+        {
+          event: 'payload-transferred',
+          data: { state: '', version: 0 },
+        },
+        {
+          event: 'server-intent',
+          data: { payloads: [{ intentCode: 'xfer-changes', id: 'mockId' }] },
+        },
+        {
+          event: 'payload-transferred',
+          data: { state: 'delta-state', version: 1 },
+        },
+      ],
+    });
+    const headers = { 'x-ld-envid': 'envKey' };
+    const requestor = {
+      requestAllData: jest.fn((cb) =>
+        cb(undefined, body, { ...headers, 'x-ld-fd-fallback': 'true' }, true, 200),
+      ),
+      invalidateETagCache: jest.fn(),
+    };
+    const dataCallback = jest.fn();
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+    );
+    processor.start(dataCallback, jest.fn());
+
+    await expect(processor.next()).resolves.toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'full', state: '' },
+      fdv1Fallback: true,
+    });
+    await expect(processor.next()).resolves.toMatchObject({
+      state: 'interrupted',
+      errorInfo: expect.objectContaining({
+        message: 'Received a delta or up-to-date response without a basis.',
+      }),
+      fdv1Fallback: true,
+    });
+    expect(dataCallback).toHaveBeenCalledTimes(1);
+    expect(dataCallback).toHaveBeenCalledWith(
+      false,
+      expect.objectContaining({
+        payload: expect.objectContaining({ type: 'full', state: '' }),
+        fallbackToFDv1: true,
+      }),
+    );
+    expect(requestor.invalidateETagCache).toHaveBeenCalled();
+    processor.close();
+  });
+
+  it('delivers a valid full payload after a basis-less delta in a directive response', async () => {
+    const body = JSON.stringify({
+      events: [
+        {
+          event: 'server-intent',
+          data: { payloads: [{ intentCode: 'xfer-changes', id: 'mockId' }] },
+        },
+        {
+          event: 'payload-transferred',
+          data: { state: 'delta-state', version: 1 },
+        },
+        {
+          event: 'server-intent',
+          data: { payloads: [{ intentCode: 'xfer-full', id: 'mockId' }] },
+        },
+        {
+          event: 'put-object',
+          data: {
+            kind: 'flag',
+            key: 'flagA',
+            version: 1,
+            object: { objectFieldA: 'a' },
+          },
+        },
+        {
+          event: 'payload-transferred',
+          data: { state: 'basis-1', version: 1 },
+        },
+      ],
+    });
+    const headers = { 'x-ld-envid': 'envKey' };
+    const requestor = {
+      requestAllData: jest.fn((cb) =>
+        cb(undefined, body, { ...headers, 'x-ld-fd-fallback': 'true' }, true, 200),
+      ),
+      invalidateETagCache: jest.fn(),
+    };
+    const dataCallback = jest.fn();
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+    );
+    processor.start(dataCallback, jest.fn());
+
+    await expect(processor.next()).resolves.toMatchObject({
+      type: 'changeSet',
+      payload: { type: 'full', state: 'basis-1' },
+      fdv1Fallback: true,
+    });
+    await expect(processor.next()).resolves.toMatchObject({
+      state: 'interrupted',
+      errorInfo: expect.objectContaining({
+        message: 'Received a delta or up-to-date response without a basis.',
+      }),
+      fdv1Fallback: true,
+    });
+    expect(dataCallback).toHaveBeenCalledTimes(1);
+    expect(dataCallback).toHaveBeenCalledWith(
+      true,
+      expect.objectContaining({
+        payload: expect.objectContaining({ type: 'full', state: 'basis-1' }),
+        fallbackToFDv1: true,
+      }),
+    );
+    expect(requestor.invalidateETagCache).toHaveBeenCalled();
+    processor.close();
+  });
+
   it('engages FDv1 from a polling goodbye directive without an error report', async () => {
     const goodbyeBody = JSON.stringify({
       events: [
