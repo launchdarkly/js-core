@@ -229,12 +229,30 @@ it('detects a cycle and logs an error', () => {
   const expectedContext = {
     key: 'a-key',
     kind: 'singularity',
-    a: { b: {} },
+    a: { b: { c: null } },
   };
 
   const logger = new TestLogger();
   expect(translateContext(logger, evaluationContext)).toEqual(expectedContext);
   expect(logger.logs.length).toEqual(1);
+});
+
+it('replaces a direct cycle with null and keeps the existing error log', () => {
+  const context: any = { targetingKey: 'the-key', empty: {}, value: null };
+  context.self = context;
+  const logger = new TestLogger();
+
+  expect(translateContext(logger, context)).toEqual({
+    kind: 'user',
+    key: 'the-key',
+    empty: {},
+    value: null,
+    self: null,
+  });
+  expect(logger.logs).toEqual([
+    'Detected a cycle within the evaluation context. The ' +
+      'affected part of the context will not be included in evaluation.',
+  ]);
 });
 
 it('allows references in different branches', () => {

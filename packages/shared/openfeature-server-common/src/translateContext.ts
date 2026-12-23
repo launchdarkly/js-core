@@ -37,6 +37,7 @@ function convertAttributes(
   visited: any[],
 ): void {
   if (visited.includes(value)) {
+    object[key] = null;
     logger.error(
       'Detected a cycle within the evaluation context. The ' +
         'affected part of the context will not be included in evaluation.',
