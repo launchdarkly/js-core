@@ -15,7 +15,11 @@ import {
   StandardResolutionReasons,
 } from '@openfeature/server-sdk';
 
-import { createSafeLogger, type LDLogger } from '@launchdarkly/js-sdk-common';
+import {
+  createSafeLogger,
+  type LDEvaluationDetail,
+  type LDLogger,
+} from '@launchdarkly/js-sdk-common';
 
 import type { OpenFeatureLDClientContract } from './OpenFeatureLDClientContract';
 import { translateContext } from './translateContext';
@@ -26,10 +30,12 @@ import { translateTrackingEventDetails } from './translateTrackingEventDetails';
  * Create a ResolutionDetails for an evaluation that produced a type different
  * than the expected type.
  * @param value The default value to populate the ResolutionDetails with.
+ * @param result The SDK evaluation detail.
  * @returns A ResolutionDetails with the default value.
  */
-function wrongTypeResult<T>(value: T): ResolutionDetails<T> {
+function wrongTypeResult<T>(value: T, result: LDEvaluationDetail): ResolutionDetails<T> {
   return {
+    ...translateResult<T>(result),
     value,
     reason: StandardResolutionReasons.ERROR,
     errorCode: ErrorCode.TYPE_MISMATCH,
@@ -159,10 +165,10 @@ export abstract class BaseOpenFeatureProvider<
       translateContext(this._logger, context),
       defaultValue,
     );
-    if (typeof res.value === 'boolean') {
+    if (res.reason.kind === 'ERROR' || typeof res.value === 'boolean') {
       return translateResult(res);
     }
-    return wrongTypeResult(defaultValue);
+    return wrongTypeResult(defaultValue, res);
   }
 
   /**
@@ -188,10 +194,10 @@ export abstract class BaseOpenFeatureProvider<
       translateContext(this._logger, context),
       defaultValue,
     );
-    if (typeof res.value === 'string') {
+    if (res.reason.kind === 'ERROR' || typeof res.value === 'string') {
       return translateResult(res);
     }
-    return wrongTypeResult(defaultValue);
+    return wrongTypeResult(defaultValue, res);
   }
 
   /**
@@ -217,10 +223,10 @@ export abstract class BaseOpenFeatureProvider<
       translateContext(this._logger, context),
       defaultValue,
     );
-    if (typeof res.value === 'number') {
+    if (res.reason.kind === 'ERROR' || typeof res.value === 'number') {
       return translateResult(res);
     }
-    return wrongTypeResult(defaultValue);
+    return wrongTypeResult(defaultValue, res);
   }
 
   /**
@@ -246,10 +252,10 @@ export abstract class BaseOpenFeatureProvider<
       translateContext(this._logger, context),
       defaultValue,
     );
-    if (res.value !== null && typeof res.value === 'object') {
+    if (res.reason.kind === 'ERROR' || (res.value !== null && typeof res.value === 'object')) {
       return translateResult(res);
     }
-    return wrongTypeResult<U>(defaultValue);
+    return wrongTypeResult<U>(defaultValue, res);
   }
 
   /**
