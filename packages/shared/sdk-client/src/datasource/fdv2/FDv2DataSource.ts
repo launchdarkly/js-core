@@ -29,18 +29,21 @@ const {
 type Initializer = internal.Initializer;
 type Synchronizer = internal.Synchronizer;
 
-// Normalizes an unknown rejection value without letting a hostile value throw.
-function asError(error: unknown): Error {
+function errorMessage(error: unknown): string {
   try {
     if (error instanceof Error) {
-      // Validate the accessor before callers read it for logging.
-      void error.message;
-      return error;
+      const message = error.message;
+      return typeof message === 'string' ? message : 'Unknown error';
     }
-    return new Error(String(error));
+    return String(error);
   } catch {
-    return new Error('Unknown error');
+    return 'Unknown error';
   }
+}
+
+// Normalizes an unknown rejection value without letting a hostile value throw.
+function asError(error: unknown): Error {
+  return new Error(errorMessage(error));
 }
 
 /**
@@ -223,14 +226,18 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     );
   }
 
+  function scheduleFdv2RecoveryTtl(resolvedTtlMs: number): void {
+    recoveryTimer.schedule(resolvedTtlMs);
+    logger?.info(`FDv2 retry scheduled in ${Math.round(resolvedTtlMs / 1000)}s.`);
+  }
+
   function scheduleFdv2Recovery(result: FDv2SourceResult): void {
     const supplied = result.fdv1FallbackTtlMs;
     const resolvedTtlMs =
       supplied !== undefined && supplied > 0 && supplied <= DEFAULT_FDV1_FALLBACK_TTL_MS
         ? supplied
         : resolveFallbackTtlMs(undefined, random);
-    recoveryTimer.schedule(resolvedTtlMs);
-    logger?.info(`FDv2 retry scheduled in ${Math.round(resolvedTtlMs / 1000)}s.`);
+    scheduleFdv2RecoveryTtl(resolvedTtlMs);
   }
 
   function applyFdv2Recovery(): void {
@@ -258,11 +265,12 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
 
   // The orchestration loops intentionally use await-in-loop for sequential
   // state machine processing, one result at a time.
-  async function runInitializers(): Promise<void> {
+  async function runInitializers(): Promise<boolean> {
     // Tracks whether any initializer reported a failure (an interruption or a
     // failed shutdown). Used below so the cache-only exhaustion branch does
     // not overwrite that error status with VALID.
     let errorReportedDuringInit = false;
+    let receivedData = false;
 
     while (!closed) {
       let initializer: Initializer | undefined;
@@ -271,7 +279,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         initializer = sourceManager.getNextInitializer();
       } catch (error) {
         logger?.error(
-          `Error running initializer '${sourceManager.currentName ?? previousName ?? 'unknown'}': ${error}`,
+          `Error running initializer '${sourceManager.currentName ?? previousName ?? 'unknown'}': ${errorMessage(error)}`,
         );
         continue;
       }
@@ -287,15 +295,16 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         // eslint-disable-next-line no-await-in-loop
         result = await initializer.run();
       } catch (error) {
-        logger?.error(`Error running initializer '${name}': ${error}`);
+        logger?.error(`Error running initializer '${name}': ${errorMessage(error)}`);
         continue;
       }
       if (closed) {
-        return;
+        return false;
       }
 
       if (result.type === 'changeSet' && result.payload.type !== 'none') {
         logger?.info(`Initializer '${name}' succeeded.`);
+        receivedData = true;
         applyChangeSet(result);
 
         // Data was received. Recorded before the fallback check below so that
@@ -341,14 +350,14 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       }
 
       if (result.type === 'status' && result.state === 'shutdown' && !result.errorInfo) {
-        return;
+        return false;
       }
 
       if (result.type === 'changeSet' && result.payload.type !== 'none' && result.payload.state) {
         // Got basis data with a selector -- initialization is complete.
         logger?.info(`Initialized via '${name}'.`);
         markInitialized();
-        return;
+        return true;
       }
 
       // Otherwise (data with no selector, e.g. cache; or a non-fatal status)
@@ -360,7 +369,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     // start() promise will be rejected by the post-orchestration handler
     // with "closed before initialization completed."
     if (closed) {
-      return;
+      return false;
     }
 
     // All initializers exhausted.
@@ -381,6 +390,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       // reported -- the status will be driven by the synchronizers.
       markInitialized();
     }
+    return receivedData;
   }
 
   async function runSynchronizer(
@@ -487,7 +497,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             (result) => events.put({ type: 'result', result }),
             (error) => {
               const failure = asError(error);
-              logger?.error(`Synchronizer '${name}' read failed: ${failure.message}`);
+              logger?.error(`Synchronizer '${name}' read failed: ${errorMessage(failure)}`);
               events.put({
                 type: 'result',
                 result: interrupted(errorInfoFromError(failure), NO_FALLBACK, 'unexpected'),
@@ -540,7 +550,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             applyChangeSet(result);
           } catch (error) {
             const failure = asError(error);
-            logger?.error(`Error running synchronizer '${name}': ${failure.message}`);
+            logger?.error(`Error running synchronizer '${name}': ${errorMessage(failure)}`);
             throw failure;
           }
           if (!initialized) {
@@ -663,7 +673,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       } catch (error) {
         const normalizedError = asError(error);
         const name = sourceManager.currentName ?? 'unknown';
-        logger?.error(`Error running synchronizer '${name}': ${normalizedError.message}`);
+        logger?.error(`Error running synchronizer '${name}': ${errorMessage(normalizedError)}`);
         const errorInfo = errorInfoFromError(normalizedError);
         statusManager.reportError(errorInfo.kind, errorInfo.message, errorInfo.statusCode, true);
         const failure = interrupted(errorInfo, { fdv1Fallback: false }, 'unexpected');
@@ -687,7 +697,17 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         ) {
           // Directed recovery with no FDv2 synchronizer reruns initializers.
           // eslint-disable-next-line no-await-in-loop
-          await runInitializers();
+          const recovered = await runInitializers();
+          if (closed) {
+            return;
+          }
+          if (!recovered && !recoveryTimer.promise) {
+            if (sourceManager.hasFDv1Fallback) {
+              logger?.info('Recovery produced no data; re-engaging FDv1 fallback synchronizer.');
+              sourceManager.fdv1Fallback();
+            }
+            scheduleFdv2RecoveryTtl(resolveFallbackTtlMs(undefined, random));
+          }
           continue;
         }
         const earliestUnpark = sourceManager.earliestUnpark();

@@ -51,13 +51,6 @@ export interface DataManager {
   ): Promise<void>;
 
   /**
-   * Rejects a pending identify so the client returns a shed result when a
-   * newer identify supersedes it. This does not establish initialization.
-   * Optional. Only FDv2 data managers implement this.
-   */
-  supersedePendingIdentify?(): void;
-
-  /**
    * Closes the data manager. Any active connections are closed.
    */
   close(): void;

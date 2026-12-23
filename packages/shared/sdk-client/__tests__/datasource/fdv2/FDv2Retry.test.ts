@@ -237,6 +237,97 @@ it('parks a synchronizer when its construction error has a throwing message gett
   ds.close();
 });
 
+it('parks synchronizers with Symbol and stateful error messages', async () => {
+  const payload = makePayload({ state: 'constructed' });
+  const symbolMessage = new Error('unused');
+  Object.defineProperty(symbolMessage, 'message', {
+    get: () => Symbol('hostile'),
+  });
+  const statefulMessage = new Error('unused');
+  let reads = 0;
+  Object.defineProperty(statefulMessage, 'message', {
+    get() {
+      reads += 1;
+      if (reads > 1) {
+        throw new Error('second read escaped');
+      }
+      return 'first read';
+    },
+  });
+  const slots = [
+    createSynchronizerSlot({
+      name: 'symbol',
+      create: () => {
+        throw symbolMessage;
+      },
+    }),
+    createSynchronizerSlot({
+      name: 'stateful',
+      create: () => {
+        throw statefulMessage;
+      },
+    }),
+    createSynchronizerSlot({
+      name: 'working',
+      create: () => makeMockSynchronizer([changeSet(payload, { fdv1Fallback: false })]),
+    }),
+  ];
+  const logger = makeLogger();
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: slots,
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    logger,
+    random: () => 0,
+  });
+
+  const start = ds.start();
+  await jest.advanceTimersByTimeAsync(2000);
+  await expect(start).resolves.toBeUndefined();
+  expect(slots[0].parkCount).toBe(1);
+  expect(slots[1].parkCount).toBe(1);
+  expect(logger.error).toHaveBeenCalledWith("Error running synchronizer 'symbol': Unknown error");
+  expect(logger.error).toHaveBeenCalledWith("Error running synchronizer 'stateful': first read");
+  ds.close();
+});
+
+it('continues to the next initializer when a factory error has a Symbol message', async () => {
+  const payload = makePayload({ state: 'initialized' });
+  const hostile = new Error('unused');
+  Object.defineProperty(hostile, 'message', {
+    get: () => Symbol('hostile'),
+  });
+  const logger = makeLogger();
+  const ds = createFDv2DataSource({
+    initializerFactories: [
+      {
+        name: 'hostile',
+        create: () => {
+          throw hostile;
+        },
+      },
+      {
+        name: 'working',
+        create: () => ({
+          run: () => Promise.resolve(changeSet(payload, { fdv1Fallback: false })),
+          close: jest.fn(),
+        }),
+      },
+    ],
+    synchronizerSlots: [],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    logger,
+  });
+
+  await expect(ds.start()).resolves.toBeUndefined();
+  expect(logger.error).toHaveBeenCalledWith("Error running initializer 'hostile': Unknown error");
+  ds.close();
+});
+
 it('does not let Retry-After shorten a park', async () => {
   const slots = [
     createSynchronizerSlot({

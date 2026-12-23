@@ -9,7 +9,6 @@ import {
   FDv2DataManagerBaseConfig,
   FDv2DataManagerControl,
 } from '../../src/datasource/FDv2DataManagerBase';
-import { IdentifySupersededError } from '../../src/datasource/IdentifySupersededError';
 import { BROWSER_TRANSITION_TABLE } from '../../src/datasource/ModeResolver';
 import { makeRequestor } from '../../src/datasource/Requestor';
 import {
@@ -1205,18 +1204,6 @@ it('uses per-mode fdv1Fallback pollInterval from MODE_TABLE for background mode'
     expect.anything(),
   );
 
-  manager.close();
-});
-
-it('supersedes a pending identify as shed without marking it complete', async () => {
-  autoResolveStart = false;
-  const manager = createFDv2DataManagerBase(makeBaseConfig({ foregroundMode: 'streaming' }));
-  const { resolve, reject } = await identifyManager(manager);
-
-  manager.supersedePendingIdentify?.();
-
-  expect(resolve).not.toHaveBeenCalled();
-  expect(reject).toHaveBeenCalledWith(expect.any(IdentifySupersededError));
   manager.close();
 });
 

@@ -284,6 +284,86 @@ it('reruns initializers at the TTL when only an FDv1 synchronizer slot is config
   ds.close();
 });
 
+it('re-engages FDv1 and schedules another recovery when the recovery rerun fails', async () => {
+  let creations = 0;
+  const initializerFactory = {
+    name: 'polling initializer',
+    create: jest.fn(() => {
+      creations += 1;
+      return makeMockInitializer(
+        creations === 1
+          ? changeSet(makePayload({ state: 'initial' }), {
+              fdv1Fallback: true,
+              fdv1FallbackTtlMs: 1000,
+            })
+          : interrupted(makeErrorInfo(), { fdv1Fallback: false }),
+      );
+    }),
+  };
+  const fdv1Factory = jest.fn(() => makeMockSynchronizer([]));
+  const ds = createFDv2DataSource({
+    initializerFactories: [initializerFactory],
+    synchronizerSlots: [createSynchronizerSlot({ create: fdv1Factory }, { isFDv1Fallback: true })],
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    recoveryTimeoutMs: 1,
+    random: () => 0,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(fdv1Factory).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(1000);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(creations).toBe(2);
+  expect(fdv1Factory).toHaveBeenCalledTimes(2);
+  ds.close();
+});
+
+it('reschedules recovery when an initializer-only recovery rerun fails', async () => {
+  let creations = 0;
+  const initializerFactory = {
+    name: 'polling initializer',
+    create: jest.fn(() => {
+      creations += 1;
+      if (creations === 1) {
+        return makeMockInitializer(
+          changeSet(makePayload({ state: 'initial' }), {
+            fdv1Fallback: true,
+            fdv1FallbackTtlMs: 1000,
+          }),
+        );
+      }
+      if (creations === 2) {
+        return makeMockInitializer(interrupted(makeErrorInfo(), { fdv1Fallback: false }));
+      }
+      return makeMockInitializer(
+        changeSet(makePayload({ state: 'recovered' }), { fdv1Fallback: false }),
+      );
+    }),
+  };
+  const dataCallback = jest.fn();
+  const ds = createFDv2DataSource({
+    initializerFactories: [initializerFactory],
+    synchronizerSlots: [],
+    dataCallback,
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    recoveryTimeoutMs: 1,
+    random: () => 0,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(1000);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(creations).toBe(2);
+  await jest.advanceTimersByTimeAsync(3600000);
+  expect(creations).toBe(3);
+  expect(dataCallback).toHaveBeenCalledWith(makePayload({ state: 'recovered' }));
+  ds.close();
+});
+
 it('replaces the pending recovery TTL when a real FDv1 poll carries a directive', async () => {
   // A repeated directive replaces the original TTL without restarting FDv1.
   // The successful poll result carries the header to the orchestrator.

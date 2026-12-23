@@ -26,7 +26,6 @@ import { createFDv1PollingSynchronizer } from './fdv2/FDv1PollingSynchronizer';
 import { createFDv2DataSource, FDv2DataSource } from './fdv2/FDv2DataSource';
 import { makeFDv2Requestor } from './fdv2/FDv2Requestor';
 import { flagEvalPayloadToItemDescriptors } from './flagEvalMapper';
-import { IdentifySupersededError } from './IdentifySupersededError';
 import { resolveConnectionMode } from './ModeResolver';
 import { makeRequestor } from './Requestor';
 import { SourceFactoryContext, SourceFactoryProvider } from './SourceFactoryProvider';
@@ -544,10 +543,10 @@ export function createFDv2DataManagerBase(
         baseConfig.credential,
       );
 
-      // A newer identify or close clears or replaces this callback before it
-      // can mutate the active data source.
-      if (closed || pendingIdentifyReject !== identifyReject) {
-        logger.debug(`${logTag} Identify aborted: superseded during async setup.`);
+      // Re-check after the await; close() may have run while
+      // namespaceForEnvironment was pending.
+      if (closed) {
+        logger.debug(`${logTag} Identify aborted: closed during async setup.`);
         return;
       }
 
@@ -625,16 +624,6 @@ export function createFDv2DataManagerBase(
         },
         onReconcile,
       });
-    },
-
-    supersedePendingIdentify(): void {
-      if (pendingIdentifyReject) {
-        logger.debug(`${logTag} Identification superseded by a new identify call.`);
-        const reject = pendingIdentifyReject;
-        pendingIdentifyResolve = undefined;
-        pendingIdentifyReject = undefined;
-        reject(new IdentifySupersededError());
-      }
     },
 
     close(): void {

@@ -156,12 +156,12 @@ export interface RetryState {
    * Sets a persistent server-directed base delay for later failures.
    *
    * Later failures compute their backoff from this base instead of the normal
-   * initial delay. The delay still uses the active regime ceiling, jitter, and
-   * the operating cadence floor. A new base restarts the attempt sequence, so
-   * the next failure uses the base itself. The value stays in effect across
-   * resets until it is replaced. Setting the base does not change failure
-   * classification or regime bounds. Non-finite or negative values are ignored;
-   * callers validate and cap accepted values at their point of entry.
+   * initial delay. The delay uses the one-hour server-directed ceiling, jitter,
+   * and the operating cadence floor. A new base does not change the attempt
+   * counter. The value stays in effect across resets until it is replaced.
+   * Setting the base does not change failure classification or regime bounds.
+   * Non-finite or negative values are ignored. Accepted values are capped at
+   * one hour.
    *
    * @returns Whether the value was accepted.
    */

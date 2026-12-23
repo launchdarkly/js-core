@@ -42,12 +42,6 @@ interface PendingTask<TTaskResult> {
 
 export interface Task<TTaskResult, TBeforeResult> {
   /**
-   * Called when the task becomes active. Queued tasks do not receive this
-   * callback until they start.
-   */
-  activate?: () => void;
-
-  /**
    * Method ran before the task is executed or shed.
    */
   before?: () => Promise<TBeforeResult>;
@@ -104,7 +98,6 @@ function makePending<TTaskResult, TBeforeResult = undefined>(
         _logger?.error(duplicateExecutionError);
       }
       executedOrShed = true;
-      task.activate?.();
 
       beforePromise
         .then((beforeResult) => {
