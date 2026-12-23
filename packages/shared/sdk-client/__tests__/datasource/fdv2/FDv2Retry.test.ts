@@ -359,6 +359,136 @@ it('does not let Retry-After shorten a park', async () => {
   ds.close();
 });
 
+it('does not recreate a directed-delayed preferred synchronizer during fallback', async () => {
+  let now = 0;
+  mockMonotonicNow.mockImplementation(() => now);
+  let primaryCreations = 0;
+  let fallbackCreations = 0;
+  const fallbackPayload = makePayload({ state: 'fallback' });
+  const slots = [
+    createSynchronizerSlot({
+      name: 'streaming',
+      create: () => {
+        primaryCreations += 1;
+        return makeMockSynchronizer(
+          primaryCreations === 1
+            ? [interrupted(makeErrorInfo(), { fdv1Fallback: false }, 'normal', false, 900000)]
+            : [changeSet(makePayload({ state: 'primary' }), { fdv1Fallback: false })],
+        );
+      },
+    }),
+    createSynchronizerSlot({
+      name: 'polling',
+      create: () => {
+        fallbackCreations += 1;
+        return makeMockSynchronizer([changeSet(fallbackPayload, { fdv1Fallback: false })]);
+      },
+    }),
+  ];
+  const dataCallback = jest.fn();
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: slots,
+    dataCallback,
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    fallbackTimeoutMs: 1000,
+    recoveryTimeoutMs: 1000,
+    random: () => 0,
+  });
+
+  const start = ds.start();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(slots[0].directedDelayUntil).toBe(900000);
+
+  now = 1000;
+  await jest.advanceTimersByTimeAsync(1000);
+  await expect(start).resolves.toBeUndefined();
+  expect(primaryCreations).toBe(1);
+  expect(fallbackCreations).toBe(1);
+  expect(dataCallback).toHaveBeenCalledWith(fallbackPayload);
+
+  now = 899999;
+  await jest.advanceTimersByTimeAsync(898999);
+  expect(primaryCreations).toBe(1);
+
+  now = 900000;
+  await jest.advanceTimersByTimeAsync(1);
+  expect(primaryCreations).toBe(2);
+  expect(slots[0].directedDelayUntil).toBeUndefined();
+  ds.close();
+});
+
+it('clears a directed delay after a valid result', async () => {
+  const now = 0;
+  mockMonotonicNow.mockImplementation(() => now);
+  let resolveValid: ((result: FDv2SourceResult) => void) | undefined;
+  const sync = {
+    next: jest
+      .fn()
+      .mockResolvedValueOnce(
+        interrupted(makeErrorInfo(), { fdv1Fallback: false }, 'normal', false, 900000),
+      )
+      .mockReturnValueOnce(
+        new Promise<FDv2SourceResult>((resolve) => {
+          resolveValid = resolve;
+        }),
+      ),
+    close() {
+      resolveValid?.(shutdown());
+    },
+  };
+  const slots = [createSynchronizerSlot({ name: 'streaming', create: () => sync })];
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: slots,
+    dataCallback: jest.fn(),
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    random: () => 0,
+  });
+
+  const start = ds.start();
+  start.catch(() => {});
+  await jest.advanceTimersByTimeAsync(0);
+  expect(slots[0].directedDelayUntil).toBe(900000);
+
+  resolveValid?.(changeSet(makePayload({ state: 'valid' }), { fdv1Fallback: false }));
+  await jest.advanceTimersByTimeAsync(0);
+  expect(slots[0].directedDelayUntil).toBeUndefined();
+  ds.close();
+});
+
+it('selects a source when its backoff expires between selection and the deadline check', async () => {
+  let nowCalls = 0;
+  mockMonotonicNow.mockImplementation(() => {
+    nowCalls += 1;
+    return nowCalls <= 2 ? 299999 : 300000;
+  });
+  const payload = makePayload({ state: 'recovered' });
+  const factory = jest.fn(() =>
+    makeMockSynchronizer([changeSet(payload, { fdv1Fallback: false })]),
+  );
+  const slot = createSynchronizerSlot({ name: 'only', create: factory });
+  slot.parkedUntil = 300000;
+  const dataCallback = jest.fn();
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [slot],
+    dataCallback,
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    random: () => 0,
+  });
+
+  const start = ds.start();
+  await jest.advanceTimersByTimeAsync(0);
+  await expect(start).resolves.toBeUndefined();
+  expect(factory).toHaveBeenCalledTimes(1);
+  expect(dataCallback).toHaveBeenCalledWith(payload);
+  ds.close();
+});
+
 it('does not restart the fallback deadline on duplicate interruptions', async () => {
   let secondResult: ((result: FDv2SourceResult) => void) | undefined;
   let pending: ((result: FDv2SourceResult) => void) | undefined;

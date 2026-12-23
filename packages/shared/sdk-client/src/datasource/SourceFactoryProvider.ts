@@ -163,7 +163,7 @@ function resolvePollingRequestor(
   );
 }
 
-function streamingInitialDelayMs(
+function streamingInitialReconnectDelayMs(
   entry: { initialReconnectDelay?: number },
   ctx: SourceFactoryContext,
 ): number {
@@ -194,7 +194,7 @@ function buildStreamingBase(
     parameters: ctx.queryParams,
     selectorGetter: sg,
     headers: ctx.baseHeaders,
-    initialRetryDelayMillis: streamingInitialDelayMs(entry, ctx),
+    initialRetryDelayMillis: streamingInitialReconnectDelayMs(entry, ctx),
     logger: ctx.logger,
     pingHandler: createPingHandler(requestor, sg, ctx.logger),
     ...(streamPost ? { method: 'POST' as const, body: ctx.plainContextString } : {}),
@@ -215,14 +215,14 @@ export function createDefaultSourceFactoryProvider(): SourceFactoryProvider {
         case 'polling': {
           const requestor = resolvePollingRequestor(ctx, entry.endpoints);
           return {
-            name: 'FDv2 Polling Initializer',
+            name: 'PollingDataSourceV2',
             create: (sg) => createPollingInitializer(requestor, ctx.logger, sg),
           };
         }
 
         case 'streaming':
           return {
-            name: 'FDv2 Streaming Initializer',
+            name: 'StreamingDataSourceV2',
             create: (sg) => createStreamingInitializer(buildStreamingBase(entry, ctx, sg)),
           };
 
@@ -249,7 +249,7 @@ export function createDefaultSourceFactoryProvider(): SourceFactoryProvider {
           const intervalMs = (entry.pollInterval ?? ctx.polling.intervalSeconds) * 1000;
           const requestor = resolvePollingRequestor(ctx, entry.endpoints);
           return internal.createSynchronizerSlot({
-            name: 'FDv2 Polling',
+            name: 'PollingDataSourceV2',
             create: (sg) => createPollingSynchronizer(requestor, ctx.logger, sg, intervalMs),
             operatingCadenceMs: intervalMs,
           });
@@ -257,9 +257,9 @@ export function createDefaultSourceFactoryProvider(): SourceFactoryProvider {
 
         case 'streaming':
           return internal.createSynchronizerSlot({
-            name: 'FDv2 Streaming',
+            name: 'StreamingDataSourceV2',
             create: (sg) => createStreamingSynchronizer(buildStreamingBase(entry, ctx, sg)),
-            normalInitialDelayMs: streamingInitialDelayMs(entry, ctx),
+            initialReconnectDelayMs: streamingInitialReconnectDelayMs(entry, ctx),
           });
 
         default:

@@ -425,6 +425,147 @@ it('does not treat a cache hit as a successful recovery when the network fails',
   ds.close();
 });
 
+it('treats a network none confirmation as successful recovery with a retained basis', async () => {
+  let creations = 0;
+  const nonePayload = makePayload({ type: 'none' });
+  const initializerFactory = {
+    name: 'polling initializer',
+    create: jest.fn(() => {
+      creations += 1;
+      if (creations === 1) {
+        return makeMockInitializer(
+          changeSet(makePayload({ state: 'initial' }), {
+            fdv1Fallback: true,
+            fdv1FallbackTtlMs: 1000,
+          }),
+        );
+      }
+      return makeMockInitializer(changeSet(nonePayload, { fdv1Fallback: false }));
+    }),
+  };
+  const dataCallback = jest.fn();
+  const statusManager = makeStatusManager();
+  const ds = createFDv2DataSource({
+    initializerFactories: [initializerFactory],
+    synchronizerSlots: [],
+    dataCallback,
+    statusManager,
+    selectorGetter: () => 'retained',
+    recoveryTimeoutMs: 1,
+    random: () => 0,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(1000);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(creations).toBe(2);
+  expect(dataCallback).toHaveBeenLastCalledWith(nonePayload);
+  expect(statusManager.requestStateUpdate).toHaveBeenLastCalledWith('VALID');
+
+  await jest.advanceTimersByTimeAsync(3600000);
+  expect(creations).toBe(2);
+  ds.close();
+});
+
+it('does not treat a cache miss as a recovery confirmation', async () => {
+  let cacheCreations = 0;
+  const cacheInitializer = makeCacheInitFactory({
+    run: () => {
+      cacheCreations += 1;
+      return Promise.resolve(changeSet(makePayload({ type: 'none' }), { fdv1Fallback: false }));
+    },
+    close: jest.fn(),
+  });
+  let networkCreations = 0;
+  const networkFactory = {
+    name: 'polling initializer',
+    create: jest.fn(() => {
+      networkCreations += 1;
+      if (networkCreations === 1) {
+        return {
+          run: () =>
+            Promise.resolve(
+              changeSet(makePayload({ state: 'initial' }), {
+                fdv1Fallback: true,
+                fdv1FallbackTtlMs: 1000,
+              }),
+            ),
+          close: jest.fn(),
+        };
+      }
+      return {
+        run: () =>
+          Promise.resolve(changeSet(makePayload({ type: 'none' }), { fdv1Fallback: false })),
+        close: jest.fn(),
+      };
+    }),
+  };
+  const dataCallback = jest.fn();
+  const ds = createFDv2DataSource({
+    initializerFactories: [cacheInitializer, networkFactory],
+    synchronizerSlots: [],
+    dataCallback,
+    statusManager: makeStatusManager(),
+    selectorGetter: () => 'retained',
+    recoveryTimeoutMs: 1,
+    random: () => 0,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(1000);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(cacheCreations).toBe(2);
+  expect(networkCreations).toBe(2);
+  expect(dataCallback).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'none' }));
+  ds.close();
+});
+
+it('does not treat a none response without a retained basis as recovery confirmation', async () => {
+  let creations = 0;
+  const initializerFactory = {
+    name: 'polling initializer',
+    create: jest.fn(() => {
+      creations += 1;
+      if (creations === 1) {
+        return makeMockInitializer(
+          changeSet(makePayload({ state: 'initial' }), {
+            fdv1Fallback: true,
+            fdv1FallbackTtlMs: 1000,
+          }),
+        );
+      }
+      if (creations === 2) {
+        return makeMockInitializer(
+          changeSet(makePayload({ type: 'none' }), { fdv1Fallback: false }),
+        );
+      }
+      return makeMockInitializer(
+        changeSet(makePayload({ state: 'recovered' }), { fdv1Fallback: false }),
+      );
+    }),
+  };
+  const dataCallback = jest.fn();
+  const ds = createFDv2DataSource({
+    initializerFactories: [initializerFactory],
+    synchronizerSlots: [],
+    dataCallback,
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    recoveryTimeoutMs: 1,
+    random: () => 0,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(1000);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(creations).toBe(2);
+
+  await jest.advanceTimersByTimeAsync(3600000);
+  expect(creations).toBe(3);
+  expect(dataCallback).toHaveBeenLastCalledWith(makePayload({ state: 'recovered' }));
+  ds.close();
+});
+
 it('replaces the pending recovery TTL when a real FDv1 poll carries a directive', async () => {
   // A repeated directive replaces the original TTL without restarting FDv1.
   // The successful poll result carries the header to the orchestrator.

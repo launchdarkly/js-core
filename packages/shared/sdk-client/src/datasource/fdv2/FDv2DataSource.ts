@@ -281,6 +281,14 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
     let errorReportedDuringInit = false;
     let receivedBasis = false;
     let initializerRunIndex = -1;
+    const isRecoveryConfirmation = (
+      result: FDv2SourceResult,
+    ): result is ChangeSetResult & { payload: { type: 'none' } } =>
+      initialized &&
+      selectorGetter() !== undefined &&
+      result.type === 'changeSet' &&
+      result.payload.type === 'none' &&
+      !initializerFactories[initializerRunIndex]?.isCache;
 
     while (!closed) {
       initializerRunIndex += 1;
@@ -366,6 +374,15 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         return false;
       }
 
+      if (isRecoveryConfirmation(result)) {
+        // A network initializer confirmed the retained basis. Report VALID
+        // without changing flags; the none change set updates freshness.
+        logger?.info(`Recovery confirmed via '${name}'.`);
+        applyChangeSet(result);
+        markInitialized();
+        return true;
+      }
+
       if (result.type === 'changeSet' && result.payload.type !== 'none' && result.payload.state) {
         // Got basis data with a selector -- initialization is complete.
         logger?.info(`Initialized via '${name}'.`);
@@ -434,7 +451,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       clearConditionTimer();
       const conditionDeadline = conditions.nextDeadlineMs(
         dataReceived,
-        sourceManager.eligibleCount,
+        sourceManager.fallbackCandidateCount,
         sourceManager.hasMorePreferredEligible(),
       );
       const unparkDeadline = sourceManager.earliestUnpark();
@@ -484,7 +501,11 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         onSelectPreferred();
         active = false;
       } else if (
-        conditions.shouldFallback(monotonicNow(), dataReceived, sourceManager.eligibleCount)
+        conditions.shouldFallback(
+          monotonicNow(),
+          dataReceived,
+          sourceManager.fallbackCandidateCount,
+        )
       ) {
         logger?.info(`Fallback condition fired, moving from synchronizer '${name}'.`);
         active = false;
@@ -552,6 +573,14 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         // follows it on the same read sequence is classified.
         if (result.retryReset) {
           sourceManager.resetCurrentParkCount();
+        }
+        if (result.type === 'status' && result.serverDirectedDelay !== undefined) {
+          sourceManager.setCurrentDirectedDelay(result.serverDirectedDelay);
+        } else if (
+          result.type === 'changeSet' ||
+          (result.type === 'status' && result.state === 'valid')
+        ) {
+          sourceManager.clearCurrentDirectedDelay();
         }
         conditions.inform(result, monotonicNow());
 
@@ -725,12 +754,15 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         }
         const earliestUnpark = sourceManager.earliestUnpark();
         const recoverySource = recoveryTimer.promise;
+        if (earliestUnpark === undefined && sourceManager.eligibleCount > 0) {
+          // A backoff expired between selection and the deadline check.
+          continue;
+        }
         if (earliestUnpark === undefined && recoverySource === undefined) {
           if (!initialized) {
-            if (terminalInitializerError) {
-              // No source remains to recover, so a failed initializer shutdown is
-              // terminal.
-              reportStatusError(terminalInitializerError, false);
+            if (failedInitializerShutdown) {
+              // No source remains to recover.
+              reportStatusError(failedInitializerShutdown, false);
             }
             initReject?.(new Error('All data sources exhausted without receiving data.'));
             initResolve = undefined;
