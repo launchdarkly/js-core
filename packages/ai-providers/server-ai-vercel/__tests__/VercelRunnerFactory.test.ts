@@ -38,7 +38,6 @@ describe('VercelRunnerFactory', () => {
       });
 
       expect(params).toEqual({
-        maxTokens: 100,
         maxOutputTokens: 200,
         temperature: 0.7,
         topP: 0.9,
@@ -47,6 +46,12 @@ describe('VercelRunnerFactory', () => {
         frequencyPenalty: 0.2,
         stopSequences: ['x', 'y'],
         seed: 42,
+      });
+    });
+
+    it('maps max_tokens to maxOutputTokens', () => {
+      expect(VercelRunnerFactory.mapParameters({ max_tokens: 100 })).toEqual({
+        maxOutputTokens: 100,
       });
     });
 
