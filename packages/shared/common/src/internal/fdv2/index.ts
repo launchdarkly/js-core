@@ -43,15 +43,14 @@ import type {
   StatusResult,
 } from './FDv2SourceResult';
 import type { Initializer, InitializerFactory } from './Initializer';
-import { PayloadProcessor } from './payloadProcessor';
-import type { PayloadEventResult } from './payloadProcessor';
-import { PayloadStreamReader } from './payloadStreamReader';
+import { createPayloadProcessor } from './payloadProcessor';
+import type { PayloadEventResult, PayloadProcessor } from './payloadProcessor';
+import { createPayloadStreamReader } from './payloadStreamReader';
 import type { FDv2Event, FDv2EventsCollection } from './proto';
 import { createProtocolHandler } from './protocolHandler';
 import type {
   ObjProcessors,
   Payload,
-  PayloadListener,
   PayloadType,
   ProtocolAction,
   ProtocolErrorKind,
@@ -78,6 +77,8 @@ export {
   createCancelableDelay,
   createConditionTracker,
   createFDv2RecoveryTimer,
+  createPayloadProcessor,
+  createPayloadStreamReader,
   createProtocolHandler,
   createSourceManager,
   createSynchronizerSlot,
@@ -99,8 +100,6 @@ export {
   PARK_INITIAL_DELAY_MS,
   PARK_MAX_DELAY_MS,
   parkDelayMs,
-  PayloadProcessor,
-  PayloadStreamReader,
   readFallbackDirective,
   readGoodbyeFallbackDirective,
   RECOVERY_TIMEOUT_MS,
@@ -130,7 +129,7 @@ export type {
   ObjProcessors,
   Payload,
   PayloadEventResult,
-  PayloadListener,
+  PayloadProcessor,
   PayloadType,
   ProtocolAction,
   ProtocolErrorKind,

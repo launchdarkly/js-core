@@ -3,7 +3,6 @@ import { internal, LDFlagDeliveryFallbackError } from '@launchdarkly/js-sdk-comm
 import { DataSourceErrorKind, LDPollingError, subsystem } from '../../src';
 import { createFDv2DataSource } from '../../src/data_sources/fdv2/FDv2DataSource';
 import { GoodbyeSignal } from '../../src/data_sources/fdv2/LegacySourceAdapter';
-import { createPayloadDeliveryController } from '../../src/data_sources/PayloadDeliveryController';
 import PollingProcessorFDv2 from '../../src/data_sources/PollingProcessorFDv2';
 import Requestor from '../../src/data_sources/Requestor';
 import Configuration from '../../src/options/Configuration';
@@ -487,10 +486,10 @@ describe('given a polling processor', () => {
     }
   });
 
-  it('records one failure when the status callback throws on a server error event', () => {
+  it('records one failure and propagates the exception when the status callback throws on a server error event', () => {
     jest.useFakeTimers();
     try {
-      jest.spyOn(Math, 'random').mockReturnValue(0);
+      const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0);
       const events = {
         events: [{ event: 'error', data: { id: 'first', reason: 'over rate limit' } }],
       };
@@ -513,8 +512,15 @@ describe('given a polling processor', () => {
         }
       });
 
-      processor.start(jest.fn(), statusCallback);
+      let thrown: unknown;
+      try {
+        processor.start(jest.fn(), statusCallback);
+      } catch (err) {
+        thrown = err;
+      }
+      randomSpy.mockRestore();
 
+      expect((thrown as Error).message).toBe('consumer failed');
       // eslint-disable-next-line no-underscore-dangle
       expect((processor as any)._retryState.nextDelay).toBe(600000);
       processor.stop();
@@ -1718,6 +1724,57 @@ describe('given a polling processor', () => {
       subsystem.DataSourceState.Interrupted,
       expect.any(GoodbyeSignal),
     );
+  });
+
+  it('invalidates the cached response when an error status callback throws', () => {
+    const events = {
+      events: [{ event: 'error', data: { id: 'first', reason: 'over rate limit' } }],
+    };
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, JSON.stringify(events), headers));
+    requestor.invalidateETagCache.mockClear();
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+    );
+    const statusCallback = jest.fn((status: any) => {
+      if (status === subsystem.DataSourceState.Interrupted) {
+        throw new Error('consumer failed');
+      }
+    });
+
+    expect(() => processor.start(jest.fn(), statusCallback)).toThrow('consumer failed');
+    expect(requestor.invalidateETagCache).toHaveBeenCalledTimes(1);
+    processor.stop();
+  });
+
+  it('invalidates the cached response when a rejected basis-less data callback throws', () => {
+    const partialBody = JSON.stringify({
+      events: [
+        {
+          event: 'server-intent',
+          data: { payloads: [{ intentCode: 'xfer-changes', id: 'mockId' }] },
+        },
+        {
+          event: 'payload-transferred',
+          data: { state: 'delta-state', version: 1 },
+        },
+      ],
+    });
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, partialBody, headers));
+    requestor.invalidateETagCache.mockClear();
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+    );
+    const dataCallback = jest.fn(() => {
+      throw new Error('consumer failed');
+    });
+
+    expect(() => processor.start(dataCallback, jest.fn())).toThrow('consumer failed');
+    expect(requestor.invalidateETagCache).toHaveBeenCalledTimes(1);
+    processor.stop();
   });
 
   it('does not replay a payload when the valid status callback throws', () => {
@@ -3239,48 +3296,5 @@ describe('given a polling synchronizer in the FDv2 data source with recovery', (
     } finally {
       jest.useRealTimers();
     }
-  });
-});
-
-describe('given a response deferral controller', () => {
-  it('drains buffered payloads before an ordinary goodbye', () => {
-    const controller = createPayloadDeliveryController();
-    const delivered: Array<[boolean, any]> = [];
-    controller.addPayload({ basis: true, data: { id: 1 }, missingBasis: false });
-    controller.deferGoodbye('shutdown', { fdv1Fallback: false }, false);
-    controller.deliver(controller.payloads, (basis, data) => delivered.push([basis, data]));
-
-    expect(delivered).toEqual([[true, { id: 1 }]]);
-    expect(controller.deferredOrdinaryGoodbye?.reason).toBe('shutdown');
-    expect(controller.deferredGoodbye).toBeUndefined();
-    expect(controller.deliveryStarted()).toBe(true);
-  });
-
-  it('keeps a fallback goodbye separate from an ordinary goodbye', () => {
-    const controller = createPayloadDeliveryController();
-    controller.deferGoodbye('migrate', { fdv1Fallback: true, fdv1FallbackTtlMs: 1000 }, true);
-
-    expect(controller.deferredGoodbye?.reason).toBe('migrate');
-    expect(controller.deferredOrdinaryGoodbye).toBeUndefined();
-    expect(controller.payloadFailed).toBe(true);
-  });
-
-  it('reports delivery started when a consumer callback throws', () => {
-    const controller = createPayloadDeliveryController();
-    controller.addPayload({ basis: true, data: { id: 1 }, missingBasis: false });
-
-    expect(() =>
-      controller.deliver(controller.payloads, () => {
-        throw new Error('consumer failed');
-      }),
-    ).toThrow('consumer failed');
-    expect(controller.deliveryStarted()).toBe(true);
-  });
-
-  it('does not start delivery for an empty payload list', () => {
-    const controller = createPayloadDeliveryController();
-    controller.deliver(controller.payloads, jest.fn());
-
-    expect(controller.deliveryStarted()).toBe(false);
   });
 });

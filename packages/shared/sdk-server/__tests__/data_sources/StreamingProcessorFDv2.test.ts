@@ -1726,6 +1726,38 @@ describe('given a stream processor with mock event source', () => {
     expect(streamA.close).toHaveBeenCalled();
   });
 
+  it('propagates a throwing data callback instead of reporting malformed data', async () => {
+    streamingProcessor.close();
+    streamingProcessor = new StreamingProcessorFDv2(
+      {
+        basicConfiguration: getBasicConfiguration(logger),
+        platform: basicPlatform,
+      },
+      '/all',
+      [],
+      { authorization: 'my-sdk-key' },
+      diagnosticsManager,
+    );
+    (basicPlatform.requests.createEventSource as jest.Mock).mockClear();
+    const statusCallback = jest.fn();
+    const dataCallback = jest.fn(() => {
+      throw new Error('consumer failed');
+    });
+    streamingProcessor.start(dataCallback, statusCallback);
+    const streamA = mockEventSource;
+    streamA.onopen({ headers: { ...openHeaders } });
+    streamA.addEventListener.mock.calls[0][1](events['server-intent']);
+    streamA.addEventListener.mock.calls[1][1](events['put-object']);
+
+    await expect(
+      streamA.addEventListener.mock.calls[3][1](events['payload-transferred']),
+    ).rejects.toThrow('consumer failed');
+    expect(statusCallback).not.toHaveBeenCalledWith(
+      subsystem.DataSourceState.Interrupted,
+      expect.anything(),
+    );
+  });
+
   it('does not report a stopped reader closed when a later start uses a different callback', () => {
     streamingProcessor.close();
     streamingProcessor = new StreamingProcessorFDv2(

@@ -6,6 +6,7 @@ import {
   LDFlagDeliveryFallbackError,
   LDLogger,
   LDPollingError,
+  once,
   subsystem as subsystemCommon,
 } from '@launchdarkly/js-sdk-common';
 
@@ -37,7 +38,7 @@ export default class OneShotInitializerFDv2
     statusCallback(subsystemCommon.DataSourceState.Initializing);
 
     this._logger?.debug('Performing initialization request to LaunchDarkly for feature flag data.');
-    this._requestor.requestAllData(
+    const handleResponse = once(
       (
         err,
         body,
@@ -138,118 +139,36 @@ export default class OneShotInitializerFDv2
 
         const initMetadata = internal.initMetadataFromHeaders(headers);
 
+        const payloadProcessor = internal.createPayloadProcessor(
+          {
+            flag: (flag: Flag) => {
+              processFlag(flag);
+              return flag;
+            },
+            segment: (segment: Segment) => {
+              processSegment(segment);
+              return segment;
+            },
+          },
+          this._logger,
+        );
+
+        let outcome: internal.PayloadEventResult = { type: 'none' };
         try {
           const parsed = JSON.parse(body) as internal.FDv2EventsCollection;
           // A result-producing event ends processing. Later events, including
-          // errors, are ignored. An error before any result-producing event
-          // makes the whole fetch a failure and suppresses payload delivery.
-          let hadActionableError = false;
-          const deliveredPayloads: { basis: boolean; data: any }[] = [];
-          const payloadProcessor = new internal.PayloadProcessor(
-            {
-              flag: (flag: Flag) => {
-                processFlag(flag);
-                return flag;
-              },
-              segment: (segment: Segment) => {
-                processSegment(segment);
-                return segment;
-              },
-            },
-            (errorKind: DataSourceErrorKind, message: string) => {
-              hadActionableError = true;
-              // If a per-event error fires while the fallback directive is in flight, route it
-              // through the LDFlagDeliveryFallbackError path so the orchestrator still engages
-              // FDv1. An ordinary LDPollingError reports a plain interruption, so the
-              // orchestrator would move on to the next source and the directive would be lost.
-              if (fallbackToFDv1) {
-                emitFallback();
-                return;
-              }
-              statusCallback(
-                subsystemCommon.DataSourceState.Interrupted,
-                new LDPollingError(errorKind, message, undefined, true, serverDirectedDelay),
-              );
-            },
-            this._logger,
-          );
-
-          payloadProcessor.addServerErrorListener((_id, reason) => {
-            hadActionableError = true;
-            if (fallbackToFDv1) {
-              emitFallback();
-              return;
-            }
-            statusCallback(
-              subsystemCommon.DataSourceState.Interrupted,
-              new LDPollingError(
-                DataSourceErrorKind.Unknown,
-                reason,
-                undefined,
-                true,
-                serverDirectedDelay,
-              ),
-            );
-          });
-
-          // When the fallback directive rides along on a 200 response with a valid payload,
-          // the directive must be delivered atomically with the data callback. The legacy
-          // adapter resolves the initializer on the first data callback, so a separate
-          // status callback emitted afterwards cannot carry the directive. Attach a
-          // fallbackToFDv1 marker to the data object instead. A completed payload is
-          // delivered before a later error; an error before any result-producing
-          // event suppresses delivery.
-          payloadProcessor.addPayloadListener((payload) => {
-            const data: {
-              initMetadata: any;
-              payload: any;
-              fallbackToFDv1?: boolean;
-              fdv1FallbackTtlMs?: number;
-            } = {
-              initMetadata,
-              payload,
-            };
-            if (fallbackToFDv1) {
-              data.fallbackToFDv1 = true;
-              data.fdv1FallbackTtlMs = fallbackDirective.fdv1FallbackTtlMs;
-              this._logger?.warn(`Response header indicates to fallback to FDv1`);
-            }
-            deliveredPayloads.push({ basis: payload.type === 'full' && !!payload.state, data });
-          });
-
+          // errors, are ignored. A goodbye does not terminate a one-shot
+          // initializer. A goodbye-carried directive applies to Synchronizers only.
           for (const event of parsed.events) {
-            const eventResult = payloadProcessor.processEvent(event);
-            // A goodbye does not terminate a one-shot initializer. A goodbye-carried
-            // directive applies to Synchronizers only.
+            outcome = payloadProcessor.processEvent(event);
             if (
-              eventResult.type === 'payload' ||
-              eventResult.type === 'error' ||
-              eventResult.type === 'serverError'
+              outcome.type === 'payload' ||
+              outcome.type === 'error' ||
+              outcome.type === 'serverError'
             ) {
               break;
             }
           }
-
-          if (hadActionableError) {
-            // The error handler already routed the terminal status (an interruption or the
-            // fallback signal); buffered payloads stay suppressed.
-            return;
-          }
-
-          deliveredPayloads.forEach(({ basis, data }) => dataCallback(basis, data));
-
-          if (fallbackToFDv1 && deliveredPayloads.length === 0) {
-            // A zero-payload response has no data callback to carry the directive, so
-            // surface it explicitly.
-            emitFallback();
-            return;
-          }
-
-          statusCallback(subsystemCommon.DataSourceState.Valid);
-
-          // The fallback directive (if any) was already attached to the data callback above,
-          // so the orchestrator engages the FDv1 fallback from that result. Just close out.
-          statusCallback(subsystemCommon.DataSourceState.Closed);
         } catch (parseError: any) {
           // We could not parse this JSON. Report the problem.
           this._logger?.error('Response contained invalid data');
@@ -271,9 +190,71 @@ export default class OneShotInitializerFDv2
               serverDirectedDelay,
             ),
           );
+          return;
         }
+
+        if (outcome.type === 'error' || outcome.type === 'serverError') {
+          // If a per-event error fires while the fallback directive is in flight, route it
+          // through the LDFlagDeliveryFallbackError path so the orchestrator still engages
+          // FDv1. An ordinary LDPollingError reports a plain interruption, so the
+          // orchestrator would move on to the next source and the directive would be lost.
+          if (fallbackToFDv1) {
+            emitFallback();
+            return;
+          }
+          statusCallback(
+            subsystemCommon.DataSourceState.Interrupted,
+            outcome.type === 'error'
+              ? new LDPollingError(
+                  outcome.errorKind,
+                  outcome.message,
+                  undefined,
+                  true,
+                  serverDirectedDelay,
+                )
+              : new LDPollingError(
+                  DataSourceErrorKind.Unknown,
+                  outcome.reason,
+                  undefined,
+                  true,
+                  serverDirectedDelay,
+                ),
+          );
+          return;
+        }
+
+        if (outcome.type === 'payload') {
+          const payload = outcome.payload;
+          const data: {
+            initMetadata: any;
+            payload: any;
+            fallbackToFDv1?: boolean;
+            fdv1FallbackTtlMs?: number;
+          } = {
+            initMetadata,
+            payload,
+          };
+          if (fallbackToFDv1) {
+            data.fallbackToFDv1 = true;
+            data.fdv1FallbackTtlMs = fallbackDirective.fdv1FallbackTtlMs;
+            this._logger?.warn(`Response header indicates to fallback to FDv1`);
+          }
+          dataCallback(payload.type === 'full' && !!payload.state, data);
+        } else if (fallbackToFDv1) {
+          // A zero-payload response has no data callback to carry the directive, so
+          // surface it explicitly.
+          emitFallback();
+          return;
+        }
+
+        statusCallback(subsystemCommon.DataSourceState.Valid);
+
+        // The fallback directive (if any) was already attached to the data callback above,
+        // so the orchestrator engages the FDv1 fallback from that result. Just close out.
+        statusCallback(subsystemCommon.DataSourceState.Closed);
       },
     );
+    this._requestor.requestAllData(handleResponse);
   }
 
   stop() {

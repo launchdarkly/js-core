@@ -1,4 +1,4 @@
-import { PayloadProcessor } from './payloadProcessor';
+import type { PayloadEventResult, PayloadProcessor } from './payloadProcessor';
 import { FDv2Event } from './proto';
 
 interface fdv1Payload {
@@ -40,7 +40,7 @@ export interface FDv1PayloadAdaptor {
    *
    * @param data - The data to process.
    */
-  processFullTransfer: (data: fdv1Payload) => void;
+  processFullTransfer: (data: fdv1Payload) => PayloadEventResult;
 }
 
 export function fdv1PayloadAdaptor(processor: PayloadProcessor): FDv1PayloadAdaptor {
@@ -103,7 +103,7 @@ export function fdv1PayloadAdaptor(processor: PayloadProcessor): FDv1PayloadAdap
         },
       });
 
-      this._processor.processEvents(events);
+      return this._processor.processEvents(events);
     },
   };
 }

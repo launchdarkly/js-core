@@ -42,8 +42,6 @@ export interface Payload {
   updates: Update[];
 }
 
-export type PayloadListener = (payload: Payload) => void;
-
 /**
  * - `inactive`: No server intent has been expressed (initial state).
  * - `changes`: Currently receiving incremental changes.

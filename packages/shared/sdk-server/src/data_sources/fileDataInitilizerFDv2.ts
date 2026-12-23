@@ -109,7 +109,7 @@ export default class FileDataInitializerFDv2
     statusCallback(subsystemCommon.DataSourceState.Initializing);
     const initMetadata = internal.initMetadataFromHeaders(undefined);
 
-    const payloadProcessor = new internal.PayloadProcessor(
+    const payloadProcessor = internal.createPayloadProcessor(
       {
         flag: (flag: Flag) => {
           processFlag(flag);
@@ -120,29 +120,33 @@ export default class FileDataInitializerFDv2
           return segment;
         },
       },
-      (errorKind: DataSourceErrorKind, message: string) => {
-        statusCallback(
-          subsystemCommon.DataSourceState.Interrupted,
-          new LDPollingError(errorKind, message),
-        );
-      },
       this._logger,
     );
 
     const adaptor = internal.FDv1PayloadAdaptor(payloadProcessor);
 
     const apply = (result: ReloadResult) => {
-      payloadProcessor.addPayloadListener((payload) => {
-        // NOTE: file data initializer will never have a valid basis, so we always pass false
-        dataCallback(false, { initMetadata, payload });
-      });
-
       statusCallback(subsystemCommon.DataSourceState.Valid);
 
-      adaptor.processFullTransfer({
+      const outcome = adaptor.processFullTransfer({
         segments: byKey(result.segments),
         flags: byKey(result.flags),
       });
+
+      if (outcome.type === 'payload') {
+        // NOTE: file data initializer will never have a valid basis, so we always pass false
+        dataCallback(false, { initMetadata, payload: outcome.payload });
+      } else if (outcome.type === 'error') {
+        statusCallback(
+          subsystemCommon.DataSourceState.Interrupted,
+          new LDPollingError(outcome.errorKind, outcome.message),
+        );
+      } else if (outcome.type === 'serverError') {
+        statusCallback(
+          subsystemCommon.DataSourceState.Interrupted,
+          new LDPollingError(DataSourceErrorKind.Unknown, outcome.reason),
+        );
+      }
 
       statusCallback(subsystemCommon.DataSourceState.Closed);
     };

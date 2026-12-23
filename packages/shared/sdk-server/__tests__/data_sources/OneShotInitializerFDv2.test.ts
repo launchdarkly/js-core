@@ -551,4 +551,48 @@ describe('given a one shot initializer', () => {
     expect(result).toMatchObject({ fdv1Fallback: true, fdv1FallbackTtlMs: 60000 });
     initializer.close();
   });
+  it('propagates a throwing data callback instead of reporting malformed data', () => {
+    const statusCb = jest.fn();
+    const dataCb = jest.fn(() => {
+      throw new Error('consumer failed');
+    });
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, jsonData, undefined, true));
+
+    expect(() => initializer.start(dataCb, statusCb)).toThrow('consumer failed');
+    statusCb.mock.calls.forEach((call: any[]) => {
+      expect(call[0]).not.toBe(subsystem.DataSourceState.Closed);
+    });
+  });
+
+  it('propagates a throwing valid status callback', () => {
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, jsonData));
+    const statusCb = jest.fn((state: any) => {
+      if (state === subsystem.DataSourceState.Valid) {
+        throw new Error('status failed');
+      }
+    });
+
+    expect(() => initializer.start(jest.fn(), statusCb)).toThrow('status failed');
+  });
+
+  it('ignores a second requestor callback after a consumer callback throws', () => {
+    const statusCb = jest.fn();
+    const dataCb = jest.fn(() => {
+      throw new Error('consumer failed');
+    });
+    requestor.requestAllData = jest.fn((cb) => {
+      try {
+        cb(undefined, jsonData);
+      } catch {
+        cb(new Error('transport failure'));
+      }
+    });
+
+    expect(() => initializer.start(dataCb, statusCb)).not.toThrow();
+    expect(dataCb).toHaveBeenCalledTimes(1);
+    const closedCalls = statusCb.mock.calls.filter(
+      ([state]) => state === subsystem.DataSourceState.Closed,
+    );
+    expect(closedCalls).toHaveLength(0);
+  });
 });
