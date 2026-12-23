@@ -82,8 +82,8 @@ export default {
       targetingKey: 'user-key',
     });
 
-    // Flushing (not closing) is safe to call per request -- it only sends this
-    // request's queued events and never tears down the shared provider/client.
+    // Flushing sends the client-wide event queue when sendEvents is enabled;
+    // otherwise it is a no-op. It never closes the shared provider/client.
     ctx.waitUntil(provider!.getClient().flush());
 
     return new Response(`flag-key: ${flagValue}`);
