@@ -3,6 +3,7 @@ import { internal, LDFlagDeliveryFallbackError } from '@launchdarkly/js-sdk-comm
 import { DataSourceErrorKind, LDPollingError, subsystem } from '../../src';
 import { createFDv2DataSource } from '../../src/data_sources/fdv2/FDv2DataSource';
 import { GoodbyeSignal } from '../../src/data_sources/fdv2/LegacySourceAdapter';
+import { createPayloadDeliveryController } from '../../src/data_sources/PayloadDeliveryController';
 import PollingProcessorFDv2 from '../../src/data_sources/PollingProcessorFDv2';
 import Requestor from '../../src/data_sources/Requestor';
 import Configuration from '../../src/options/Configuration';
@@ -1695,6 +1696,56 @@ describe('given a polling processor', () => {
     }
   });
 
+  it('does not reuse the ETag of a goodbye response that delivered no payload', async () => {
+    jest.useFakeTimers();
+    try {
+      const body = JSON.stringify({
+        events: [
+          { event: 'goodbye', data: { reason: 'server shutdown' } },
+          ...allFDv2Events.events,
+        ],
+      });
+      const platform = createBasicPlatform();
+      platform.requests.fetch = jest.fn(async () => ({
+        status: 200,
+        headers: new Headers({ etag: 'v2' }),
+        text: async () => body,
+      }));
+      const realRequestor = new Requestor(
+        new Configuration({}),
+        platform.requests,
+        {},
+        '/sdk/poll',
+        new TestLogger(),
+      );
+      const realProcessor = new PollingProcessorFDv2(realRequestor, 30, new TestLogger());
+      realProcessor.start(jest.fn(), jest.fn(), () => 's1');
+      await jest.advanceTimersByTimeAsync(0);
+      expect(platform.requests.fetch).toHaveBeenCalledTimes(1);
+
+      await jest.advanceTimersByTimeAsync(31000);
+      expect(platform.requests.fetch.mock.calls.length).toBeGreaterThanOrEqual(2);
+      const secondOptions = platform.requests.fetch.mock.calls[1][1];
+      expect(secondOptions.headers['if-none-match']).toBeUndefined();
+      realProcessor.stop();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('invalidates the cached response when a fallback goodbye ends a poll', () => {
+    const body = JSON.stringify({
+      events: [
+        { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
+        ...allFDv2Events.events,
+      ],
+    });
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, body, headers, false));
+    processor.start(jest.fn(), jest.fn(), () => 's1');
+
+    expect(requestor.invalidateETagCache).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores an ordinary goodbye after a completed payload and uses the healthy cadence', () => {
     jest.useFakeTimers();
     try {
@@ -2931,6 +2982,7 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
     });
     const requestor = {
       requestAllData: jest.fn((cb) => cb(undefined, goodbyeBody, {})),
+      invalidateETagCache: jest.fn(),
     };
     const fdv1Create = jest.fn();
     const onSourceError = jest.fn();
@@ -3169,5 +3221,57 @@ describe('given a polling synchronizer in the FDv2 data source with recovery', (
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('given a response deferral controller', () => {
+  it('suppresses buffered payloads after an actionable error', () => {
+    const controller = createPayloadDeliveryController();
+    controller.addPayload({ basis: true, data: { id: 1 }, missingBasis: false });
+    controller.markActionableError();
+
+    expect(controller.hadActionableError).toBe(true);
+    expect(controller.deliveryStarted()).toBe(false);
+  });
+
+  it('drains buffered payloads before an ordinary goodbye', () => {
+    const controller = createPayloadDeliveryController();
+    const delivered: Array<[boolean, any]> = [];
+    controller.addPayload({ basis: true, data: { id: 1 }, missingBasis: false });
+    controller.deferGoodbye('shutdown', { fdv1Fallback: false }, false);
+    controller.deliver(controller.payloads, (basis, data) => delivered.push([basis, data]));
+
+    expect(delivered).toEqual([[true, { id: 1 }]]);
+    expect(controller.deferredOrdinaryGoodbye?.reason).toBe('shutdown');
+    expect(controller.deferredGoodbye).toBeUndefined();
+    expect(controller.deliveryStarted()).toBe(true);
+  });
+
+  it('keeps a fallback goodbye separate from an ordinary goodbye', () => {
+    const controller = createPayloadDeliveryController();
+    controller.deferGoodbye('migrate', { fdv1Fallback: true, fdv1FallbackTtlMs: 1000 }, true);
+
+    expect(controller.deferredGoodbye?.reason).toBe('migrate');
+    expect(controller.deferredOrdinaryGoodbye).toBeUndefined();
+    expect(controller.payloadFailed).toBe(true);
+  });
+
+  it('reports delivery started when a consumer callback throws', () => {
+    const controller = createPayloadDeliveryController();
+    controller.addPayload({ basis: true, data: { id: 1 }, missingBasis: false });
+
+    expect(() =>
+      controller.deliver(controller.payloads, () => {
+        throw new Error('consumer failed');
+      }),
+    ).toThrow('consumer failed');
+    expect(controller.deliveryStarted()).toBe(true);
+  });
+
+  it('does not start delivery for an empty payload list', () => {
+    const controller = createPayloadDeliveryController();
+    controller.deliver(controller.payloads, jest.fn());
+
+    expect(controller.deliveryStarted()).toBe(false);
   });
 });

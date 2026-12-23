@@ -28,6 +28,7 @@ import {
   snapshotHttpError,
 } from './fdv2/LegacySourceAdapter';
 import { resolveRequestorResponse } from './fdv2/RequestorResponse';
+import { createPayloadDeliveryController } from './PayloadDeliveryController';
 import Requestor from './Requestor';
 
 export type PollingErrorHandler = (err: LDPollingError) => void;
@@ -323,27 +324,8 @@ export default class PollingProcessorFDv2
         if (body) {
           // A response can both deliver a payload and fail, and each outcome
           // controls a different status report.
-          let hadActionableError = false;
-          let producedPayload = false;
-          let payloadFailed = false;
-          let missingBasis = false;
-          let deferredFallback = false;
-          let deferredGoodbye: { reason: string; fallback: internal.FallbackDirective } | undefined;
-          // A goodbye without a directive still lets the poll continue. Its
-          // buffered payloads are delivered first, and the next poll backs off.
-          let deferredOrdinaryGoodbye:
-            | { reason: string; fallback: internal.FallbackDirective }
-            | undefined;
+          const controller = createPayloadDeliveryController();
           const bufferDirectivePayloads = fallbackToFDv1 && !this._processResponseAsFDv1;
-          const bufferedPayloads: Array<{ basis: boolean; data: any; missingBasis: boolean }> = [];
-          let deliveringPayloads = false;
-          let deliveredPayloads = false;
-          const deliverBufferedPayloads = () => {
-            deliveringPayloads = true;
-            bufferedPayloads.forEach((entry) => dataCallback(entry.basis, entry.data));
-            deliveringPayloads = false;
-            deliveredPayloads = true;
-          };
           try {
             const payloadProcessor = new internal.PayloadProcessor(
               {
@@ -357,16 +339,16 @@ export default class PollingProcessorFDv2
                 },
               },
               (errorKind: DataSourceErrorKind, message: string) => {
-                payloadFailed = true;
+                controller.markPayloadFailed();
                 // A per-event error can fire while the fallback directive is in flight.
                 // Report the directive through the LDFlagDeliveryFallbackError path so the
                 // orchestrator still engages FDv1. An ordinary failure result would let the
                 // orchestrator continue to the next FDv2 source.
                 if (bufferDirectivePayloads) {
-                  deferredFallback = true;
+                  controller.deferFallback();
                   return;
                 }
-                hadActionableError = true;
+                controller.markActionableError();
                 recordPollFailure();
                 statusCallback(
                   subsystemCommon.DataSourceState.Interrupted,
@@ -379,28 +361,26 @@ export default class PollingProcessorFDv2
             // Processing stops at the first result-producing event. Later
             // events are ignored.
             payloadProcessor.addGoodbyeListener((reason, fallback) => {
-              payloadFailed = true;
+              if (bufferDirectivePayloads) {
+                controller.markPayloadFailed();
+                controller.deferFallback();
+                return;
+              }
               // A fallback-carrying goodbye defers its signal so a valid payload
               // in the same response is delivered first.
-              if (bufferDirectivePayloads) {
-                deferredFallback = true;
-                return;
-              }
-              if (fallback.fdv1Fallback && !this._processResponseAsFDv1) {
-                deferredGoodbye = { reason, fallback };
-                return;
-              }
-              // Without a directive, a goodbye is an ordinary interruption.
-              // Deliver any completed payloads first.
-              deferredOrdinaryGoodbye = { reason, fallback };
+              controller.deferGoodbye(
+                reason,
+                fallback,
+                fallback.fdv1Fallback && !this._processResponseAsFDv1,
+              );
             });
             payloadProcessor.addServerErrorListener((_id, reason) => {
-              payloadFailed = true;
+              controller.markPayloadFailed();
               if (bufferDirectivePayloads) {
-                deferredFallback = true;
+                controller.deferFallback();
                 return;
               }
-              hadActionableError = true;
+              controller.markActionableError();
               recordPollFailure();
               statusCallback(
                 subsystemCommon.DataSourceState.Interrupted,
@@ -419,13 +399,12 @@ export default class PollingProcessorFDv2
             // marker to the data object so the orchestrator switches to FDv1 after it applies
             // the payload. Payloads are buffered until the response outcome is known.
             payloadProcessor.addPayloadListener((payload) => {
-              producedPayload = true;
               if (payload.type === 'full') {
                 hasBasis = !!payload.state;
               } else if (!hasBasis) {
                 // A delta or up-to-date response without a basis is rejected by
                 // the orchestrator. Do not count it as a successful poll.
-                missingBasis = true;
+                controller.markMissingBasis();
               }
               const data: {
                 initMetadata: any;
@@ -437,7 +416,7 @@ export default class PollingProcessorFDv2
                 initMetadata,
                 payload,
               };
-              bufferedPayloads.push({
+              controller.addPayload({
                 basis: payload.type === 'full' && !!payload.state,
                 data,
                 missingBasis: payload.type !== 'full' && !hasBasis,
@@ -461,8 +440,9 @@ export default class PollingProcessorFDv2
 
             if (bufferDirectivePayloads) {
               // Deliver every valid payload first, then expose the directive on the last one.
-              const validEntries = bufferedPayloads.filter((entry) => !entry.missingBasis);
-              const valid = producedPayload && !payloadFailed && !missingBasis;
+              const validEntries = controller.payloads.filter((entry) => !entry.missingBasis);
+              const valid =
+                controller.producedPayload && !controller.payloadFailed && !controller.missingBasis;
               validEntries.forEach((entry, index) => {
                 if (index === validEntries.length - 1) {
                   entry.data.fallbackToFDv1 = true;
@@ -472,9 +452,9 @@ export default class PollingProcessorFDv2
                   }
                   this._logger?.warn(`Response header indicates to fallback to FDv1`);
                 }
-                dataCallback(entry.basis, entry.data);
               });
-              if (missingBasis) {
+              controller.deliver(validEntries, (basis, data) => dataCallback(basis, data));
+              if (controller.missingBasis) {
                 // A delta without a basis is a protocol violation. The orchestrator
                 // still needs the fallback directive to leave FDv2.
                 this._invalidateCache();
@@ -490,43 +470,53 @@ export default class PollingProcessorFDv2
                 );
                 return;
               }
-              if (deferredFallback || !producedPayload) {
+              if (controller.fallbackDeferred || !controller.producedPayload) {
                 emitFallback();
               }
               return;
             }
+            const deferredGoodbye = controller.deferredGoodbye;
             if (deferredGoodbye) {
               // A fallback goodbye is the first result. Do not apply payloads
               // that follow it or schedule another poll.
+              if (!controller.deliveryStarted()) {
+                this._invalidateCache();
+              }
               statusCallback(
                 subsystemCommon.DataSourceState.Interrupted,
                 new GoodbyeSignal(deferredGoodbye.reason, deferredGoodbye.fallback),
               );
               return;
             }
-            if (hadActionableError) {
+            if (controller.hadActionableError) {
               // The error handler already routed the interruption; buffered
               // payloads stay suppressed. The body was never applied, so drop
               // the cached response and refetch.
               this._invalidateCache();
-            } else if (deferredOrdinaryGoodbye) {
+            } else if (controller.deferredOrdinaryGoodbye) {
               // Deliver every valid payload, then report the goodbye. The
               // processor polls again with the failure backoff.
-              deliverBufferedPayloads();
+              controller.deliver(controller.payloads, (basis, data) => dataCallback(basis, data));
+              if (!controller.deliveryStarted()) {
+                this._invalidateCache();
+              }
               if (
-                producedPayload &&
+                controller.producedPayload &&
                 !requestSelector &&
                 !this._orchestratorSelectorGetter() &&
-                !missingBasis
+                !controller.missingBasis
               ) {
                 this._acceptedSelectorlessResponse = true;
               }
               recordPollFailure();
               statusCallback(
                 subsystemCommon.DataSourceState.Interrupted,
-                new GoodbyeSignal(deferredOrdinaryGoodbye.reason, deferredOrdinaryGoodbye.fallback),
+                new GoodbyeSignal(
+                  controller.deferredOrdinaryGoodbye.reason,
+                  controller.deferredOrdinaryGoodbye.fallback,
+                ),
               );
-            } else if (bufferedPayloads.length === 0) {
+            } else if (controller.payloads.length === 0) {
               this._invalidateCache();
               recordPollFailure();
               statusCallback(
@@ -537,21 +527,18 @@ export default class PollingProcessorFDv2
                 ),
               );
             } else {
-              deliveringPayloads = true;
-              bufferedPayloads.forEach((entry) => {
+              controller.deliver(controller.payloads, (basis, data) => {
                 if (fallbackToFDv1) {
-                  entry.data.fallbackToFDv1 = true;
-                  entry.data.fdv1FallbackTtlMs = fallbackTtlMs;
+                  data.fallbackToFDv1 = true;
+                  data.fdv1FallbackTtlMs = fallbackTtlMs;
                   if (!this._processResponseAsFDv1) {
-                    entry.data.countAsSuccessfulPoll = true;
+                    data.countAsSuccessfulPoll = true;
                   }
                   this._logger?.warn(`Response header indicates to fallback to FDv1`);
                 }
-                dataCallback(entry.basis, entry.data);
+                dataCallback(basis, data);
               });
-              deliveringPayloads = false;
-              deliveredPayloads = true;
-              if (missingBasis) {
+              if (controller.missingBasis) {
                 this._invalidateCache();
                 recordPollFailure();
                 statusCallback(
@@ -569,7 +556,7 @@ export default class PollingProcessorFDv2
               }
             }
           } catch (parseError) {
-            if (deliveringPayloads || deliveredPayloads) {
+            if (controller.deliveryStarted()) {
               // A callback threw after delivery started. Do not treat it as a
               // parse failure or replay payloads that were already delivered.
               // The once wrapper ignores any re-invocation from the requestor.
