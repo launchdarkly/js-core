@@ -335,7 +335,7 @@ export default class PollingProcessorFDv2
             | { reason: string; fallback: internal.FallbackDirective }
             | undefined;
           const bufferDirectivePayloads = fallbackToFDv1 && !this._processResponseAsFDv1;
-          const bufferedPayloads: Array<{ basis: boolean; data: any }> = [];
+          const bufferedPayloads: Array<{ basis: boolean; data: any; missingBasis: boolean }> = [];
           let deliveringPayloads = false;
           let deliveredPayloads = false;
           const deliverBufferedPayloads = () => {
@@ -440,6 +440,7 @@ export default class PollingProcessorFDv2
               bufferedPayloads.push({
                 basis: payload.type === 'full' && !!payload.state,
                 data,
+                missingBasis: payload.type !== 'full' && !hasBasis,
               });
             });
 
@@ -460,9 +461,10 @@ export default class PollingProcessorFDv2
 
             if (bufferDirectivePayloads) {
               // Deliver every valid payload first, then expose the directive on the last one.
+              const validEntries = bufferedPayloads.filter((entry) => !entry.missingBasis);
               const valid = producedPayload && !payloadFailed && !missingBasis;
-              bufferedPayloads.forEach((entry, index) => {
-                if (index === bufferedPayloads.length - 1) {
+              validEntries.forEach((entry, index) => {
+                if (index === validEntries.length - 1) {
                   entry.data.fallbackToFDv1 = true;
                   entry.data.fdv1FallbackTtlMs = fallbackTtlMs;
                   if (valid) {
@@ -472,6 +474,22 @@ export default class PollingProcessorFDv2
                 }
                 dataCallback(entry.basis, entry.data);
               });
+              if (missingBasis) {
+                // A delta without a basis is a protocol violation. The orchestrator
+                // still needs the fallback directive to leave FDv2.
+                this._invalidateCache();
+                statusCallback(
+                  subsystemCommon.DataSourceState.Interrupted,
+                  new LDFlagDeliveryFallbackError(
+                    DataSourceErrorKind.InvalidData,
+                    'Received a delta or up-to-date response without a basis.',
+                    undefined,
+                    fallbackTtlMs,
+                    serverDirectedDelay,
+                  ),
+                );
+                return;
+              }
               if (deferredFallback || !producedPayload) {
                 emitFallback();
               }
