@@ -74,6 +74,8 @@ await OpenFeature.close();
 
 ## Initialization
 
+`OpenFeature.setProvider` registers the provider without waiting for initialization. Use `OpenFeature.setProviderAndWait` to wait for initialization to complete. If initialization rejects or times out, the OpenFeature SDK puts the provider in `ERROR` status and emits `PROVIDER_ERROR`.
+
 ### Wait with a timeout (recommended)
 
 Use `OpenFeature.setProviderAndWait` to wait until the LaunchDarkly client is ready. The provider's optional third constructor argument, `initTimeoutSeconds`, limits that wait in seconds and defaults to 10. Choose a timeout that fits your application's startup budget:
@@ -105,8 +107,8 @@ Do not wait indefinitely. The [Node.js SDK initialization API](https://launchdar
 
 The provider emits `ConfigurationChanged` when flag data changes.
 
-It does not report the state of the connection to LaunchDarkly, so it never emits `ProviderEvents.Error` or
-`ProviderEvents.Stale`, and its status remains `READY` after a successful start even if the connection is later lost.
+It does not report runtime connection-state changes, so it never emits `ProviderEvents.Error` or
+`ProviderEvents.Stale` for those changes, and its status remains `READY` after a successful start even if the connection is later lost.
 Applications which need to react to connection problems can listen to the events of the
 [LaunchDarkly Node.js SDK](https://github.com/launchdarkly/js-core/tree/main/packages/sdk/server-node) client returned
 by `getClient()`.

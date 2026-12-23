@@ -95,6 +95,8 @@ See the full [getting-started example](https://github.com/launchdarkly/js-core/t
 
 ## Initialization
 
+`OpenFeature.setProvider` registers the provider without waiting for initialization. Use `OpenFeature.setProviderAndWait` to wait for initialization to complete. If initialization rejects or times out, the OpenFeature SDK puts the provider in `ERROR` status and emits `PROVIDER_ERROR`.
+
 ### Wait with a timeout (recommended)
 
 Use `OpenFeature.setProviderAndWait` once per isolate, as shown in [Usage](#usage). The provider's optional fourth constructor argument, `initTimeoutSeconds`, limits that wait in seconds and defaults to 10. For example, to use a five-second timeout in `ensureProviderReady`:
