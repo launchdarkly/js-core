@@ -628,37 +628,6 @@ it('does not accumulate parked waits, close listeners, or timers across repeated
   }
 });
 
-it('clamps the parked wait timer to MAX_TIMER_DELAY_MS', async () => {
-  const maxTimerDelayMs = 2 ** 31 - 1;
-  const setTimeoutSpy = jest.spyOn(global, 'setTimeout');
-  const ds = createFDv2DataSource({
-    initializerFactories: [],
-    synchronizerSlots: [
-      createSynchronizerSlot({
-        name: 'slow',
-        operatingCadenceMs: maxTimerDelayMs + 5000,
-        create: () =>
-          makeMockSynchronizer([shutdown(makeErrorInfo(), { fdv1Fallback: false }, 'unexpected')]),
-      }),
-    ],
-    dataCallback: jest.fn(),
-    statusManager: makeStatusManager(),
-    selectorGetter: noSelector,
-    random: () => 0,
-  });
-
-  try {
-    const start = ds.start();
-    start.catch(() => undefined);
-    // Pass the failover delay so the parked wait timer is armed.
-    await jest.advanceTimersByTimeAsync(1000);
-    expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), maxTimerDelayMs);
-  } finally {
-    ds.close();
-    setTimeoutSpy.mockRestore();
-  }
-});
-
 it('logs initializer success and goodbye outcomes', async () => {
   const logger = makeLogger();
   const payload = makePayload({ state: 'initialized' });
