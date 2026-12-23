@@ -1,6 +1,6 @@
 import { internal } from '@launchdarkly/js-sdk-common';
 
-import { readFallbackTtlMs } from './LegacySourceAdapter';
+import { readFallbackTtlMs } from './SourceHelpers';
 
 export interface RequestorResponse {
   fallbackDirective: internal.FallbackDirective;

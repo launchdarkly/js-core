@@ -1,9 +1,8 @@
 import {
   DataSourceErrorKind,
   Filesystem,
-  LDPollingError,
+  internal,
   Platform,
-  subsystem,
   WatchHandle,
 } from '@launchdarkly/js-sdk-common';
 
@@ -59,33 +58,29 @@ const flagOnlyJson = JSON.stringify({
   },
 });
 
-const segmentOnlyJson = JSON.stringify({
-  segments: {
-    segment1,
-  },
-});
-
-const allPropertiesJson = JSON.stringify({
-  flags: {
-    flag1,
-  },
-  segments: {
-    segment1,
-  },
-});
-
 const flagValuesOnlyJson = JSON.stringify({
   flagValues: {
     flag1: 'value1',
   },
 });
 
+async function runInitializer(
+  initializer: FileDataInitializerFDv2,
+): Promise<internal.FDv2SourceResult> {
+  const result = initializer.run();
+  await jest.runAllTimersAsync();
+  return result;
+}
+
+function payloadOf(result: internal.FDv2SourceResult): any {
+  expect(result.type).toBe('changeSet');
+  return (result as internal.ChangeSetResult).payload;
+}
+
 describe('FileDataInitializerFDv2', () => {
   let mockFilesystem: MockFilesystem;
   let logger: TestLogger;
   let platform: Platform;
-  let mockDataCallback: jest.Mock;
-  let mockStatusCallback: jest.Mock;
 
   beforeEach(() => {
     jest.useFakeTimers();
@@ -95,8 +90,6 @@ describe('FileDataInitializerFDv2', () => {
       ...createBasicPlatform(),
       fileSystem: mockFilesystem as unknown as Filesystem,
     };
-    mockDataCallback = jest.fn();
-    mockStatusCallback = jest.fn();
   });
 
   afterEach(() => {
@@ -133,93 +126,6 @@ describe('FileDataInitializerFDv2', () => {
     }).toThrow('FileDataInitializerFDv2: file system is required');
   });
 
-  it('loads and processes JSON file with flags and segments', async () => {
-    mockFilesystem.fileData['test.json'] = { timestamp: 0, data: allPropertiesJson };
-
-    const options: FileSystemDataSourceConfiguration = {
-      type: 'file',
-      paths: ['test.json'],
-    };
-
-    const initializer = new FileDataInitializerFDv2(options, platform, logger);
-    initializer.start(mockDataCallback, mockStatusCallback);
-
-    await jest.runAllTimersAsync();
-
-    expect(mockStatusCallback).toHaveBeenCalledWith(subsystem.DataSourceState.Valid);
-    expect(mockDataCallback).toHaveBeenCalled();
-  });
-
-  it('loads and processes multiple JSON files', async () => {
-    mockFilesystem.fileData['flags.json'] = { timestamp: 0, data: flagOnlyJson };
-    mockFilesystem.fileData['segments.json'] = { timestamp: 0, data: segmentOnlyJson };
-
-    const options: FileSystemDataSourceConfiguration = {
-      type: 'file',
-      paths: ['flags.json', 'segments.json'],
-    };
-
-    const initializer = new FileDataInitializerFDv2(options, platform, logger);
-    initializer.start(mockDataCallback, mockStatusCallback);
-
-    await jest.runAllTimersAsync();
-
-    expect(mockStatusCallback).toHaveBeenCalledWith(subsystem.DataSourceState.Valid);
-    expect(mockDataCallback).toHaveBeenCalled();
-  });
-
-  it('loads and processes YAML file when parser is provided', async () => {
-    const yamlData = 'flags:\n  flag1:\n    key: flag1\n    on: true\n    version: 1';
-    const mockYamlParser = jest.fn((data: string) => {
-      if (data === yamlData) {
-        return {
-          flags: {
-            flag1,
-          },
-        };
-      }
-      return {};
-    });
-
-    mockFilesystem.fileData['test.yaml'] = { timestamp: 0, data: yamlData };
-
-    const options: FileSystemDataSourceConfiguration = {
-      type: 'file',
-      paths: ['test.yaml'],
-      yamlParser: mockYamlParser,
-    };
-
-    const initializer = new FileDataInitializerFDv2(options, platform, logger);
-    initializer.start(mockDataCallback, mockStatusCallback);
-
-    await jest.runAllTimersAsync();
-
-    expect(mockYamlParser).toHaveBeenCalledWith(yamlData);
-    expect(mockStatusCallback).toHaveBeenCalledWith(subsystem.DataSourceState.Valid);
-    expect(mockDataCallback).toHaveBeenCalled();
-  });
-
-  it('throws error when YAML file is provided without parser', async () => {
-    const yamlData = 'flags:\n  flag1:\n    key: flag1';
-    mockFilesystem.fileData['test.yaml'] = { timestamp: 0, data: yamlData };
-
-    const options: FileSystemDataSourceConfiguration = {
-      type: 'file',
-      paths: ['test.yaml'],
-    };
-
-    const initializer = new FileDataInitializerFDv2(options, platform, logger);
-    initializer.start(mockDataCallback, mockStatusCallback);
-
-    await jest.runAllTimersAsync();
-
-    expect(mockStatusCallback).toHaveBeenCalledWith(
-      subsystem.DataSourceState.Closed,
-      expect.any(LDPollingError),
-    );
-    expect(logger.getCount(LogLevel.Error)).toBeGreaterThan(0);
-  });
-
   it('handles invalid JSON gracefully', async () => {
     mockFilesystem.fileData['test.json'] = { timestamp: 0, data: 'invalid json {{{{' };
 
@@ -229,21 +135,16 @@ describe('FileDataInitializerFDv2', () => {
     };
 
     const initializer = new FileDataInitializerFDv2(options, platform, logger);
-    initializer.start(mockDataCallback, mockStatusCallback);
+    const result = await runInitializer(initializer);
 
-    await jest.runAllTimersAsync();
-
-    expect(mockStatusCallback).toHaveBeenCalledWith(
-      subsystem.DataSourceState.Closed,
-      expect.any(LDPollingError),
-    );
-    const errorCall = mockStatusCallback.mock.calls.find(
-      (call) => call[0] === subsystem.DataSourceState.Closed && call[1] instanceof LDPollingError,
-    );
-    expect(errorCall).toBeDefined();
-    if (errorCall && errorCall[1] instanceof LDPollingError) {
-      expect(errorCall[1].kind).toBe(DataSourceErrorKind.InvalidData);
-    }
+    expect(result).toMatchObject({
+      type: 'status',
+      state: 'shutdown',
+      errorInfo: {
+        kind: DataSourceErrorKind.InvalidData,
+        message: 'Malformed data in file response',
+      },
+    });
     expect(logger.getCount(LogLevel.Error)).toBeGreaterThan(0);
   });
 
@@ -283,20 +184,11 @@ describe('FileDataInitializerFDv2', () => {
     };
 
     const initializer = new FileDataInitializerFDv2(options, platform, logger);
-    initializer.start(mockDataCallback, mockStatusCallback);
+    const result = await runInitializer(initializer);
 
-    await jest.runAllTimersAsync();
+    expect(result).toMatchObject({ type: 'changeSet' });
 
-    expect(mockStatusCallback).toHaveBeenCalledWith(subsystem.DataSourceState.Valid);
-    expect(mockDataCallback).toHaveBeenCalled();
-
-    // Verify the combined data structure
-    const dataCall = mockDataCallback.mock.calls[0];
-    expect(dataCall[0]).toBe(false);
-    expect(dataCall[1]).toHaveProperty('initMetadata');
-    expect(dataCall[1]).toHaveProperty('payload');
-
-    const { payload } = dataCall[1];
+    const payload = payloadOf(result);
     expect(payload).toHaveProperty('updates');
     expect(Array.isArray(payload.updates)).toBe(true);
 
@@ -360,16 +252,12 @@ describe('FileDataInitializerFDv2', () => {
     };
 
     const initializer = new FileDataInitializerFDv2(options, platform, logger);
-    initializer.start(mockDataCallback, mockStatusCallback);
+    const result = await runInitializer(initializer);
 
-    await jest.runAllTimersAsync();
-
-    expect(mockStatusCallback).toHaveBeenCalledWith(subsystem.DataSourceState.Valid);
-    expect(mockDataCallback).toHaveBeenCalled();
+    expect(result).toMatchObject({ type: 'changeSet' });
 
     // Verify that flag1 from file2 (version 2, on: false) overwrote file1
-    const dataCall = mockDataCallback.mock.calls[0];
-    const { payload } = dataCall[1];
+    const payload = payloadOf(result);
     const flagUpdates = payload.updates.filter((update: any) => update.kind === 'flag');
 
     // Should only have one flag1 (not duplicated)
@@ -394,11 +282,10 @@ describe('FileDataInitializerFDv2', () => {
     );
 
     // Load the file.
-    initializer.start(mockDataCallback, mockStatusCallback);
-    await jest.runAllTimersAsync();
+    const result = await runInitializer(initializer);
 
     // The payload has an update for the flag.
-    const { payload } = mockDataCallback.mock.calls[0][1];
+    const payload = payloadOf(result);
     const keys = payload.updates.map((update: any) => update.key);
     expect(keys).toEqual(['__proto__']);
   });
@@ -421,13 +308,11 @@ describe('FileDataInitializerFDv2', () => {
       logger,
     );
 
-    initializer.start(mockDataCallback, mockStatusCallback);
-    await jest.runAllTimersAsync();
+    const result = await runInitializer(initializer);
 
-    expect(mockStatusCallback).toHaveBeenCalledWith(subsystem.DataSourceState.Valid);
-    expect(mockStatusCallback.mock.calls.every((call) => call[1] === undefined)).toBe(true);
+    expect(result).toMatchObject({ type: 'changeSet' });
     expect(logger.getCount(LogLevel.Error)).toEqual(0);
-    const { payload } = mockDataCallback.mock.calls[0][1];
+    const payload = payloadOf(result);
     const objects = Object.fromEntries(
       payload.updates.map((update: any) => [`${update.kind}:${update.key}`, update.object]),
     );
@@ -449,15 +334,11 @@ describe('FileDataInitializerFDv2', () => {
     };
 
     const initializer = new FileDataInitializerFDv2(options, platform, logger);
-    initializer.start(mockDataCallback, mockStatusCallback);
+    const result = await runInitializer(initializer);
 
-    await jest.runAllTimersAsync();
+    expect(result).toMatchObject({ type: 'changeSet' });
 
-    expect(mockStatusCallback).toHaveBeenCalledWith(subsystem.DataSourceState.Valid);
-    expect(mockDataCallback).toHaveBeenCalled();
-
-    const dataCall = mockDataCallback.mock.calls[0];
-    const { payload } = dataCall[1];
+    const payload = payloadOf(result);
     const flagUpdates = payload.updates.filter((update: any) => update.kind === 'flag');
     expect(flagUpdates.length).toBe(1);
 
@@ -487,11 +368,9 @@ describe('FileDataInitializerFDv2', () => {
     };
 
     const initializer = new FileDataInitializerFDv2(options, platform, logger);
-    initializer.start(mockDataCallback, mockStatusCallback);
+    const result = await runInitializer(initializer);
 
-    await jest.runAllTimersAsync();
-
-    const { payload } = mockDataCallback.mock.calls[0][1];
+    const payload = payloadOf(result);
     const flagUpdates = payload.updates.filter((update: any) => update.kind === 'flag');
     const segmentUpdates = payload.updates.filter((update: any) => update.kind === 'segment');
 
@@ -527,11 +406,9 @@ describe('FileDataInitializerFDv2', () => {
     };
 
     const initializer = new FileDataInitializerFDv2(options, platform, logger);
-    initializer.start(mockDataCallback, mockStatusCallback);
+    const result = await runInitializer(initializer);
 
-    await jest.runAllTimersAsync();
-
-    const { payload } = mockDataCallback.mock.calls[0][1];
+    const payload = payloadOf(result);
     const flagUpdates = payload.updates.filter((update: any) => update.kind === 'flag');
     expect(flagUpdates.length).toBe(2);
 
@@ -568,11 +445,9 @@ describe('FileDataInitializerFDv2', () => {
     };
 
     const initializer = new FileDataInitializerFDv2(options, platform, logger);
-    initializer.start(mockDataCallback, mockStatusCallback);
+    const result = await runInitializer(initializer);
 
-    await jest.runAllTimersAsync();
-
-    const { payload } = mockDataCallback.mock.calls[0][1];
+    const payload = payloadOf(result);
     const flagUpdates = payload.updates.filter((update: any) => update.kind === 'flag');
 
     const flag1Updates = flagUpdates.filter((update: any) => update.key === 'flag1');

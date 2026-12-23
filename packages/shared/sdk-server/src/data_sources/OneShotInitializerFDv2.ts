@@ -2,41 +2,77 @@ import {
   DataSourceErrorKind,
   httpErrorMessage,
   internal,
+  readErrorServerDirectedDelayMs,
   readServerDirectedDelayMs,
   LDFlagDeliveryFallbackError,
   LDLogger,
   LDPollingError,
   once,
-  subsystem as subsystemCommon,
 } from '@launchdarkly/js-sdk-common';
 
 import { Flag } from '../evaluation/data/Flag';
 import { Segment } from '../evaluation/data/Segment';
 import { processFlag, processSegment } from '../store/serialization';
-import { createLegacyInitializer } from './fdv2/LegacySourceAdapter';
 import { resolveRequestorResponse } from './fdv2/RequestorResponse';
+import { asError, errorFallback, failureClassOf, normalizedFallback } from './fdv2/SourceHelpers';
 import Requestor from './Requestor';
 
+const {
+  changeSet,
+  errorInfoFromError,
+  errorInfoFromInvalidData,
+  interrupted,
+  NO_FALLBACK,
+  shutdown,
+} = internal;
+
 /**
+ * Fetches one FDv2 payload set. It implements the orchestrator initializer
+ * interface directly. `run()` settles once with a change set, an interruption,
+ * or a shutdown result.
+ *
  * @internal
  */
-export default class OneShotInitializerFDv2
-  implements subsystemCommon.DataSource, internal.Initializer
-{
-  private _stopped = false;
-  private _orchestratorInitializer?: internal.Initializer;
+export default class OneShotInitializerFDv2 implements internal.Initializer {
+  private _started = false;
+
+  private _closed = false;
+
+  private _settle?: (result: internal.FDv2SourceResult) => void;
 
   constructor(
     private readonly _requestor: Requestor,
     private readonly _logger?: LDLogger,
   ) {}
 
-  start(
-    dataCallback: (basis: boolean, data: any) => void,
-    statusCallback: (status: subsystemCommon.DataSourceState, err?: any) => void,
-  ) {
-    statusCallback(subsystemCommon.DataSourceState.Initializing);
+  private _settleWith(result: internal.FDv2SourceResult): void {
+    this._settle?.(result);
+  }
 
+  private _shutdownWith(error: Error): void {
+    this._settleWith(
+      shutdown(
+        errorInfoFromError(error),
+        errorFallback(error),
+        failureClassOf(error, true),
+        readErrorServerDirectedDelayMs(error),
+      ),
+    );
+  }
+
+  private _interruptedWith(error: Error): void {
+    this._settleWith(
+      interrupted(
+        errorInfoFromError(error),
+        errorFallback(error),
+        failureClassOf(error),
+        false,
+        readErrorServerDirectedDelayMs(error),
+      ),
+    );
+  }
+
+  private _performRequest(): void {
     this._logger?.debug('Performing initialization request to LaunchDarkly for feature flag data.');
     const handleResponse = once(
       (
@@ -47,7 +83,7 @@ export default class OneShotInitializerFDv2
         fallbackDirectiveOrStatus?: internal.FallbackDirective | number,
         statusArg?: number,
       ) => {
-        if (this._stopped) {
+        if (this._closed) {
           return;
         }
 
@@ -60,8 +96,9 @@ export default class OneShotInitializerFDv2
 
         const serverDirectedDelay = readServerDirectedDelayMs(headers);
 
-        // Helper used to emit the FDv1 fallback signal once any accompanying payload has been
-        // applied. Callers should `return` immediately after invoking it.
+        // Helper used to settle with the FDv1 fallback signal once any
+        // accompanying payload has been applied. Callers must `return`
+        // immediately after invoking it.
         let fallbackEmitted = false;
         const emitFallback = () => {
           if (fallbackEmitted) {
@@ -72,15 +109,14 @@ export default class OneShotInitializerFDv2
             // The requestor already built this error with its HTTP status and
             // fallback TTL. Reuse it so neither is lost or rephrased.
             this._logger?.warn(err.message);
-            statusCallback(subsystemCommon.DataSourceState.Closed, err);
+            this._shutdownWith(err);
             return;
           }
           const message = err
             ? httpErrorMessage(err, 'initializer', 'falling back to FDv1')
             : `Response header indicates to fallback to FDv1`;
           this._logger?.warn(message);
-          statusCallback(
-            subsystemCommon.DataSourceState.Closed,
+          this._shutdownWith(
             new LDFlagDeliveryFallbackError(
               DataSourceErrorKind.ErrorResponse,
               message,
@@ -92,8 +128,9 @@ export default class OneShotInitializerFDv2
         };
 
         if (err) {
-          // An error response can still carry the fallback directive. Emit the directive in
-          // that case so the orchestrator can hand off to the FDv1 fallback synchronizer.
+          // An error response can still carry the fallback directive. Emit the
+          // directive in that case so the orchestrator can hand off to the FDv1
+          // fallback synchronizer.
           if (fallbackToFDv1) {
             emitFallback();
             return;
@@ -102,8 +139,7 @@ export default class OneShotInitializerFDv2
           const status = err.status ?? resolvedStatus;
           const message = httpErrorMessage(err, 'initializer', 'initializer does not retry');
           this._logger?.error(message);
-          statusCallback(
-            subsystemCommon.DataSourceState.Closed,
+          this._shutdownWith(
             new LDPollingError(
               // A failure with no HTTP status is a transport failure, not an
               // error response.
@@ -124,8 +160,7 @@ export default class OneShotInitializerFDv2
             emitFallback();
             return;
           }
-          statusCallback(
-            subsystemCommon.DataSourceState.Closed,
+          this._shutdownWith(
             new LDPollingError(
               DataSourceErrorKind.InvalidData,
               'One shot initializer response missing body.',
@@ -176,12 +211,11 @@ export default class OneShotInitializerFDv2
           if (fallbackToFDv1) {
             // Even when the accompanying body could not be parsed, the directive must still
             // be honored so we don't get stuck retrying FDv2 indefinitely. No payload was
-            // applied here, so the status callback path is safe.
+            // applied here, so the fallback path is safe.
             emitFallback();
             return;
           }
-          statusCallback(
-            subsystemCommon.DataSourceState.Closed,
+          this._shutdownWith(
             new LDPollingError(
               DataSourceErrorKind.InvalidData,
               'Malformed data in polling response',
@@ -202,8 +236,7 @@ export default class OneShotInitializerFDv2
             emitFallback();
             return;
           }
-          statusCallback(
-            subsystemCommon.DataSourceState.Interrupted,
+          this._interruptedWith(
             outcome.type === 'error'
               ? new LDPollingError(
                   outcome.errorKind,
@@ -224,52 +257,65 @@ export default class OneShotInitializerFDv2
         }
 
         if (outcome.type === 'payload') {
-          const payload = outcome.payload;
-          const data: {
-            initMetadata: any;
-            payload: any;
-            fallbackToFDv1?: boolean;
-            fdv1FallbackTtlMs?: number;
-          } = {
-            initMetadata,
-            payload,
-          };
-          if (fallbackToFDv1) {
-            data.fallbackToFDv1 = true;
-            data.fdv1FallbackTtlMs = fallbackDirective.fdv1FallbackTtlMs;
+          const fallback = normalizedFallback(fallbackToFDv1, fallbackDirective.fdv1FallbackTtlMs);
+          if (fallback.fdv1Fallback) {
             this._logger?.warn(`Response header indicates to fallback to FDv1`);
           }
-          dataCallback(payload.type === 'full' && !!payload.state, data);
-        } else if (fallbackToFDv1) {
-          // A zero-payload response has no data callback to carry the directive, so
+          this._settleWith(changeSet(outcome.payload, initMetadata, fallback));
+          return;
+        }
+
+        if (fallbackToFDv1) {
+          // A zero-payload response has no payload to carry the directive, so
           // surface it explicitly.
           emitFallback();
           return;
         }
 
-        statusCallback(subsystemCommon.DataSourceState.Valid);
-
-        // The fallback directive (if any) was already attached to the data callback above,
-        // so the orchestrator engages the FDv1 fallback from that result. Just close out.
-        statusCallback(subsystemCommon.DataSourceState.Closed);
+        this._settleWith(
+          interrupted(
+            errorInfoFromInvalidData('The initializer returned no data.'),
+            NO_FALLBACK,
+            'normal',
+          ),
+        );
       },
     );
     this._requestor.requestAllData(handleResponse);
   }
 
-  stop() {
-    this._stopped = true;
-  }
-
   run(): Promise<internal.FDv2SourceResult> {
-    this._orchestratorInitializer ??= createLegacyInitializer(this, this._logger);
-    return this._orchestratorInitializer.run();
+    if (this._closed) {
+      return Promise.resolve(shutdown());
+    }
+    if (this._started) {
+      return Promise.reject(new Error('An initializer can only run once.'));
+    }
+    this._started = true;
+    return new Promise<internal.FDv2SourceResult>((resolve) => {
+      let settled = false;
+      this._settle = (result) => {
+        if (!settled) {
+          settled = true;
+          resolve(result);
+        }
+      };
+      try {
+        this._performRequest();
+      } catch (err) {
+        // A source that cannot start is an unexpected failure.
+        this._settleWith(shutdown(errorInfoFromError(asError(err)), NO_FALLBACK, 'unexpected'));
+      }
+    });
   }
 
   close(): void {
-    // Always close through the adapter so a close before the first run() is
-    // remembered. A later run() then returns shutdown instead of starting.
-    this._orchestratorInitializer ??= createLegacyInitializer(this, this._logger);
-    this._orchestratorInitializer.close();
+    if (this._closed) {
+      return;
+    }
+    this._closed = true;
+    // Settle a pending run as a graceful shutdown.
+    this._settleWith(shutdown());
+    this._settle = undefined;
   }
 }

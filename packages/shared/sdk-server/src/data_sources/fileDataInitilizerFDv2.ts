@@ -5,14 +5,14 @@ import {
   LDLogger,
   LDPollingError,
   Platform,
-  subsystem as subsystemCommon,
+  readErrorServerDirectedDelayMs,
 } from '@launchdarkly/js-sdk-common';
 
 import { FileSystemDataSourceConfiguration } from '../api';
 import { Flag } from '../evaluation/data/Flag';
 import { Segment } from '../evaluation/data/Segment';
 import { processFlag, processSegment } from '../store/serialization';
-import { createLegacyInitializer } from './fdv2/LegacySourceAdapter';
+import { asError, errorFallback, failureClassOf } from './fdv2/SourceHelpers';
 import {
   FileDataPolicy,
   FileReloader,
@@ -23,6 +23,15 @@ import {
   YamlParser,
 } from './filedata';
 import { makeFlagWithValue } from './FileDataSource';
+
+const {
+  changeSet,
+  errorInfoFromError,
+  errorInfoFromInvalidData,
+  interrupted,
+  NO_FALLBACK,
+  shutdown,
+} = internal;
 
 /**
  * How the FDv2 file data initializer translates its documents into data. This is the one place
@@ -73,15 +82,15 @@ function byKey<T>(items: KeyedItem<T>[]): { [key: string]: T } {
  *
  * @internal
  */
-export default class FileDataInitializerFDv2
-  implements subsystemCommon.DataSource, internal.Initializer
-{
-  private _orchestratorInitializer?: internal.Initializer;
+export default class FileDataInitializerFDv2 implements internal.Initializer {
   private _paths: Array<string>;
   private _logger: LDLogger | undefined;
   private _filesystem: Filesystem;
   private _yamlParser?: (data: string) => any;
   private _reloader?: FileReloader;
+  private _started = false;
+  private _closed = false;
+  private _settle?: (result: internal.FDv2SourceResult) => void;
 
   constructor(options: FileSystemDataSourceConfiguration, platform: Platform, logger?: LDLogger) {
     this._validateInputs(options, platform);
@@ -102,11 +111,34 @@ export default class FileDataInitializerFDv2
     }
   }
 
-  start(
-    dataCallback: (basis: boolean, data: any) => void,
-    statusCallback: (status: subsystemCommon.DataSourceState, err?: any) => void,
-  ) {
-    statusCallback(subsystemCommon.DataSourceState.Initializing);
+  private _settleWith(result: internal.FDv2SourceResult): void {
+    this._settle?.(result);
+  }
+
+  private _shutdownWith(error: Error): void {
+    this._settleWith(
+      shutdown(
+        errorInfoFromError(error),
+        errorFallback(error),
+        failureClassOf(error, true),
+        readErrorServerDirectedDelayMs(error),
+      ),
+    );
+  }
+
+  private _interruptedWith(error: Error): void {
+    this._settleWith(
+      interrupted(
+        errorInfoFromError(error),
+        errorFallback(error),
+        failureClassOf(error),
+        false,
+        readErrorServerDirectedDelayMs(error),
+      ),
+    );
+  }
+
+  private _performLoad(): void {
     const initMetadata = internal.initMetadataFromHeaders(undefined);
 
     const payloadProcessor = internal.createPayloadProcessor(
@@ -126,36 +158,33 @@ export default class FileDataInitializerFDv2
     const adaptor = internal.FDv1PayloadAdaptor(payloadProcessor);
 
     const apply = (result: ReloadResult) => {
-      statusCallback(subsystemCommon.DataSourceState.Valid);
-
       const outcome = adaptor.processFullTransfer({
         segments: byKey(result.segments),
         flags: byKey(result.flags),
       });
 
       if (outcome.type === 'payload') {
-        // NOTE: file data initializer will never have a valid basis, so we always pass false
-        dataCallback(false, { initMetadata, payload: outcome.payload });
+        // File data has no payload selector, so it never establishes a basis.
+        this._settleWith(changeSet(outcome.payload, initMetadata, NO_FALLBACK));
       } else if (outcome.type === 'error') {
-        statusCallback(
-          subsystemCommon.DataSourceState.Interrupted,
-          new LDPollingError(outcome.errorKind, outcome.message),
-        );
+        this._interruptedWith(new LDPollingError(outcome.errorKind, outcome.message));
       } else if (outcome.type === 'serverError') {
-        statusCallback(
-          subsystemCommon.DataSourceState.Interrupted,
-          new LDPollingError(DataSourceErrorKind.Unknown, outcome.reason),
+        this._interruptedWith(new LDPollingError(DataSourceErrorKind.Unknown, outcome.reason));
+      } else {
+        this._settleWith(
+          interrupted(
+            errorInfoFromInvalidData('The initializer returned no data.'),
+            NO_FALLBACK,
+            'normal',
+          ),
         );
       }
-
-      statusCallback(subsystemCommon.DataSourceState.Closed);
     };
 
     const onFailure = (failure: LoadFailure) => {
       if (failure.kind === 'read') {
         this._logger?.error('Error loading files', failure.error);
-        statusCallback(
-          subsystemCommon.DataSourceState.Closed,
+        this._shutdownWith(
           new LDPollingError(
             DataSourceErrorKind.NetworkError,
             `Failed to load files: ${failure.error.message}`,
@@ -164,8 +193,7 @@ export default class FileDataInitializerFDv2
         return;
       }
       this._logger?.error('File contained invalid data', failure.error);
-      statusCallback(
-        subsystemCommon.DataSourceState.Closed,
+      this._shutdownWith(
         new LDPollingError(DataSourceErrorKind.InvalidData, 'Malformed data in file response'),
       );
     };
@@ -185,19 +213,46 @@ export default class FileDataInitializerFDv2
     this._reloader.reloadNow();
   }
 
-  stop() {
-    this._reloader?.close();
-  }
-
   run(): Promise<internal.FDv2SourceResult> {
-    this._orchestratorInitializer ??= createLegacyInitializer(this, this._logger);
-    return this._orchestratorInitializer.run();
+    if (this._closed) {
+      return Promise.resolve(shutdown());
+    }
+    if (this._started) {
+      return Promise.reject(new Error('An initializer can only run once.'));
+    }
+    this._started = true;
+    return new Promise<internal.FDv2SourceResult>((resolve) => {
+      let settled = false;
+      this._settle = (result) => {
+        if (!settled) {
+          settled = true;
+          resolve(result);
+        }
+      };
+      try {
+        this._performLoad();
+      } catch (err) {
+        // A source that cannot start is an unexpected failure.
+        this._settleWith(shutdown(errorInfoFromError(asError(err)), NO_FALLBACK, 'unexpected'));
+      }
+    });
   }
 
   close(): void {
-    // Always close through the adapter so a close before the first run() is
-    // remembered. A later run() then returns shutdown instead of reading.
-    this._orchestratorInitializer ??= createLegacyInitializer(this, this._logger);
-    this._orchestratorInitializer.close();
+    if (this._closed) {
+      return;
+    }
+    this._closed = true;
+    // Settle before closing the reloader so a pending run resolves as a
+    // graceful shutdown.
+    this._settleWith(shutdown());
+    this._settle = undefined;
+    try {
+      this._reloader?.close();
+    } catch {
+      // The pending run is already resolved. A static message keeps a hostile
+      // thrown value from throwing while it is logged.
+      this._logger?.warn('Failed to stop the file data initializer.');
+    }
   }
 }
