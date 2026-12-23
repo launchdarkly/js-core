@@ -1,5 +1,19 @@
 # Changelog
 
+## [10.23.11](https://github.com/launchdarkly/js-core/compare/react-native-client-sdk-v10.23.10...react-native-client-sdk-v10.23.11) (2026-12-23)
+
+
+### Bug Fixes
+
+* prevent client identify from crashing when bootstrap data is null or malformed ([#2175](https://github.com/launchdarkly/js-core/issues/2175)) ([4f3996f](https://github.com/launchdarkly/js-core/commit/4f3996f4514cad1064cea58d39d346410fc39a5a))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-client-sdk-common bumped from 1.36.0 to 1.36.1
+
 ## [10.23.10](https://github.com/launchdarkly/js-core/compare/react-native-client-sdk-v10.23.9...react-native-client-sdk-v10.23.10) (2026-12-17)
 
 
