@@ -8,7 +8,7 @@ import { createBasicPlatform } from './createBasicPlatform';
 import mockResponseJson from './evaluation/mockResponse.json';
 import { goodBootstrapData, goodBootstrapDataWithReasons } from './flag-manager/testBootstrapData';
 import { MockEventSource } from './streaming/LDClientImpl.mocks';
-import { makeTestDataManagerFactory } from './TestDataManager';
+import TestDataManager, { makeTestDataManagerFactory } from './TestDataManager';
 
 const testSdkKey = 'test-sdk-key';
 const context: LDContext = { kind: 'user', key: 'test-user' };
@@ -235,6 +235,59 @@ describe('LDClientImpl.start()', () => {
       );
 
       readFlagsFromBootstrapSpy.mockRestore();
+    });
+
+    it.each([
+      ['null', null],
+      ['false', false],
+      ['zero', 0],
+      ['an empty string', ''],
+      ['a number', 5],
+    ])(
+      'logs an error and starts without bootstrap when the bootstrap data is %s',
+      async (_label, bootstrap) => {
+        const identifySpy = jest.spyOn(TestDataManager.prototype, 'identify');
+
+        const mockPlatform = setupStreamingPlatform();
+        const { ldc, logger } = setupClient(mockPlatform, { initialContext: context });
+
+        const result = await ldc.start({ bootstrap });
+
+        expect(result.status).toBe('complete');
+        expect(logger.error).toHaveBeenCalledWith(
+          'Failed to read bootstrap data.',
+          expect.any(TypeError),
+        );
+        // The malformed payload is not forwarded to the data manager.
+        expect(identifySpy).toHaveBeenCalledTimes(1);
+        expect(identifySpy.mock.calls[0][3]).not.toHaveProperty('bootstrap');
+
+        identifySpy.mockRestore();
+      },
+    );
+
+    it('keeps a malformed nested bootstrap value over the start-options value', async () => {
+      const identifySpy = jest.spyOn(TestDataManager.prototype, 'identify');
+
+      const mockPlatform = setupStreamingPlatform();
+      const { ldc, logger } = setupClient(mockPlatform, { initialContext: context });
+
+      const result = await ldc.start({
+        bootstrap: goodBootstrapData,
+        identifyOptions: { bootstrap: false },
+      });
+
+      expect(result.status).toBe('complete');
+      // The nested malformed value wins over the start-options value. It is
+      // logged and dropped, not replaced by the valid payload.
+      expect(logger.error).toHaveBeenCalledWith(
+        'Failed to read bootstrap data.',
+        expect.any(TypeError),
+      );
+      expect(identifySpy).toHaveBeenCalledTimes(1);
+      expect(identifySpy.mock.calls[0][3]).not.toHaveProperty('bootstrap');
+
+      identifySpy.mockRestore();
     });
   });
 
