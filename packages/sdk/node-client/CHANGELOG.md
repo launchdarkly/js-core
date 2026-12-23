@@ -1,5 +1,20 @@
 # Changelog
 
+## [4.5.1](https://github.com/launchdarkly/js-core/compare/node-client-sdk-v4.5.0...node-client-sdk-v4.5.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* prevent client identify from crashing when bootstrap data is null or malformed ([#2175](https://github.com/launchdarkly/js-core/issues/2175)) ([4f3996f](https://github.com/launchdarkly/js-core/commit/4f3996f4514cad1064cea58d39d346410fc39a5a))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/eventsource bumped from 0.2.8 to 0.2.9
+    * @launchdarkly/js-client-sdk-common bumped from 1.36.0 to 1.36.1
+
 ## [4.5.0](https://github.com/launchdarkly/js-core/compare/node-client-sdk-v4.4.8...node-client-sdk-v4.5.0) (2026-12-17)
 
 

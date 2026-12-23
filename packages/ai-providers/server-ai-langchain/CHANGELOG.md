@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.8.40](https://github.com/launchdarkly/js-core/compare/server-sdk-ai-langchain-v0.8.39...server-sdk-ai-langchain-v0.8.40) (2026-12-23)
+
+
+### Bug Fixes
+
+* include root tools map in LangChain agent runner ([#2313](https://github.com/launchdarkly/js-core/issues/2313)) ([c297826](https://github.com/launchdarkly/js-core/commit/c297826f030caf31508e7cb7f63fbf28bac64e19))
+* report token usage for structured output in the LangChain provider ([#2324](https://github.com/launchdarkly/js-core/issues/2324)) ([0c765aa](https://github.com/launchdarkly/js-core/commit/0c765aaa75e840dead837fdbb596f0c4eae5bc7f))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @launchdarkly/server-sdk-ai bumped from ^2.0.28 to ^2.0.29
+  * peerDependencies
+    * @launchdarkly/server-sdk-ai bumped from ^1.1.1 || ^2.0.0 to ^2.0.29
+
 ## [0.8.39](https://github.com/launchdarkly/js-core/compare/server-sdk-ai-langchain-v0.8.38...server-sdk-ai-langchain-v0.8.39) (2026-12-18)
 
 

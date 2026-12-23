@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.36.1](https://github.com/launchdarkly/js-core/compare/js-client-sdk-common-v1.36.0...js-client-sdk-common-v1.36.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* prevent client identify from crashing when bootstrap data is null or malformed ([#2175](https://github.com/launchdarkly/js-core/issues/2175)) ([4f3996f](https://github.com/launchdarkly/js-core/commit/4f3996f4514cad1064cea58d39d346410fc39a5a))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @launchdarkly/js-sdk-common bumped from 2.34.0 to 2.35.0
+
 ## [1.36.0](https://github.com/launchdarkly/js-core/compare/js-client-sdk-common-v1.35.7...js-client-sdk-common-v1.36.0) (2026-12-17)
 
 
