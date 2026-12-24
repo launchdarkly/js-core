@@ -3,7 +3,6 @@ import Context from './Context';
 import ContextFilter from './ContextFilter';
 import {
   Backoff,
-  CompositeDataSource,
   createAfterConsecutiveSuccesses,
   createAfterHealthyFor,
   createRetryState,
@@ -39,7 +38,6 @@ export {
   AttributeReference,
   Context,
   ContextFilter,
-  CompositeDataSource,
   DataSourceErrorKind,
   Backoff,
   DefaultBackoff,
@@ -70,3 +68,7 @@ export type {
   SourceState,
   StatusResult,
 } from './internal/fdv2/FDv2SourceResult';
+export type { ConditionConfig } from './internal/fdv2/Conditions';
+export type { Initializer, InitializerFactory } from './internal/fdv2/Initializer';
+export type { SourceManager } from './internal/fdv2/SourceManager';
+export type { Synchronizer, SynchronizerFactory } from './internal/fdv2/Synchronizer';

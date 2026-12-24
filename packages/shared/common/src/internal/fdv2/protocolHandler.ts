@@ -1,5 +1,6 @@
 import { LDLogger } from '../../api';
 import { isNullish } from '../../validators';
+import { FallbackDirective, readGoodbyeFallbackDirective } from './fallbackDirective';
 import {
   DeleteObject,
   FDv2Event,
@@ -63,7 +64,7 @@ export type ProtocolAction =
   | { type: 'none' }
   | { type: 'payload'; payload: Payload }
   | { type: 'error'; kind: ProtocolErrorKind; message: string }
-  | { type: 'goodbye'; reason: string }
+  | { type: 'goodbye'; reason: string; fallback: FallbackDirective }
   | { type: 'serverError'; id?: string; reason: string };
 
 const ACTION_NONE: ProtocolAction = { type: 'none' };
@@ -263,7 +264,11 @@ export function createProtocolHandler(
       `Goodbye was received from the LaunchDarkly connection with reason: ${data.reason}.`,
     );
     resetAll();
-    return { type: 'goodbye', reason: data.reason };
+    return {
+      type: 'goodbye',
+      reason: data.reason,
+      fallback: readGoodbyeFallbackDirective(data),
+    };
   }
 
   function processError(data: any): ProtocolAction {

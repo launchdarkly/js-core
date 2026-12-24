@@ -185,6 +185,26 @@ describe('given a requestor', () => {
     expect(requestsMade[2].options.headers?.['if-none-match']).toBe(undefined);
   });
 
+  it('drops an older etag entry when the request URL changes', async () => {
+    const request = (queryParams: { key: string; value: string }[]) =>
+      promisify<{ err: any; body: any }>((cb) => {
+        requestor.requestAllData((err, body) => cb({ err, body }), queryParams);
+      });
+
+    testHeaders = { etag: 'etag-1' };
+    testResponse = 'first response';
+    await request([{ key: 'basis', value: 'basis-1' }]);
+
+    testHeaders = { etag: 'etag-2' };
+    testResponse = 'second response';
+    await request([{ key: 'basis', value: 'basis-2' }]);
+
+    testResponse = 'third response';
+    await request([{ key: 'basis', value: 'basis-1' }]);
+
+    expect(requestsMade[2].options.headers?.['if-none-match']).toBe(undefined);
+  });
+
   it('refetches the full body after the cache is invalidated', async () => {
     const request = () =>
       promisify<{ err: any; body: any }>((cb) => {

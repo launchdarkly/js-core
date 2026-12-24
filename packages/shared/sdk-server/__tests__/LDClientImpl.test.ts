@@ -109,6 +109,63 @@ describe('LDClientImpl', () => {
     expect(callbacks.onError).toBeCalled();
   });
 
+  it('emits error and failed when a data source error occurs after initialization', async () => {
+    client = createClient({
+      updateProcessor: (_context, _store, initSuccess, errorHandler) => ({
+        start: jest.fn(() => {
+          initSuccess();
+          errorHandler?.(new Error('late error'));
+        }),
+        close: jest.fn(),
+        eventSource: {},
+      }),
+    });
+    await client.waitForInitialization({ timeout: 10 });
+
+    expect(callbacks.onReady).toHaveBeenCalled();
+    expect(callbacks.onError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'late error' }),
+    );
+    expect(callbacks.onFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'late error' }),
+    );
+  });
+
+  it('keeps readiness when an error listener completes initialization', async () => {
+    let markReady: (() => void) | undefined;
+    callbacks.onError.mockImplementationOnce(() => markReady?.());
+    client = createClient({
+      updateProcessor: (_context, _store, initSuccess, errorHandler) => {
+        markReady = initSuccess;
+        return {
+          start: jest.fn(() => errorHandler?.(new Error('source failed'))),
+          close: jest.fn(),
+          eventSource: {},
+        };
+      },
+    });
+
+    await expect(client.waitForInitialization({ timeout: 10 })).resolves.toBe(client);
+    expect(client.initialized()).toBe(true);
+    expect(callbacks.onReady).toHaveBeenCalledTimes(1);
+    expect(callbacks.onFailed).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the failure state when error and failed listeners throw', async () => {
+    callbacks.onError.mockImplementationOnce(() => {
+      throw new Error('error listener failed');
+    });
+    callbacks.onFailed.mockImplementationOnce(() => {
+      throw new Error('failed listener failed');
+    });
+    client = createClient({ updateProcessor: getUpdateProcessorFactory(true) });
+    await expect(client.waitForInitialization({ timeout: 10 })).rejects.toThrow('failed');
+
+    expect(client.initialized()).toBeFalsy();
+    expect(callbacks.onError).toBeCalled();
+    expect(callbacks.onFailed).toBeCalled();
+  });
+
   it('initialization promise is rejected even if the failure happens before wait is called', (done) => {
     client = createClient({ updateProcessor: getUpdateProcessorFactory(true) });
 

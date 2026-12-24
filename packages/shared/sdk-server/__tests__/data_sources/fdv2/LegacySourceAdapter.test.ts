@@ -12,6 +12,7 @@ import {
   asStreamingError,
   createLegacyInitializer,
   createLegacySynchronizer,
+  GoodbyeSignal,
   readFallbackTtlMs,
   snapshotHttpError,
 } from '../../../src/data_sources/fdv2/LegacySourceAdapter';
@@ -73,7 +74,7 @@ it('maps a legacy terminal error without losing its fallback marker', async () =
 
   expect(result).toMatchObject({
     type: 'status',
-    state: 'terminal_error',
+    state: 'shutdown',
     fdv1Fallback: true,
     fdv1FallbackTtlMs: 60000,
     failureClass: 'unexpected',
@@ -104,8 +105,8 @@ it('keeps a terminal result available to later reads', async () => {
   });
   const synchronizer = createLegacySynchronizer(source, 'polling');
 
-  await expect(synchronizer.next()).resolves.toMatchObject({ state: 'terminal_error' });
-  await expect(synchronizer.next()).resolves.toMatchObject({ state: 'terminal_error' });
+  await expect(synchronizer.next()).resolves.toMatchObject({ state: 'shutdown' });
+  await expect(synchronizer.next()).resolves.toMatchObject({ state: 'shutdown' });
 });
 
 it('returns shutdown when closed before the first read', async () => {
@@ -129,7 +130,7 @@ it('stops the source only once across repeated closes', async () => {
   expect(source.stop).toHaveBeenCalledTimes(1);
 });
 
-it('maps an initializer terminal error to terminal_error', async () => {
+it('maps an initializer closed error to shutdown with an unexpected failure', async () => {
   const source = legacySource();
   const error = new LDPollingError(DataSourceErrorKind.ErrorResponse, 'rejected', 401, false);
   source.start.mockImplementation((_dataCallback, statusCallback) => {
@@ -139,7 +140,7 @@ it('maps an initializer terminal error to terminal_error', async () => {
 
   const result = await initializer.run();
 
-  expect(result).toMatchObject({ state: 'terminal_error', failureClass: 'unexpected' });
+  expect(result).toMatchObject({ state: 'shutdown', failureClass: 'unexpected' });
 });
 
 it('reports a failed fetch when an initializer closes without data', async () => {
@@ -212,7 +213,7 @@ it('forwards a server-directed delay from a failed initializer', async () => {
   const initializer = createLegacyInitializer(source);
 
   await expect(initializer.run()).resolves.toMatchObject({
-    state: 'terminal_error',
+    state: 'shutdown',
     failureClass: 'normal',
     serverDirectedDelay: 12000,
   });
@@ -265,11 +266,13 @@ it('reports a retry reset after two consecutive successful polling statuses', as
   });
   const synchronizer = createLegacySynchronizer(source, 'polling');
 
-  const pending = synchronizer.next();
+  const first = synchronizer.next();
   statusCallback(subsystem.DataSourceState.Valid);
-  statusCallback(subsystem.DataSourceState.Valid);
+  await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: false });
 
-  await expect(pending).resolves.toMatchObject({ state: 'valid', retryReset: true });
+  const second = synchronizer.next();
+  statusCallback(subsystem.DataSourceState.Valid);
+  await expect(second).resolves.toMatchObject({ state: 'valid', retryReset: true });
   synchronizer.close();
 });
 
@@ -298,7 +301,7 @@ it('resolves a pending read when the source fails to stop', async () => {
   await expect(pending).resolves.toMatchObject({ state: 'shutdown' });
 });
 
-it('reports a terminal error when the source fails to start', async () => {
+it('reports a shutdown with an unexpected failure when the source fails to start', async () => {
   const source = legacySource();
   source.start.mockImplementation(() => {
     throw new Error('start failed');
@@ -306,7 +309,8 @@ it('reports a terminal error when the source fails to start', async () => {
   const synchronizer = createLegacySynchronizer(source, 'polling');
 
   await expect(synchronizer.next()).resolves.toMatchObject({
-    state: 'terminal_error',
+    state: 'shutdown',
+    failureClass: 'unexpected',
     errorInfo: expect.objectContaining({ message: 'start failed' }),
   });
 });
@@ -340,8 +344,11 @@ it('reports a streaming retry reset only once per healthy streak', async () => {
 
     const first = synchronizer.next();
     statusCallback(subsystem.DataSourceState.Valid);
+    await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: false });
+
+    const second = synchronizer.next();
     jest.advanceTimersByTime(60000);
-    await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: true });
+    await expect(second).resolves.toMatchObject({ state: 'valid', retryReset: true });
 
     // A second Valid without an intervening failure must not rearm the timer.
     statusCallback(subsystem.DataSourceState.Valid);
@@ -367,9 +374,11 @@ it('reports a due streaming reset when a reopen arrives before the timer fires',
     });
     const synchronizer = createLegacySynchronizer(source, 'streaming');
 
-    const pending = synchronizer.next();
+    const first = synchronizer.next();
     statusCallback(subsystem.DataSourceState.Valid);
+    await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: false });
     nowSpy.mockReturnValue(1000 + 60 * 1000);
+    const pending = synchronizer.next();
     statusCallback(subsystem.DataSourceState.Valid);
 
     await expect(pending).resolves.toMatchObject({ state: 'valid', retryReset: true });
@@ -391,9 +400,11 @@ it('reports a due streaming reset on the interruption that follows it', async ()
     });
     const synchronizer = createLegacySynchronizer(source, 'streaming');
 
-    const pending = synchronizer.next();
+    const first = synchronizer.next();
     statusCallback(subsystem.DataSourceState.Valid);
+    await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: false });
     nowSpy.mockReturnValue(1000 + 60 * 1000);
+    const pending = synchronizer.next();
     statusCallback(subsystem.DataSourceState.Interrupted, new Error('dropped'));
 
     await expect(pending).resolves.toMatchObject({ state: 'interrupted', retryReset: true });
@@ -417,14 +428,16 @@ it('reports a due streaming reset before a terminal error', async () => {
 
     const first = synchronizer.next();
     statusCallback(subsystem.DataSourceState.Valid);
+    await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: false });
     nowSpy.mockReturnValue(1000 + 60 * 1000);
+    const pending = synchronizer.next();
     statusCallback(
       subsystem.DataSourceState.Closed,
       new LDPollingError(DataSourceErrorKind.ErrorResponse, 'rejected', 401, false),
     );
 
-    await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: true });
-    await expect(synchronizer.next()).resolves.toMatchObject({ state: 'terminal_error' });
+    await expect(pending).resolves.toMatchObject({ state: 'valid', retryReset: true });
+    await expect(synchronizer.next()).resolves.toMatchObject({ state: 'shutdown' });
     synchronizer.close();
   } finally {
     nowSpy.mockRestore();
@@ -445,10 +458,12 @@ it('reports a due streaming reset before a graceful close', async () => {
 
     const first = synchronizer.next();
     statusCallback(subsystem.DataSourceState.Valid);
+    await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: false });
     nowSpy.mockReturnValue(1000 + 60 * 1000);
+    const pending = synchronizer.next();
     statusCallback(subsystem.DataSourceState.Closed);
 
-    await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: true });
+    await expect(pending).resolves.toMatchObject({ state: 'valid', retryReset: true });
     await expect(synchronizer.next()).resolves.toMatchObject({ state: 'shutdown' });
     synchronizer.close();
   } finally {
@@ -470,9 +485,11 @@ it('reports a due streaming reset on a change set before a fallback close', asyn
     });
     const synchronizer = createLegacySynchronizer(source, 'streaming');
 
-    const pending = synchronizer.next();
+    const first = synchronizer.next();
     statusCallback(subsystem.DataSourceState.Valid);
+    await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: false });
     nowSpy.mockReturnValue(1000 + 60 * 1000);
+    const pending = synchronizer.next();
     dataCallback(true, { payload, fallbackToFDv1: true, fdv1FallbackTtlMs: 60000 });
 
     await expect(pending).resolves.toMatchObject({
@@ -480,7 +497,6 @@ it('reports a due streaming reset on a change set before a fallback close', asyn
       retryReset: true,
       fdv1Fallback: true,
     });
-    await expect(synchronizer.next()).resolves.toMatchObject({ state: 'shutdown' });
     synchronizer.close();
   } finally {
     nowSpy.mockRestore();
@@ -501,9 +517,11 @@ it('does not emit a later reset after a due change set reports it', async () => 
     });
     const synchronizer = createLegacySynchronizer(source, 'streaming');
 
-    const pending = synchronizer.next();
+    const first = synchronizer.next();
     statusCallback(subsystem.DataSourceState.Valid);
+    await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: false });
     nowSpy.mockReturnValue(1000 + 60 * 1000);
+    const pending = synchronizer.next();
     dataCallback(true, { payload });
 
     await expect(pending).resolves.toMatchObject({ type: 'changeSet', retryReset: true });
@@ -518,7 +536,7 @@ it('does not emit a later reset after a due change set reports it', async () => 
   }
 });
 
-it('reports a polling retry reset on a fallback change set', async () => {
+it('reports a polling retry reset on the Valid result after a fallback poll', async () => {
   const source = legacySource();
   let dataCallback: any;
   let statusCallback: any;
@@ -528,16 +546,19 @@ it('reports a polling retry reset on a fallback change set', async () => {
   });
   const synchronizer = createLegacySynchronizer(source, 'polling');
 
-  const pending = synchronizer.next();
+  const first = synchronizer.next();
   statusCallback(subsystem.DataSourceState.Valid);
+  await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: false });
+  const poll = synchronizer.next();
   dataCallback(true, { payload, fallbackToFDv1: true });
-
-  await expect(pending).resolves.toMatchObject({
+  await expect(poll).resolves.toMatchObject({
     type: 'changeSet',
-    retryReset: true,
+    retryReset: false,
     fdv1Fallback: true,
   });
-  await expect(synchronizer.next()).resolves.toMatchObject({ state: 'shutdown' });
+  const valid = synchronizer.next();
+  statusCallback(subsystem.DataSourceState.Valid);
+  await expect(valid).resolves.toMatchObject({ state: 'valid', retryReset: true });
   synchronizer.close();
 });
 
@@ -551,14 +572,16 @@ it('measures the streaming reset from the latest Valid status', async () => {
     });
     const synchronizer = createLegacySynchronizer(source, 'streaming');
 
-    const pending = synchronizer.next();
+    const first = synchronizer.next();
     statusCallback(subsystem.DataSourceState.Valid);
+    await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: false });
     // A second stream reports Valid before the threshold elapses.
     jest.advanceTimersByTime(30 * 1000);
     statusCallback(subsystem.DataSourceState.Valid);
     jest.advanceTimersByTime(30 * 1000);
 
-    // Only the latest open's 30 seconds count, so the reset is not due yet.
+    // Only the latest Valid's 30 seconds count, so the reset is not due yet.
+    const pending = synchronizer.next();
     const marker = Symbol('no-result');
     const outcome = await Promise.race([pending, Promise.resolve(marker)]);
     expect(outcome).toBe(marker);
@@ -571,7 +594,7 @@ it('measures the streaming reset from the latest Valid status', async () => {
   }
 });
 
-it('closes the queue after a change set that carries the fallback directive', async () => {
+it('delivers a fallback directive change set without closing the queue', async () => {
   const source = legacySource();
   source.start.mockImplementation((dataCallback) => {
     dataCallback(true, { payload, fallbackToFDv1: true, fdv1FallbackTtlMs: 60000 });
@@ -583,12 +606,14 @@ it('closes the queue after a change set that carries the fallback directive', as
     fdv1Fallback: true,
     fdv1FallbackTtlMs: 60000,
   });
-  // The source stops itself after the fallback payload, so the next read must
-  // not wait for it.
-  await expect(synchronizer.next()).resolves.toMatchObject({ state: 'shutdown' });
+  // A directive that repeats while FDv1 is active leaves the source running.
+  const marker = Symbol('pending');
+  const outcome = await Promise.race([synchronizer.next(), Promise.resolve(marker)]);
+  expect(outcome).toBe(marker);
+  synchronizer.close();
 });
 
-it('clears the streaming reset timer when the fallback directive ends the source', async () => {
+it('clears the streaming reset timer when the synchronizer closes after a directive', async () => {
   jest.useFakeTimers();
   try {
     const source = legacySource();
@@ -602,21 +627,80 @@ it('clears the streaming reset timer when the fallback directive ends the source
 
     const pending = synchronizer.next();
     statusCallback(subsystem.DataSourceState.Valid);
+    await expect(pending).resolves.toMatchObject({ state: 'valid', retryReset: false });
     // A healthy stream arms the reset timer.
     expect(jest.getTimerCount()).toBe(1);
 
+    const directive = synchronizer.next();
     dataCallback(true, { payload, fallbackToFDv1: true });
+    await expect(directive).resolves.toMatchObject({ type: 'changeSet', fdv1Fallback: true });
 
-    // The fallback ends the source, so the reset timer must be cleared.
+    synchronizer.close();
+
+    // The close clears the reset timer.
     expect(jest.getTimerCount()).toBe(0);
-
-    await expect(pending).resolves.toMatchObject({ type: 'changeSet', fdv1Fallback: true });
-    jest.advanceTimersByTime(120000);
-
     await expect(synchronizer.next()).resolves.toMatchObject({ state: 'shutdown' });
   } finally {
     jest.useRealTimers();
   }
+});
+
+it('resets consecutive successful polls on a goodbye', async () => {
+  const source = legacySource();
+  let statusCallback: any;
+  let dataCallback: any;
+  source.start.mockImplementation((data, status) => {
+    dataCallback = data;
+    statusCallback = status;
+  });
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+
+  const first = synchronizer.next();
+  dataCallback(true, { payload });
+  statusCallback(subsystem.DataSourceState.Valid);
+  await expect(first).resolves.toMatchObject({ type: 'changeSet' });
+  await expect(synchronizer.next()).resolves.toMatchObject({ state: 'valid', retryReset: false });
+
+  const second = synchronizer.next();
+  statusCallback(subsystem.DataSourceState.Interrupted, new GoodbyeSignal('migrate'));
+  await expect(second).resolves.toMatchObject({ state: 'goodbye' });
+
+  // The Valid after a goodbye starts a new healthy streak and must not report
+  // a retry reset from the poll before the disconnect.
+  const third = synchronizer.next();
+  statusCallback(subsystem.DataSourceState.Valid);
+  await expect(third).resolves.toMatchObject({ state: 'valid', retryReset: false });
+  synchronizer.close();
+});
+
+it('repeats valid results when a directive follows a reported valid status', async () => {
+  const source = legacySource();
+  let statusCallback: any;
+  source.start.mockImplementation((_dataCallback, status) => {
+    statusCallback = status;
+  });
+  const synchronizer = createLegacySynchronizer(source, 'polling');
+
+  const first = synchronizer.next();
+  statusCallback(subsystem.DataSourceState.Valid);
+  await expect(first).resolves.toMatchObject({ state: 'valid', fdv1Fallback: false });
+
+  const second = synchronizer.next();
+  statusCallback(
+    subsystem.DataSourceState.Valid,
+    new LDFlagDeliveryFallbackError(
+      DataSourceErrorKind.ErrorResponse,
+      'fallback',
+      undefined,
+      120000,
+    ),
+  );
+  await expect(second).resolves.toMatchObject({
+    state: 'valid',
+    fdv1Fallback: true,
+    fdv1FallbackTtlMs: 120000,
+  });
+  synchronizer.close();
 });
 
 it('keeps a normal failure class on a terminal result with a recoverable status', async () => {
@@ -635,7 +719,7 @@ it('keeps a normal failure class on a terminal result with a recoverable status'
   const result = await synchronizer.next();
 
   expect(result).toMatchObject({
-    state: 'terminal_error',
+    state: 'shutdown',
     failureClass: 'normal',
     fdv1Fallback: true,
     fdv1FallbackTtlMs: 60000,
@@ -686,7 +770,10 @@ it('returns a terminal result when a start failure is a hostile value', async ()
   });
   const synchronizer = createLegacySynchronizer(source, 'polling');
 
-  await expect(synchronizer.next()).resolves.toMatchObject({ state: 'terminal_error' });
+  await expect(synchronizer.next()).resolves.toMatchObject({
+    state: 'shutdown',
+    failureClass: 'unexpected',
+  });
 });
 
 it('normalizes a revoked proxy without throwing', () => {
@@ -720,10 +807,10 @@ it('classifies a terminal unrecognized error as unexpected', async () => {
 
   const result = await synchronizer.next();
 
-  expect(result).toMatchObject({ state: 'terminal_error', failureClass: 'unexpected' });
+  expect(result).toMatchObject({ state: 'shutdown', failureClass: 'unexpected' });
 });
 
-it('returns a terminal result when an Error message getter throws', async () => {
+it('returns a shutdown result when an Error message getter throws', async () => {
   const source = legacySource();
   const hostile = new Error('placeholder');
   Object.defineProperty(hostile, 'message', {
@@ -736,7 +823,40 @@ it('returns a terminal result when an Error message getter throws', async () => 
   });
   const synchronizer = createLegacySynchronizer(source, 'polling');
 
-  await expect(synchronizer.next()).resolves.toMatchObject({ state: 'terminal_error' });
+  await expect(synchronizer.next()).resolves.toMatchObject({
+    state: 'shutdown',
+    failureClass: 'unexpected',
+  });
+});
+
+it('emits a due reset when a reopen arrives before the timer', async () => {
+  jest.useFakeTimers();
+  const nowSpy = jest.spyOn(performance, 'now').mockReturnValue(1000);
+  try {
+    const source = legacySource();
+    let statusCallback: any;
+    source.start.mockImplementation((_data, status) => {
+      statusCallback = status;
+    });
+    const synchronizer = createLegacySynchronizer(source, 'streaming');
+
+    const first = synchronizer.next();
+    statusCallback(subsystem.DataSourceState.Valid);
+    await expect(first).resolves.toMatchObject({ state: 'valid', retryReset: false });
+
+    // The reset is due but the timer has not fired yet. A reopen must not
+    // discard it.
+    nowSpy.mockReturnValue(1000 + 60 * 1000);
+    statusCallback(subsystem.DataSourceState.Initializing);
+    const pending = synchronizer.next();
+    statusCallback(subsystem.DataSourceState.Interrupted, new Error('reconnect'));
+
+    await expect(pending).resolves.toMatchObject({ state: 'valid', retryReset: true });
+    synchronizer.close();
+  } finally {
+    nowSpy.mockRestore();
+    jest.useRealTimers();
+  }
 });
 
 it('snapshots accessible transport fields when another accessor throws', () => {

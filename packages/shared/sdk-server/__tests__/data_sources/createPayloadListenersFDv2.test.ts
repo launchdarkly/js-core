@@ -249,6 +249,22 @@ describe('createPayloadListenerFDv2', () => {
     expect(dataSourceUpdates.applyChanges).toHaveBeenCalledTimes(0);
   });
 
+  it('updates the selector for a delta with no updates', () => {
+    const listener = createPayloadListener(dataSourceUpdates, logger, initializedCallback);
+    listener({
+      ...changesTransferPayload,
+      payload: { ...changesTransferPayload.payload, updates: [] },
+    });
+
+    expect(dataSourceUpdates.applyChanges).toHaveBeenCalledWith(
+      false,
+      {},
+      expect.any(Function),
+      { environmentId: 'envId' },
+      'changes',
+    );
+  });
+
   test('calls initializedCallback when state is non-empty (initial)', () => {
     const listener = createPayloadListener(dataSourceUpdates, logger, initializedCallback);
     let capturedCallback: (() => void) | undefined;
@@ -311,12 +327,12 @@ describe('createPayloadListenerFDv2', () => {
   });
 
   it('defers selectorless initializer readiness until the initializer phase ends', () => {
-    let initializing = true;
+    let inInitializerPhase = true;
     const listener = createPayloadListener(
       dataSourceUpdates,
       logger,
       initializedCallback,
-      () => initializing,
+      () => inInitializerPhase,
     );
     dataSourceUpdates.applyChanges = jest.fn((_basis, _data, callback) => callback());
     const payload = {
@@ -328,12 +344,12 @@ describe('createPayloadListenerFDv2', () => {
     expect(dataSourceUpdates.applyChanges).toHaveBeenCalledTimes(1);
     expect(initializedCallback).not.toHaveBeenCalled();
 
-    initializing = false;
+    inInitializerPhase = false;
     listener(payload);
     expect(initializedCallback).toHaveBeenCalledTimes(1);
   });
 
-  it('raises readiness for a selector-bearing partial payload during initialization', () => {
+  it('raises readiness for a selector-bearing partial payload during the initializer phase', () => {
     dataSourceUpdates.applyChanges = jest.fn((_basis, _data, callback) => callback());
     createPayloadListener(
       dataSourceUpdates,

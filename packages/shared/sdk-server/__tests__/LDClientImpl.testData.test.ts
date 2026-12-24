@@ -262,6 +262,91 @@ describe('given a platform with mock network requests', () => {
     },
   );
 
+  it('awaits FDv2 store application before TestData updates resolve', async () => {
+    const td = new TestData();
+    const entry = { type: 'testData' as const, testData: td };
+    const options: LDOptions = {
+      sendEvents: false,
+      dataSystem: {
+        dataSource: {
+          dataSourceOptionsType: 'custom',
+          initializers: [],
+          synchronizers: [entry],
+        },
+      },
+    };
+    client = new LDClientImpl('sdk-key', platform, options, makeCallbacks(false));
+    await client.waitForInitialization({ timeout: 10 });
+
+    await td.update(td.flag('flag-key').variationForAll(false));
+    expect(await client.variation('flag-key', context, true)).toBe(false);
+
+    await td.usePreconfiguredFlag({
+      key: 'flag-2',
+      on: true,
+      fallthrough: { variation: 0 },
+      variations: [true],
+    });
+    expect(await client.variation('flag-2', context, false)).toBe(true);
+  });
+
+  it('keeps TestData flag and segment updates pending until the store applies them', async () => {
+    const td = new TestData();
+    const pendingUpserts: Array<() => void> = [];
+    let deferUpserts = false;
+    const persistentStore: LDFeatureStore = {
+      init: (_allData, callback) => callback(),
+      get: (_kind, _key, callback) => callback(null),
+      all: (_kind, callback) => callback({}),
+      upsert: (_kind, _data, callback) => {
+        if (deferUpserts) {
+          pendingUpserts.push(callback);
+        } else {
+          callback();
+        }
+      },
+      delete: (_kind, _key, _version, callback) => callback(),
+      initialized: (callback) => callback(false),
+      close: () => {},
+    };
+    const options: LDOptions = {
+      sendEvents: false,
+      dataSystem: {
+        persistentStore: () => persistentStore,
+        dataSource: {
+          dataSourceOptionsType: 'custom',
+          initializers: [],
+          synchronizers: [{ type: 'testData', testData: td }],
+        },
+      },
+    };
+    client = new LDClientImpl('sdk-key', platform, options, makeCallbacks(false));
+    await client.waitForInitialization({ timeout: 10 });
+
+    deferUpserts = true;
+    let flagUpdateSettled = false;
+    const flagUpdate = td.update(td.flag('flag-key').variationForAll(false)).then(() => {
+      flagUpdateSettled = true;
+    });
+    await waitFor(() => pendingUpserts.length === 1);
+    expect(flagUpdateSettled).toBe(false);
+    pendingUpserts.shift()!();
+    await flagUpdate;
+    expect(flagUpdateSettled).toBe(true);
+
+    let segmentUpdateSettled = false;
+    const segmentUpdate = td
+      .usePreconfiguredSegment({ key: 'segment-1', included: ['user1'] })
+      .then(() => {
+        segmentUpdateSettled = true;
+      });
+    await waitFor(() => pendingUpserts.length === 1);
+    expect(segmentUpdateSettled).toBe(false);
+    pendingUpserts.shift()!();
+    await segmentUpdate;
+    expect(segmentUpdateSettled).toBe(true);
+  });
+
   it('clears the flag and segment namespaces of the persistent store when the test data is empty', async () => {
     // A persistent store that records the data of each init call.
     const initCalls: LDFeatureStoreDataStorage[] = [];

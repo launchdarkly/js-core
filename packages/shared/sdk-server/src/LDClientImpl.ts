@@ -1,7 +1,6 @@
 import {
   cancelableTimedPromise,
   ClientContext,
-  CompositeDataSource,
   Context,
   defaultHeaders,
   errorMessage,
@@ -51,6 +50,7 @@ import { createPluginEnvironmentMetadata } from './createPluginEnvironmentMetada
 import { createPayloadListener } from './data_sources/createPayloadListenerFDv2';
 import { createStreamListeners } from './data_sources/createStreamListeners';
 import DataSourceUpdates from './data_sources/DataSourceUpdates';
+import { createFDv2DataSource } from './data_sources/fdv2/FDv2DataSource';
 import FileDataInitializerFDv2 from './data_sources/fileDataInitilizerFDv2';
 import OneShotInitializerFDv2 from './data_sources/OneShotInitializerFDv2';
 import PollingProcessor from './data_sources/PollingProcessor';
@@ -108,6 +108,20 @@ export interface LDClientCallbacks {
   hasEventListeners: () => boolean;
 }
 
+// An update listener exception must not stop data source processing.
+function safeOnUpdate(
+  callbacks: LDClientCallbacks,
+  logger: LDLogger | undefined,
+): (key: string) => void {
+  return (key) => {
+    try {
+      callbacks.onUpdate(key);
+    } catch (err) {
+      logger?.error(`update listener error: ${safeString(err)}`);
+    }
+  };
+}
+
 const BOOL_VARIATION_METHOD_NAME = 'LDClient.boolVariation';
 const NUMBER_VARIATION_METHOD_NAME = 'LDClient.numberVariation';
 const STRING_VARIATION_METHOD_NAME = 'LDClient.stringVariation';
@@ -150,7 +164,7 @@ function constructFDv1(
   onFailed: (err: Error) => void;
   onReady: () => void;
 } {
-  const { onUpdate, hasEventListeners } = callbacks;
+  const { hasEventListeners } = callbacks;
 
   const hookRunner = new HookRunner(config.logger, hooks);
 
@@ -158,6 +172,7 @@ function constructFDv1(
     throw new Error('You must configure the client with an SDK key');
   }
   const { logger } = config;
+  const onUpdate = safeOnUpdate(callbacks, logger);
   const baseHeaders = defaultHeaders(
     sdkKey,
     platform.info,
@@ -321,6 +336,7 @@ function constructFDv2(
   config: Configuration,
   callbacks: LDClientCallbacks,
   initSuccess: () => void,
+  onDataSourceError: (e: any) => void,
   hooks: Hook[],
   instanceId: string | undefined,
   userAgentHeaderName: 'user-agent' | 'x-launchdarkly-user-agent' | undefined,
@@ -334,6 +350,7 @@ function constructFDv2(
   overrides: OverrideComponents | undefined;
   dataSource: subsystem.DataSource | undefined;
   payloadListener: ((payload: any) => void) | undefined;
+  handleDataSourceError: ((e: any) => void) | undefined;
   eventProcessor: subsystem.LDEventProcessor;
   bigSegmentsManager: BigSegmentsManager;
   hookRunner: HookRunner;
@@ -341,7 +358,7 @@ function constructFDv2(
   onFailed: (err: Error) => void;
   onReady: () => void;
 } {
-  const { onUpdate, hasEventListeners } = callbacks;
+  const { hasEventListeners } = callbacks;
 
   const hookRunner = new HookRunner(config.logger, hooks);
 
@@ -350,6 +367,7 @@ function constructFDv2(
   }
 
   const { logger } = config;
+  const onUpdate = safeOnUpdate(callbacks, logger);
 
   if (config.payloadFilterKey !== undefined) {
     logger?.warn(
@@ -459,11 +477,11 @@ function constructFDv2(
 
   let dataSource: subsystem.DataSource | undefined;
   let payloadListener: ((payload: any) => void) | undefined;
+  let handleDataSourceError: ((e: any) => void) | undefined;
   if (!(config.offline || config.dataSystem!.useLdd)) {
-    // make the FDv2 composite datasource with initializers/synchronizers
-    const initializers: subsystem.LDDataSourceFactory[] = [];
-    const synchronizers: subsystem.LDDataSourceFactory[] = [];
-    const fdv1FallbackSynchronizers: subsystem.LDDataSourceFactory[] = [];
+    const initializers: internal.InitializerFactory[] = [];
+    const synchronizers: internal.SynchronizerFactory[] = [];
+    let fdv1FallbackSynchronizer: internal.SynchronizerFactory | undefined;
 
     if (isCustomOptions(dataSystem.dataSource)) {
       const { initializers: initializerConfigs = [], synchronizers: synchronizerConfigs = [] } =
@@ -471,20 +489,21 @@ function constructFDv2(
 
       initializerConfigs.forEach((initializerConfig) => {
         switch (initializerConfig.type) {
-          case 'file': {
-            initializers.push(
-              () => new FileDataInitializerFDv2(initializerConfig, platform, config.logger),
-            );
+          case 'file':
+            initializers.push({
+              name: 'File Data',
+              create: () => new FileDataInitializerFDv2(initializerConfig, platform, config.logger),
+            });
             break;
-          }
           case 'polling': {
             const pollingEndpoints = initializerConfig.baseUri
               ? scopedServiceEndpoints(config.serviceEndpoints, {
                   polling: initializerConfig.baseUri,
                 })
               : undefined;
-            initializers.push(
-              () =>
+            initializers.push({
+              name: 'PollingDataSourceV2',
+              create: () =>
                 new OneShotInitializerFDv2(
                   new Requestor(
                     config,
@@ -496,19 +515,20 @@ function constructFDv2(
                   ),
                   config.logger,
                 ),
-            );
+            });
             break;
           }
-          case 'testData': {
-            const { testData } = initializerConfig;
-            initializers.push(() => testData.createFDv2Source('initializer'));
+          case 'testData':
+            initializers.push({
+              name: 'Test Data',
+              create: () => initializerConfig.testData.createFDv2Source('initializer'),
+            });
             break;
-          }
-          default: {
+          default:
             throw new Error('Unsupported initializer type');
-          }
         }
       });
+
       synchronizerConfigs.forEach((synchronizerConfig) => {
         switch (synchronizerConfig.type) {
           case 'streaming': {
@@ -519,8 +539,9 @@ function constructFDv2(
                   streaming: synchronizerConfig.baseUri,
                 })
               : undefined;
-            synchronizers.push(
-              () =>
+            synchronizers.push({
+              name: 'StreamingDataSourceV2',
+              create: (selectorGetter) =>
                 new StreamingProcessorFDv2(
                   clientContext,
                   '/sdk/stream',
@@ -529,8 +550,9 @@ function constructFDv2(
                   diagnosticsManager,
                   streamInitialReconnectDelay,
                   streamingEndpoints,
+                  selectorGetter,
                 ),
-            );
+            });
             break;
           }
           case 'polling': {
@@ -540,8 +562,9 @@ function constructFDv2(
                   polling: synchronizerConfig.baseUri,
                 })
               : undefined;
-            synchronizers.push(
-              () =>
+            synchronizers.push({
+              name: 'PollingDataSourceV2',
+              create: (selectorGetter) =>
                 new PollingProcessorFDv2(
                   new Requestor(
                     config,
@@ -553,40 +576,42 @@ function constructFDv2(
                   ),
                   pollInterval,
                   config.logger,
+                  false,
+                  selectorGetter,
                 ),
-            );
+            });
             break;
           }
-          case 'testData': {
-            const { testData } = synchronizerConfig;
-            synchronizers.push(() => testData.createFDv2Source('synchronizer'));
+          case 'testData':
+            synchronizers.push({
+              name: 'Test Data',
+              create: () => synchronizerConfig.testData.createFDv2Source('synchronizer'),
+            });
             break;
-          }
-          default: {
+          default:
             throw new Error('Unsupported synchronizer type');
-          }
         }
       });
     } else {
-      // use one shot initializer for performance and cost if we can do a combination of polling and streaming
       if (isStandardOptions(dataSystem.dataSource)) {
-        initializers.push(
-          () =>
+        initializers.push({
+          name: 'PollingDataSourceV2',
+          create: () =>
             new OneShotInitializerFDv2(
               new Requestor(config, platform.requests, baseHeaders, '/sdk/poll', config.logger),
               config.logger,
             ),
-        );
+        });
       }
 
-      // if streaming is configured, add streaming synchronizer
       if (
         isStandardOptions(dataSystem.dataSource) ||
         isStreamingOnlyOptions(dataSystem.dataSource)
       ) {
         const reconnectDelay = dataSystem.dataSource.streamInitialReconnectDelay;
-        synchronizers.push(
-          () =>
+        synchronizers.push({
+          name: 'StreamingDataSourceV2',
+          create: (selectorGetter) =>
             new StreamingProcessorFDv2(
               clientContext,
               '/sdk/stream',
@@ -594,41 +619,40 @@ function constructFDv2(
               baseHeaders,
               diagnosticsManager,
               reconnectDelay,
+              undefined,
+              selectorGetter,
             ),
-        );
+        });
       }
 
-      let pollingInterval = DEFAULT_POLL_INTERVAL;
-      // if polling is configured, add polling synchronizer
       if (isStandardOptions(dataSystem.dataSource) || isPollingOnlyOptions(dataSystem.dataSource)) {
-        pollingInterval = dataSystem.dataSource.pollInterval ?? DEFAULT_POLL_INTERVAL;
-        synchronizers.push(
-          () =>
+        const pollingInterval = dataSystem.dataSource.pollInterval ?? DEFAULT_POLL_INTERVAL;
+        synchronizers.push({
+          name: 'PollingDataSourceV2',
+          create: (selectorGetter) =>
             new PollingProcessorFDv2(
               new Requestor(config, platform.requests, baseHeaders, '/sdk/poll', logger),
               pollingInterval,
               logger,
+              false,
+              selectorGetter,
             ),
-        );
+        });
       }
     }
 
-    // FDv1 Fallback Synchronizer: engaged only in response to a server-directed FDv1
-    // Fallback Directive (the `x-ld-fd-fallback: true` response header). When configured
-    // explicitly via `dataSystem.fdv1Fallback`, those values take precedence over the
-    // top-level baseUri/pollInterval. Setting `dataSystem.fdv1Fallback` to `null` leaves
-    // the SDK without an FDv1 fallback so the data source terminates on the directive.
     const fdv1FallbackConfig = dataSystem.fdv1Fallback;
     if (fdv1FallbackConfig !== null) {
-      const fdv1FallbackPollInterval =
+      const pollInterval =
         fdv1FallbackConfig?.pollInterval ?? config.pollInterval ?? DEFAULT_POLL_INTERVAL;
-      const fdv1FallbackEndpoints = fdv1FallbackConfig?.baseUri
+      const endpoints = fdv1FallbackConfig?.baseUri
         ? scopedServiceEndpoints(config.serviceEndpoints, {
             polling: fdv1FallbackConfig.baseUri,
           })
         : undefined;
-      fdv1FallbackSynchronizers.push(
-        () =>
+      fdv1FallbackSynchronizer = {
+        name: 'FDv1 Polling',
+        create: (selectorGetter) =>
           new PollingProcessorFDv2(
             new Requestor(
               config,
@@ -636,41 +660,70 @@ function constructFDv2(
               baseHeaders,
               '/sdk/latest-all',
               config.logger,
-              fdv1FallbackEndpoints,
+              endpoints,
             ),
-            fdv1FallbackPollInterval,
+            pollInterval,
             config.logger,
             true,
+            selectorGetter,
           ),
-      );
+      };
     }
 
-    // Tracks whether a full payload has been applied to the memory store. The feature store's
-    // own initialized() can report a persistent store that was populated before this process.
     let memoryStoreInitialized = false;
-    const compositeDataSource = new CompositeDataSource(
-      initializers,
-      synchronizers,
-      fdv1FallbackSynchronizers,
+    // A failure can arrive while a valid basis is still being written to the
+    // store. Defer the failure decision until that write finishes so a basis
+    // that establishes readiness is not rejected.
+    let pendingFullPayloads = 0;
+    let deferredDataSourceError: { error: any } | undefined;
+    handleDataSourceError = (e: any) => {
+      if (pendingFullPayloads > 0) {
+        deferredDataSourceError = { error: e };
+        return;
+      }
+      onDataSourceError(e);
+    };
+    const orchestrator = createFDv2DataSource({
+      initializerFactories: initializers,
+      synchronizerFactories: synchronizers,
+      fdv1FallbackSynchronizer,
       logger,
-      undefined,
-      undefined,
-      () => {
+      onInitializerPhaseComplete: () => {
         if (memoryStoreInitialized) {
           initSuccess();
         }
       },
-    );
-    dataSource = compositeDataSource;
-    payloadListener = createPayloadListener(
+      onUnrecoverableError: handleDataSourceError,
+      onSourceError: (e) => {
+        logger?.warn(`Data source error: ${errorMessage(e)}`);
+      },
+    });
+    dataSource = orchestrator;
+    const applyPayload = createPayloadListener(
       dataSourceUpdates,
       logger,
       initSuccess,
-      () => compositeDataSource.initializing,
+      () => orchestrator.inInitializerPhase,
       () => {
         memoryStoreInitialized = true;
+        pendingFullPayloads = Math.max(0, pendingFullPayloads - 1);
+        if (pendingFullPayloads === 0 && deferredDataSourceError) {
+          const { error } = deferredDataSourceError;
+          deferredDataSourceError = undefined;
+          try {
+            onDataSourceError(error);
+          } catch (callbackError) {
+            logger?.error(`Error in data source error callback: ${errorMessage(callbackError)}`);
+          }
+        }
       },
     );
+    payloadListener = (data) => {
+      if (data.payload.type === 'full') {
+        pendingFullPayloads += 1;
+      }
+      applyPayload(data);
+    };
   }
 
   return {
@@ -682,6 +735,7 @@ function constructFDv2(
     overrides,
     dataSource,
     payloadListener,
+    handleDataSourceError,
     eventProcessor,
     bigSegmentsManager,
     hookRunner,
@@ -850,6 +904,7 @@ export default class LDClientImpl implements LDClient {
       let transactionalStore: LDTransactionalFeatureStore;
       let payloadListener: ((payload: any) => void) | undefined;
       let overrides: OverrideComponents | undefined;
+      let handleDataSourceError: ((e: any) => void) | undefined;
       ({
         config: this._config,
         logger: this._logger,
@@ -859,6 +914,7 @@ export default class LDClientImpl implements LDClient {
         overrides,
         dataSource: this._dataSource,
         payloadListener,
+        handleDataSourceError,
         eventProcessor: this._eventProcessor,
         bigSegmentsManager: this._bigSegmentsManager,
         hookRunner: this._hookRunner,
@@ -871,6 +927,7 @@ export default class LDClientImpl implements LDClient {
         config,
         callbacks,
         () => this._initSuccess(),
+        (e) => this._dataSourceErrorHandler(e),
         hooks,
         internalOptions?.instanceId,
         internalOptions?.userAgentHeaderName,
@@ -891,16 +948,22 @@ export default class LDClientImpl implements LDClient {
       }
 
       if (this._dataSource) {
+        let selector: string | undefined;
+        let acceptedPayload = false;
         this._dataSource.start(
-          (_, payload) => {
-            payloadListener?.(payload);
+          (_, data) => {
+            if (data.payload.type !== 'none') {
+              selector = data.payload.state || undefined;
+              acceptedPayload = true;
+            }
+            payloadListener?.(data);
           },
           (state, err) => {
             if (state === subsystem.DataSourceState.Closed && err) {
-              this._dataSourceErrorHandler(err);
+              handleDataSourceError?.(err);
             }
           },
-          () => transactionalStore.getSelector?.(),
+          () => (acceptedPayload ? selector : transactionalStore.getSelector?.()),
         );
       } else {
         // Deferring the start callback should allow client construction to complete before we start
@@ -1775,13 +1838,27 @@ export default class LDClientImpl implements LDClient {
       });
   }
 
+  private _reportErrorToListener(error: any) {
+    try {
+      this._onError(error);
+    } catch (err) {
+      this._logger?.error(`error listener error: ${safeString(err)}`);
+    }
+  }
+
   private _dataSourceErrorHandler(e: any) {
+    const initialized = this.initialized();
     const error =
-      e.code === 401 ? new Error('Authentication failed. Double check your SDK key.') : e;
+      !initialized && e.code === 401
+        ? new Error('Authentication failed. Double check your SDK key.')
+        : e;
 
-    this._onError(error);
-    this._onFailed(error);
-
+    this._reportErrorToListener(error);
+    try {
+      this._onFailed(error);
+    } catch (err) {
+      this._logger?.error(`failed listener error: ${safeString(err)}`);
+    }
     if (!this.initialized()) {
       this._initState = InitState.Failed;
       this._rejectionReason = error;
@@ -1793,7 +1870,11 @@ export default class LDClientImpl implements LDClient {
     if (!this.initialized()) {
       this._initState = InitState.Initialized;
       this._initResolve?.(this);
-      this._onReady();
+      try {
+        this._onReady();
+      } catch (err) {
+        this._logger?.error(`ready listener error: ${safeString(err)}`);
+      }
     }
   }
 

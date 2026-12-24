@@ -173,9 +173,11 @@ export default class TestData {
     return this._makeFDv2Payload('full', [...flagUpdates, ...segmentUpdates]);
   }
 
-  private _sendFDv2Change(kind: 'flag' | 'segment', item: Flag | Segment): void {
+  private _sendFDv2Change(kind: 'flag' | 'segment', item: Flag | Segment): Promise<void> {
     const payload = this._makeFDv2Payload('partial', [fdv2Update(kind, item.key, item)]);
-    [...this._fdv2Synchronizers].forEach((source) => source.sendPayload(payload));
+    return Promise.all(
+      [...this._fdv2Synchronizers].map((source) => source.sendPayload(payload)),
+    ).then(() => undefined);
   }
 
   /**
@@ -228,11 +230,12 @@ export default class TestData {
     const newFlag = flagBuilder.build(oldVersion + 1);
     this._currentFlags[flagKey] = newFlag;
     this._flagBuilders[flagKey] = flagBuilder.clone();
-    this._sendFDv2Change('flag', newFlag);
+    const fdv2UpdatePromise = this._sendFDv2Change('flag', newFlag);
 
-    return Promise.all(
-      this._dataSources.map((impl) => impl.upsert(VersionedDataKinds.Features, newFlag)),
-    );
+    return Promise.all([
+      ...this._dataSources.map((impl) => impl.upsert(VersionedDataKinds.Features, newFlag)),
+      fdv2UpdatePromise,
+    ]);
   }
 
   /**
@@ -266,11 +269,12 @@ export default class TestData {
     const newItem = { ...flagConfig, version: Math.max(providedVersion, oldVersion + 1) };
     processFlag(newItem);
     this._currentFlags[flagConfig.key] = newItem;
-    this._sendFDv2Change('flag', newItem);
+    const fdv2UpdatePromise = this._sendFDv2Change('flag', newItem);
 
-    return Promise.all(
-      this._dataSources.map((impl) => impl.upsert(VersionedDataKinds.Features, newItem)),
-    );
+    return Promise.all([
+      ...this._dataSources.map((impl) => impl.upsert(VersionedDataKinds.Features, newItem)),
+      fdv2UpdatePromise,
+    ]);
   }
 
   /**
@@ -303,10 +307,11 @@ export default class TestData {
     };
     processSegment(newItem);
     this._currentSegments[segmentConfig.key] = newItem;
-    this._sendFDv2Change('segment', newItem);
+    const fdv2UpdatePromise = this._sendFDv2Change('segment', newItem);
 
-    return Promise.all(
-      this._dataSources.map((impl) => impl.upsert(VersionedDataKinds.Segments, newItem)),
-    );
+    return Promise.all([
+      ...this._dataSources.map((impl) => impl.upsert(VersionedDataKinds.Segments, newItem)),
+      fdv2UpdatePromise,
+    ]);
   }
 }
