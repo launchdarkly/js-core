@@ -1,4 +1,4 @@
-import DataSourceStatusErrorInfo from './DataSourceStatusErrorInfo';
+import type { DataSourceStatusErrorInfo } from '@launchdarkly/js-sdk-common';
 
 // TODO: SDK-702 - Implement network availability behaviors - add 'NETWORK_UNAVAILABLE' when implemented
 
@@ -7,8 +7,8 @@ import DataSourceStatusErrorInfo from './DataSourceStatusErrorInfo';
  * initialized.
  *
  * If it encounters an error that requires it to retry initialization,
- * the state will remain at Initializing until it either succeeds and
- * becomes {@link DataSourceValidState}, or permanently fails and becomes
+ * the state will remain at Initializing until it succeeds and becomes
+ * {@link DataSourceValidState}, or the client closes and the state becomes
  * {@link DataSourceClosedState}.
  */
 export type DataSourceInitializingState = 'INITIALIZING';
@@ -47,12 +47,9 @@ export type DataSourceInterruptedState = 'INTERRUPTED';
 export type DataSourceSetOfflineState = 'SET_OFFLINE';
 
 /**
- * Indicates that the data source has been permanently closed.
- *
- * This could be because it encountered an unrecoverable error (for
- * instance, the LaunchDarkly service rejected the client key; an invalid
- * client key will never become valid), or because the SDK client was
- * explicitly shut down.
+ * Indicates that the data source has closed because the SDK client was
+ * explicitly shut down. Errors use bounded retries or parking instead of
+ * permanently closing the data source.
  */
 export type DataSourceClosedState = 'CLOSED';
 
@@ -85,8 +82,7 @@ export default interface DataSourceStatus {
    * most recently entered an error state, after previously having been
    * 'VALID'.
    *
-   * For 'CLOSED', it is the time that the data source
-   * encountered an unrecoverable error or that the datasource was explicitly closed.
+   * For 'CLOSED', it is the time that the data source was explicitly closed.
    */
   readonly stateSince: number;
 

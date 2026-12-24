@@ -26,6 +26,7 @@ import { createFDv1PollingSynchronizer } from './fdv2/FDv1PollingSynchronizer';
 import { createFDv2DataSource, FDv2DataSource } from './fdv2/FDv2DataSource';
 import { makeFDv2Requestor } from './fdv2/FDv2Requestor';
 import { flagEvalPayloadToItemDescriptors } from './flagEvalMapper';
+import { IdentifySupersededError } from './IdentifySupersededError';
 import { resolveConnectionMode } from './ModeResolver';
 import { makeRequestor } from './Requestor';
 import { SourceFactoryContext, SourceFactoryProvider } from './SourceFactoryProvider';
@@ -146,7 +147,6 @@ export function createFDv2DataManagerBase(
   const statusManager: DataSourceStatusManager = createDataSourceStatusManager(emitter);
   const endpoints = fdv2Endpoints();
 
-  // Merge user-provided connection mode overrides into the mode table.
   const effectiveModeTable: ModeTable = config.dataSystem?.connectionModes
     ? { ...modeTable, ...config.dataSystem.connectionModes }
     : modeTable;
@@ -172,16 +172,16 @@ export function createFDv2DataManagerBase(
    */
   let minimumDataAvailability: 'cached' | 'fresh' = 'fresh';
 
-  // Explicit connection mode override — bypasses transition table entirely.
+  // Explicit connection mode override, bypassing the transition table entirely.
   let connectionModeOverride: FDv2ConnectionMode | undefined;
 
   // Forced/automatic streaming state for browser listener-driven streaming.
   let forcedStreaming: boolean | undefined;
   let automaticStreamingState = false;
 
-  // Outstanding identify promise callbacks — needed so that mode switches
-  // during identify can wire the new data source's completion to the
-  // original identify promise.
+  // Outstanding identify promise callbacks, kept so a mode switch during
+  // identify can wire the new data source's completion to the original
+  // identify promise.
   let pendingIdentifyResolve: (() => void) | undefined;
   let pendingIdentifyReject: ((err: Error) => void) | undefined;
 
@@ -208,7 +208,7 @@ export function createFDv2DataManagerBase(
    * Resolve the current effective connection mode.
    *
    * Priority:
-   * 1. connectionModeOverride (set via setConnectionMode) — bypasses everything
+   * 1. connectionModeOverride (set via setConnectionMode), which bypasses everything
    * 2. Transition table (network/lifecycle state + foreground/background modes)
    */
   function resolveMode(): FDv2ConnectionMode {
@@ -259,7 +259,7 @@ export function createFDv2DataManagerBase(
     const initializerFactories: internal.InitializerFactory[] = [];
     if (includeInitializers) {
       modeDef.initializers
-        // Skip cache when bootstrapped — bootstrap data was applied to the
+        // Skip cache when bootstrapped. Bootstrap data was applied to the
         // flag store before identify, so the cache would only load older data.
         .filter((entry) => !(bootstrapped && entry.type === 'cache'))
         .forEach((entry) => {
@@ -319,8 +319,10 @@ export function createFDv2DataManagerBase(
         );
 
       const fdv1SyncFactory = {
+        name: 'FDv1 Polling',
         create: () =>
           createFDv1PollingSynchronizer(fdv1RequestorFactory(), fallbackPollIntervalMs, logger),
+        operatingCadenceMs: fallbackPollIntervalMs,
       };
 
       synchronizerSlots.push(
@@ -395,12 +397,12 @@ export function createFDv2DataManagerBase(
 
     currentResolvedMode = mode;
 
-    // If there are no sources at all (e.g., offline or one-shot mode
-    // post-initialization), don't create a data source.
+    // Offline mode, or one-shot after initialization, can leave a mode with
+    // no sources at all.
     if (initializerFactories.length === 0 && synchronizerSlots.length === 0) {
       logger.debug(`${logTag} Mode '${mode}' has no sources. No data source created.`);
       if (!initialized && pendingIdentifyResolve) {
-        // Offline mode during initial identify — resolve immediately.
+        // Offline mode during the initial identify resolves immediately.
         // The SDK will use cached data if any.
         initialized = true;
         pendingIdentifyResolve();
@@ -460,7 +462,6 @@ export function createFDv2DataManagerBase(
       return;
     }
 
-    // Update local state from the debounced pending state.
     networkState = pendingState.networkState;
     lifecycleState = pendingState.lifecycleState;
     foregroundMode = pendingState.requestedMode;
@@ -480,11 +481,10 @@ export function createFDv2DataManagerBase(
     dataSource?.close();
     dataSource = undefined;
 
-    // Include initializers if we don't have a selector yet. This covers:
-    // - Not yet initialized (normal case)
-    // - Initialized from bootstrap (no selector) — need initializers to
-    //   get a full payload via poll before starting synchronizers
-    // When we have a selector, only synchronizers change (spec 5.3.8).
+    // Include initializers while there is no selector. Identify may not have
+    // completed yet, or bootstrap data (which carries no selector) needs a
+    // full payload via poll before synchronizers can run. With a selector,
+    // only the synchronizers change.
     const includeInitializers = !selector;
 
     createAndStartDataSource(newMode, includeInitializers);
@@ -508,7 +508,6 @@ export function createFDv2DataManagerBase(
         return;
       }
 
-      // Tear down previous state.
       dataSource?.close();
       dataSource = undefined;
       debounceManager?.close();
@@ -545,10 +544,10 @@ export function createFDv2DataManagerBase(
         baseConfig.credential,
       );
 
-      // Re-check after the await — close() may have been called while
-      // namespaceForEnvironment was pending.
-      if (closed) {
-        logger.debug(`${logTag} Identify aborted: closed during async setup.`);
+      // A newer identify or close clears or replaces this callback before it
+      // can mutate the active data source.
+      if (closed || pendingIdentifyReject !== identifyReject) {
+        logger.debug(`${logTag} Identify aborted: superseded during async setup.`);
         return;
       }
 
@@ -576,10 +575,8 @@ export function createFDv2DataManagerBase(
         context,
       };
 
-      // Ensure foreground mode reflects current streaming state before resolving.
       foregroundMode = resolveStreamingForeground();
 
-      // Resolve the initial mode.
       const mode = resolveMode();
       logger.debug(`${logTag} Identify: initial mode resolved to '${mode}'.`);
 
@@ -603,7 +600,7 @@ export function createFDv2DataManagerBase(
         // data right away.
         initialized = true;
         statusManager.requestStateUpdate('VALID');
-        // selector remains undefined — bootstrap data has no selector.
+        // selector stays undefined; bootstrap data has no selector.
         pendingIdentifyResolve?.();
         pendingIdentifyResolve = undefined;
         pendingIdentifyReject = undefined;
@@ -616,13 +613,13 @@ export function createFDv2DataManagerBase(
         // For one-shot (no synchronizers), there's nothing more to do.
         const modeDef = getModeDefinition(mode);
         if (modeDef.synchronizers.length > 0) {
-          // Start synchronizers without initializers — we already have
-          // data from bootstrap. Initializers will run on mode switches
-          // if selector is still undefined (see onReconcile).
+          // Start synchronizers without initializers; bootstrap already
+          // supplied the data. Initializers run again on mode switches
+          // while the selector is undefined (see onReconcile).
           createAndStartDataSource(mode, false);
         }
       } else {
-        // Normal identify — create and start the data source with full pipeline.
+        // Normal identify runs the full pipeline.
         createAndStartDataSource(mode, true);
       }
 
@@ -635,6 +632,16 @@ export function createFDv2DataManagerBase(
         },
         onReconcile,
       });
+    },
+
+    supersedePendingIdentify(): void {
+      if (pendingIdentifyReject) {
+        logger.debug(`${logTag} Identification superseded by a new identify call.`);
+        const reject = pendingIdentifyReject;
+        pendingIdentifyResolve = undefined;
+        pendingIdentifyReject = undefined;
+        reject(new IdentifySupersededError());
+      }
     },
 
     close(): void {
@@ -653,8 +660,8 @@ export function createFDv2DataManagerBase(
     },
 
     setLifecycleState(state: LifecycleState): void {
-      // Flush immediately when going to background — the app may be
-      // about to close. This is not debounced (CONNMODE spec 3.3.1).
+      // Flush immediately when going to background; the app may be
+      // about to close. The flush is deliberately not debounced.
       if (state === 'background' && lifecycleState !== 'background') {
         flushCallback?.();
       }

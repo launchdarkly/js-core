@@ -9,6 +9,7 @@ import {
   FDv2DataManagerBaseConfig,
   FDv2DataManagerControl,
 } from '../../src/datasource/FDv2DataManagerBase';
+import { IdentifySupersededError } from '../../src/datasource/IdentifySupersededError';
 import { BROWSER_TRANSITION_TABLE } from '../../src/datasource/ModeResolver';
 import { makeRequestor } from '../../src/datasource/Requestor';
 import {
@@ -253,6 +254,39 @@ it('tears down the previous data source on re-identify', async () => {
   expect(createdDataSources[0].close).toHaveBeenCalledTimes(1);
   expect(firstDebounceManager.close).toHaveBeenCalledTimes(1);
 
+  manager.close();
+});
+
+it('rejects a pending identify when a newer identify supersedes it', async () => {
+  autoResolveStart = false;
+  const manager = createFDv2DataManagerBase(makeBaseConfig());
+  const reject = jest.fn();
+  await manager.identify(jest.fn(), reject, makeContext());
+
+  manager.supersedePendingIdentify?.();
+
+  expect(reject).toHaveBeenCalledTimes(1);
+  expect(reject.mock.calls[0][0]).toBeInstanceOf(IdentifySupersededError);
+  manager.close();
+});
+
+it('does not create a data source when an identify is superseded during setup', async () => {
+  let resolveNamespace!: (value: string) => void;
+  mockNamespaceForEnvironment.mockReturnValue(
+    new Promise<string>((resolve) => {
+      resolveNamespace = resolve;
+    }),
+  );
+  const manager = createFDv2DataManagerBase(makeBaseConfig());
+  const reject = jest.fn();
+  const pending = manager.identify(jest.fn(), reject, makeContext());
+
+  manager.supersedePendingIdentify?.();
+  resolveNamespace('test-namespace');
+  await pending;
+
+  expect(reject).toHaveBeenCalledWith(expect.any(IdentifySupersededError));
+  expect(mockCreateFDv2DataSource).not.toHaveBeenCalled();
   manager.close();
 });
 
@@ -1227,6 +1261,7 @@ it('uses REPORT for the FDv1 fallback requestor when usePost is set', async () =
 
   const dsConfig = capturedDataSourceConfigs[0];
   const fdv1Slot = dsConfig.synchronizerSlots[dsConfig.synchronizerSlots.length - 1];
+  expect(fdv1Slot.factory.name).toBe('FDv1 Polling');
   // Invoke the factory to trigger requestor creation.
   fdv1Slot.factory.create(() => undefined);
 
@@ -1272,6 +1307,7 @@ it('uses per-mode fdv1Fallback pollInterval from MODE_TABLE for background mode'
   fdv1Slot.factory.create(() => undefined);
 
   // The FDv1 fallback synchronizer should use background's default (3600s = 3600000ms).
+  expect(fdv1Slot.factory.operatingCadenceMs).toBe(3600 * 1000);
   expect(createFDv1PollingSynchronizer).toHaveBeenCalledWith(
     expect.anything(),
     3600 * 1000,
@@ -1526,5 +1562,46 @@ it('builds the FDv1 fallback requestor with override endpoints', async () => {
   const fallbackEndpoints = (makeRequestor as jest.Mock).mock.calls[0][1];
   expect(fallbackEndpoints.polling).toBe('https://fallback-poll');
 
+  manager.close();
+});
+
+it('drops park and directed-fallback state but carries the selector across a mode switch', async () => {
+  const manager = createFDv2DataManagerBase(makeBaseConfig({ foregroundMode: 'streaming' }));
+  await identifyManager(manager);
+  const first = capturedDataSourceConfigs[0];
+  first.dataCallback({ type: 'full', updates: [], state: 'S1' });
+  first.synchronizerSlots[0].state = 'blocked';
+
+  manager.setConnectionMode('polling');
+  capturedOnReconcile?.({
+    networkState: 'available',
+    lifecycleState: 'foreground',
+    requestedMode: 'polling',
+  });
+
+  const second = capturedDataSourceConfigs[1];
+  expect(createdDataSources[0].close).toHaveBeenCalledTimes(1);
+  expect(second.selectorGetter()).toBe('S1');
+  // Park state is the orchestrator's own per-source slot mapping, so a new
+  // data source always starts from fresh, unparked slots.
+  expect(second.synchronizerSlots[0]).toMatchObject({ state: 'available' });
+  expect(second.synchronizerSlots[0]).not.toBe(first.synchronizerSlots[0]);
+  manager.close();
+});
+
+it('drops park state and the selector on identify without debounce', async () => {
+  const manager = createFDv2DataManagerBase(makeBaseConfig({ foregroundMode: 'streaming' }));
+  await identifyManager(manager);
+  const first = capturedDataSourceConfigs[0];
+  first.dataCallback({ type: 'full', updates: [], state: 'S1' });
+
+  await identifyManager(manager);
+
+  const second = capturedDataSourceConfigs[1];
+  expect(createdDataSources[0].close).toHaveBeenCalledTimes(1);
+  expect(second.selectorGetter()).toBeUndefined();
+  // A new identify rebuilds the orchestrator's slot mapping, so park state
+  // never survives it.
+  expect(mockDebounceManager.setRequestedMode).not.toHaveBeenCalled();
   manager.close();
 });

@@ -106,7 +106,7 @@ it('omits the server-directed delay when no failure reports one', () => {
   const errorInfo = errorInfoFromNetworkError('offline');
 
   expect(interrupted(errorInfo, noFallback, 'normal')).not.toHaveProperty('serverDirectedDelay');
-  expect(shutdown(errorInfo, noFallback, 'unexpected')).not.toHaveProperty('serverDirectedDelay');
+  expect(shutdown(errorInfo, noFallback)).not.toHaveProperty('serverDirectedDelay');
 });
 
 it('preserves failure metadata on shutdown and keeps the graceful result shape', () => {
@@ -121,6 +121,11 @@ it('preserves failure metadata on shutdown and keeps the graceful result shape',
     fdv1FallbackTtlMs: 60000,
     failureClass: 'unexpected',
     retryReset: false,
+  });
+  expect(shutdown(errorInfo, noFallback, 'unexpected', 5000)).toMatchObject({
+    state: 'shutdown',
+    failureClass: 'unexpected',
+    serverDirectedDelay: 5000,
   });
   expect(shutdown()).toStrictEqual({
     type: 'status',

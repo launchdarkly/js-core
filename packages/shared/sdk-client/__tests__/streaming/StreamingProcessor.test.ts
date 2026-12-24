@@ -703,7 +703,7 @@ describe('given a stream processor', () => {
       }
     });
 
-    it('restarts the backoff sequence when a new SSE base arrives after failures', () => {
+    it('preserves the backoff sequence when a new SSE base arrives after failures', () => {
       const random = jest.spyOn(Math, 'random').mockReturnValue(0);
       try {
         const strategy = startAndGetStrategy();
@@ -711,7 +711,7 @@ describe('given a stream processor', () => {
         simulateError({ status: 500, message: 'transient again' });
         strategy.setBaseDelay(2500);
         simulateError({ status: 500, message: 'transient after base' });
-        expect(strategy.nextRetryDelay(Date.now())).toEqual(2500);
+        expect(strategy.nextRetryDelay(Date.now())).toEqual(10000);
       } finally {
         random.mockRestore();
       }

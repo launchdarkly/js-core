@@ -7,6 +7,7 @@ import {
 } from '@launchdarkly/js-sdk-common';
 
 import { DataSourcePaths } from '../DataSourceConfig';
+import { LDRequestError } from '../Requestor';
 
 /**
  * Response from an FDv2 poll request, providing access to status code,
@@ -88,7 +89,13 @@ export function makeFDv2Requestor(
         body,
       });
 
-      const responseBody = res.status === 304 ? null : await res.text();
+      let responseBody: string | null;
+      try {
+        responseBody = res.status === 304 ? null : await res.text();
+      } catch (err: any) {
+        const errorStatus = res.status >= 200 && res.status < 300 ? undefined : res.status;
+        throw new LDRequestError(err?.message ?? String(err), errorStatus, res.headers);
+      }
 
       return {
         status: res.status,

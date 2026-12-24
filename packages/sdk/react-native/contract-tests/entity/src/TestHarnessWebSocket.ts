@@ -25,6 +25,7 @@ const CAPABILITIES = [
   'client-event-source-http-errors',
   'retry-conformance-fdv1-streaming',
   'retry-conformance-fdv1-polling',
+  'retry-conformance-fdv2',
   'bootstrap',
   'evaluation-hooks',
   'wrapper',

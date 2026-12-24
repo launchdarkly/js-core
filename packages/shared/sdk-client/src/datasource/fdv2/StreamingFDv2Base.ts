@@ -1,14 +1,17 @@
 import {
+  classifyHttpStatus,
+  classifyTransportFailure,
   EventSource,
+  forStreaming,
   getStreamingUri,
   httpErrorMessage,
   HttpErrorResponse,
   internal,
   LDHeaders,
   LDLogger,
+  readServerDirectedDelayMs,
   Requests,
   ServiceEndpoints,
-  shouldRetry,
 } from '@launchdarkly/js-sdk-common';
 
 import { processFlagEval } from '../flagEvalMapper';
@@ -23,6 +26,7 @@ const {
   goodbye,
   interrupted,
   shutdown,
+  valid,
 } = internal;
 type FDv2SourceResult = internal.FDv2SourceResult;
 
@@ -100,10 +104,12 @@ export function createStreamingBase(config: {
   );
 
   const headers: { [key: string]: string | string[] } = { ...config.headers };
+  let connectionHasBasis = false;
 
   function buildStreamUri(): string {
     const params = [...config.parameters];
     const basis = config.selectorGetter?.();
+    connectionHasBasis = !!basis;
     if (basis) {
       params.push({ key: 'basis', value: encodeURIComponent(basis) });
     }
@@ -122,6 +128,41 @@ export function createStreamingBase(config: {
   let pendingFallback = false;
   let started = false;
   let stopped = false;
+  const retryState = forStreaming(config.initialRetryDelayMillis, config.logger);
+  let streamHealthy = false;
+  let streamResetTimer: ReturnType<typeof setTimeout> | undefined;
+  let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  let nextServerDirectedDelayMs: number | undefined;
+  // The latest SSE retry base applies to failure results until the server replaces it.
+  let sseRetryDelayMs: number | undefined;
+
+  function clearStreamHealth(): void {
+    streamHealthy = false;
+    if (streamResetTimer !== undefined) {
+      clearTimeout(streamResetTimer);
+      streamResetTimer = undefined;
+    }
+    retryState.restartHealthyInterval?.();
+  }
+
+  function noteStreamFailure(failureClass: internal.FailureClass = 'normal'): void {
+    clearStreamHealth();
+    retryState.recordFailure(failureClass);
+  }
+
+  function noteStreamValid(): void {
+    if (streamHealthy) {
+      return;
+    }
+    streamHealthy = true;
+    retryState.recordSuccess();
+    streamResetTimer = setTimeout(() => {
+      streamResetTimer = undefined;
+      if (!stopped && streamHealthy) {
+        resultQueue.put(valid(true));
+      }
+    }, 60000);
+  }
   // The failure event the error filter already reported. A transport that
   // passes the same event object to the filter and then to onerror gets one
   // queued result per failure.
@@ -149,7 +190,7 @@ export function createStreamingBase(config: {
    * Resolves the current fallback directive, optionally overridden by an
    * `incoming` directive from a different source (an in-band goodbye payload
    * or an error-response header). When `incoming` signals fallback, it wins
-   * outright - it carries its own TTL, which takes precedence over anything
+   * outright; it carries its own TTL, which takes precedence over anything
    * deferred at `onopen`, and the pending pair is cleared since it is now
    * superseded. Otherwise, a directive deferred at `onopen` (`pendingFallback`)
    * is promoted into the committed `fdv1Fallback`/`fdv1FallbackTtlMs` state and
@@ -175,11 +216,11 @@ export function createStreamingBase(config: {
 
   /**
    * The single place a result derived from the fallback directive state is
-   * enqueued. It resolves the current directive once via `resolveFallback()`
-   * - passing `incoming` through when the call site has its own directive
-   * source - and hands the result to `build`, which stamps it onto the
-   * result. `shutdown()` is the only path with no fallback state to resolve,
-   * so it still enqueues directly.
+   * enqueued. It resolves the current directive once via `resolveFallback()`,
+   * passing `incoming` through when the call site has its own directive
+   * source, and passes the resolved directive to `build`, which stamps it
+   * onto the result. `shutdown()` is the only path with no fallback state to
+   * resolve, so it still enqueues directly.
    */
   function putWithFallback(
     build: (fallback: internal.FallbackDirective) => FDv2SourceResult,
@@ -191,39 +232,45 @@ export function createStreamingBase(config: {
   function handleAction(action: internal.ProtocolAction, rawData?: unknown): void {
     switch (action.type) {
       case 'payload':
+        if (!connectionHasBasis && action.payload.type !== 'full') {
+          noteStreamFailure();
+          logConnectionResult(false);
+          putWithFallback((fallback) =>
+            interrupted(
+              errorInfoFromInvalidData('Received a delta or up-to-date response without a basis'),
+              fallback,
+              'normal',
+            ),
+          );
+          // eslint-disable-next-line @typescript-eslint/no-use-before-define
+          reconnectAfterProtocolFailure();
+          break;
+        }
+        if (action.payload.type === 'full') {
+          connectionHasBasis = !!action.payload.state;
+        }
+        noteStreamValid();
         logConnectionResult(true);
         putWithFallback((fallback) => changeSet(action.payload, undefined, fallback));
         break;
-
       case 'goodbye': {
-        // An in-band fallback signal in the goodbye data (its own TTL) takes
-        // precedence over a directive deferred at onopen; putWithFallback()
-        // passes it through to resolveFallback() as the incoming override.
+        clearStreamHealth();
         const goodbyeDirective = internal.readGoodbyeFallbackDirective(rawData);
-        putWithFallback(
-          (fallback) =>
-            fallback.fdv1Fallback
-              ? shutdown(errorInfoFromUnknown(action.reason), fallback, 'unexpected')
-              : goodbye(action.reason, fallback),
-          goodbyeDirective,
-        );
+        putWithFallback((fallback) => goodbye(action.reason, fallback), goodbyeDirective);
         break;
       }
-
       case 'serverError':
+        noteStreamFailure();
         putWithFallback((fallback) => interrupted(errorInfoFromUnknown(action.reason), fallback));
         break;
-
       case 'error':
-        // Only actionable errors are queued; informational ones (UNKNOWN_EVENT)
-        // are logged by the protocol handler.
         if (action.kind === 'MISSING_PAYLOAD' || action.kind === 'PROTOCOL_ERROR') {
+          noteStreamFailure();
           putWithFallback((fallback) =>
             interrupted(errorInfoFromInvalidData(action.message), fallback),
           );
         }
         break;
-
       case 'none':
       default:
         break;
@@ -231,42 +278,69 @@ export function createStreamingBase(config: {
   }
 
   function handleError(err: HttpErrorResponse): boolean {
-    // Every branch below queues a result for this failure, so onerror must not
-    // queue another one for the same event.
     filterHandledError = err;
-
-    // A failure without a status is a network failure, not an HTTP error response.
     const errorInfo = err.status
       ? errorInfoFromHttpError(err.status)
       : errorInfoFromNetworkError(err.message || 'IO Error');
+    const failureClass =
+      typeof err.status === 'number' ? classifyHttpStatus(err.status) : classifyTransportFailure();
+    noteStreamFailure(failureClass);
 
-    // Check for FDv1 fallback header (with optional TTL).
     const errHeaders = err.headers ?? {};
-    const directive = internal.readFallbackDirective({
+    const headerReader = {
       get: (name: string) => errHeaders[name.toLowerCase()] ?? null,
-    });
+    };
+    const headerServerDirectedDelay = readServerDirectedDelayMs(headerReader);
+    const serverDirectedDelay = headerServerDirectedDelay ?? sseRetryDelayMs;
+    const directive = internal.readFallbackDirective(headerReader);
+    nextServerDirectedDelayMs = failureClass === 'normal' ? headerServerDirectedDelay : undefined;
+
     if (directive.fdv1Fallback) {
-      // A fallback directive overrides normal retry handling, even for an
-      // otherwise-recoverable HTTP status: the server is telling us to stop
-      // trying FDv2 now rather than keep retrying this connection.
+      nextServerDirectedDelayMs = undefined;
       logConnectionResult(false);
-      putWithFallback((fallback) => shutdown(errorInfo, fallback, 'unexpected'), directive);
+      // The directed-fallback transition needs no park; the extra park a
+      // failed shutdown result causes is only allowed for unexpected failures.
+      putWithFallback(
+        (fallback) =>
+          failureClass === 'unexpected'
+            ? shutdown(errorInfo, fallback, 'unexpected', serverDirectedDelay)
+            : interrupted(errorInfo, fallback, 'normal', false, serverDirectedDelay),
+        directive,
+      );
       return false;
     }
 
-    if (!shouldRetry(err)) {
+    if (failureClass === 'unexpected') {
       config.logger?.error(httpErrorMessage(err, 'streaming request'));
       logConnectionResult(false);
-      putWithFallback((fallback) => shutdown(errorInfo, fallback, 'unexpected'));
+      putWithFallback((fallback) =>
+        shutdown(errorInfo, fallback, 'unexpected', serverDirectedDelay),
+      );
       return false;
     }
 
     config.logger?.warn(httpErrorMessage(err, 'streaming request', 'will retry'));
     logConnectionResult(false);
     logConnectionAttempt();
-    putWithFallback((fallback) => interrupted(errorInfo, fallback));
+    putWithFallback((fallback) =>
+      interrupted(errorInfo, fallback, 'normal', false, serverDirectedDelay),
+    );
     return true;
   }
+
+  const retryDelayStrategy = {
+    nextRetryDelay: (): number => {
+      const directed = nextServerDirectedDelayMs;
+      nextServerDirectedDelayMs = undefined;
+      return directed ?? retryState.nextDelay;
+    },
+    setGoodSince: (): undefined => undefined,
+    setBaseDelay: (baseDelayMs: number): void => {
+      if (retryState.setServerDirectedBase(baseDelayMs)) {
+        sseRetryDelayMs = baseDelayMs;
+      }
+    },
+  };
 
   function attachFDv2Listeners(es: EventSource): void {
     FDV2_EVENT_NAMES.forEach((eventName) => {
@@ -294,6 +368,7 @@ export function createStreamingBase(config: {
             `Stream received data that was unable to be parsed in "${eventName}" message`,
           );
           config.logger?.debug(`Data follows: ${event.data}`);
+          noteStreamFailure();
           putWithFallback((fallback) =>
             interrupted(errorInfoFromInvalidData('Malformed JSON in EventStream'), fallback),
           );
@@ -327,6 +402,14 @@ export function createStreamingBase(config: {
           return;
         }
 
+        // A ping poll's server-directed delay belongs to the poll, not to the
+        // streaming slot. Drop it before the result is queued as a streaming
+        // result.
+        const streamResult =
+          result.type === 'status' && result.serverDirectedDelay !== undefined
+            ? { ...result, serverDirectedDelay: undefined }
+            : result;
+
         // A poll can succeed with no fallback signal of its own even though
         // a directive was deferred at onopen; override the result in that
         // case so the deferred directive still surfaces. When the poll's own
@@ -334,13 +417,17 @@ export function createStreamingBase(config: {
         // TTL from the deferred directive if the poll didn't carry one.
         // Build a new object rather than mutating the poll's result in place.
         putWithFallback((fallback) => {
-          if (!result.fdv1Fallback && fallback.fdv1Fallback) {
-            return { ...result, fdv1Fallback: true, fdv1FallbackTtlMs: fallback.fdv1FallbackTtlMs };
+          if (!streamResult.fdv1Fallback && fallback.fdv1Fallback) {
+            return {
+              ...streamResult,
+              fdv1Fallback: true,
+              fdv1FallbackTtlMs: fallback.fdv1FallbackTtlMs,
+            };
           }
-          if (result.fdv1Fallback && result.fdv1FallbackTtlMs === undefined) {
-            return { ...result, fdv1FallbackTtlMs: fallback.fdv1FallbackTtlMs };
+          if (streamResult.fdv1Fallback && streamResult.fdv1FallbackTtlMs === undefined) {
+            return { ...streamResult, fdv1FallbackTtlMs: fallback.fdv1FallbackTtlMs };
           }
-          return result;
+          return streamResult;
         });
       } catch (err: any) {
         if (stopped) {
@@ -358,122 +445,160 @@ export function createStreamingBase(config: {
     });
   }
 
+  function connect(): void {
+    if (stopped) {
+      return;
+    }
+
+    logConnectionAttempt();
+
+    if (config.body !== undefined) {
+      // A request with a body needs a content type.
+      headers['content-type'] = 'application/json';
+    }
+
+    const es = config.requests.createEventSource(buildStreamUri(), {
+      headers,
+      method: config.method,
+      body: config.body,
+      errorFilter: (error: HttpErrorResponse) => handleError(error),
+      initialRetryDelayMillis: config.initialRetryDelayMillis,
+      readTimeoutMillis: 5 * 60 * 1000,
+      retryResetIntervalMillis: 60 * 1000,
+      retryDelayStrategy,
+      urlBuilder: buildStreamUri,
+    });
+    eventSource = es;
+
+    // Assign every on* slot before attachFDv2Listeners/attachPingListener register listeners
+    // below. An EventSource implementation may implement on* assignment by replacing the
+    // registered listeners of that type; this order keeps the protocol listeners intact
+    // either way. onclose fires only for a deliberate close().
+    es.onclose = () => {
+      config.logger?.info('Closed LaunchDarkly stream connection');
+    };
+
+    es.onerror = (err?: HttpErrorResponse) => {
+      if (stopped) {
+        return;
+      }
+
+      // Suppress only the exact event the filter reported. A transport can
+      // run the filter without a matching onerror dispatch (a stream end, a
+      // clean close), so a boolean mark could go stale and swallow a later
+      // failure that reaches only this slot.
+      const alreadyReported = err !== undefined && err === filterHandledError;
+      filterHandledError = undefined;
+
+      // Server-sent FDv2 error frames and connection failures share the 'error' type, and
+      // both reach this slot. The protocol listener owns the frames; reporting one here too
+      // would replace the real reason with a fabricated network error. Only a protocol frame
+      // carries string `data`; typeof keeps a non-object payload from throwing.
+      if (typeof (err as { data?: unknown } | undefined)?.data === 'string') {
+        return;
+      }
+
+      if (err && typeof err.status === 'number') {
+        // This condition will be handled by the error filter.
+        return;
+      }
+
+      // The React Native transport dispatches a distinct error object carrying
+      // xhrStatus to onerror BEFORE running the filter for the same failure -
+      // an HTTP status, or 0 with a matching status-less filter call for a
+      // network failure. Recording here would advance the retry state twice,
+      // so the filter owns the recording of any failure announced this way.
+      if (err && typeof (err as { xhrStatus?: unknown }).xhrStatus === 'number') {
+        return;
+      }
+
+      if (alreadyReported) {
+        return;
+      }
+      noteStreamFailure();
+      putWithFallback((fallback) =>
+        interrupted(errorInfoFromNetworkError(err?.message || 'IO Error'), fallback),
+      );
+    };
+
+    es.onopen = (e?: { headers?: { [key: string]: string } }) => {
+      if (stopped) {
+        return;
+      }
+      clearStreamHealth();
+      config.logger?.info('Opened LaunchDarkly stream connection');
+      protocolHandler.reset();
+
+      // Reset both the committed and pending directive on every connection
+      // open so a reconnect that does not carry the fallback header clears
+      // any state from a prior attempt. Resetting the committed flag here
+      // does not undo an already-emitted fallback. The result queue is
+      // FIFO, so a `fdv1Fallback: true` result queued before this reconnect
+      // is always drained before anything this connection queues after it,
+      // and the orchestrator closes this instance as soon as it sees that
+      // result; any later result from this reconnect is abandoned unread.
+      fdv1Fallback = false;
+      fdv1FallbackTtlMs = undefined;
+      pendingFallback = false;
+      pendingFallbackTtlMs = undefined;
+
+      // EventSource implementations that expose response headers can detect
+      // FDv1 fallback at connection open. Defer the directive; resolveFallback()
+      // applies it to whatever result is queued next, so a payload already
+      // in flight is delivered first.
+      const openHeaders = e?.headers;
+      if (openHeaders) {
+        const directive = internal.readFallbackDirective({
+          get: (name: string) => openHeaders[name.toLowerCase()] ?? null,
+        });
+        pendingFallback = directive.fdv1Fallback;
+        pendingFallbackTtlMs = directive.fdv1FallbackTtlMs;
+      }
+    };
+
+    es.onretrying = (e) => {
+      config.logger?.info(`Will retry stream connection in ${e.delayMillis} milliseconds`);
+    };
+
+    attachFDv2Listeners(es);
+    attachPingListener(es);
+  }
+
+  function reconnectAfterProtocolFailure(): void {
+    if (stopped || reconnectTimer !== undefined) {
+      return;
+    }
+    const delay = retryState.nextDelay;
+    config.logger?.info(`Will retry stream connection in ${delay} milliseconds`);
+    eventSource?.close();
+    eventSource = undefined;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = undefined;
+      connect();
+    }, delay);
+  }
+
   return {
     start(): void {
       if (started || stopped) {
         return;
       }
       started = true;
-
-      logConnectionAttempt();
-
-      if (config.body !== undefined) {
-        // A request with a body needs a content type.
-        headers['content-type'] = 'application/json';
-      }
-
-      const es = config.requests.createEventSource(buildStreamUri(), {
-        headers,
-        method: config.method,
-        body: config.body,
-        errorFilter: (error: HttpErrorResponse) => handleError(error),
-        initialRetryDelayMillis: config.initialRetryDelayMillis,
-        readTimeoutMillis: 5 * 60 * 1000,
-        retryResetIntervalMillis: 60 * 1000,
-        urlBuilder: buildStreamUri,
-      });
-      eventSource = es;
-
-      // Assign every on* slot before attachFDv2Listeners/attachPingListener register listeners
-      // below. An EventSource implementation may implement on* assignment by replacing the
-      // registered listeners of that type; this order keeps the protocol listeners intact
-      // either way. onclose fires only for a deliberate close().
-      es.onclose = () => {
-        config.logger?.info('Closed LaunchDarkly stream connection');
-      };
-
-      es.onerror = (err?: HttpErrorResponse) => {
-        if (stopped) {
-          return;
-        }
-
-        // Suppress only the exact event the filter reported. A transport can
-        // run the filter without a matching onerror dispatch (a stream end, a
-        // clean close), so a boolean mark could go stale and swallow a later
-        // failure that reaches only this slot.
-        const alreadyReported = err !== undefined && err === filterHandledError;
-        filterHandledError = undefined;
-
-        // Server-sent FDv2 error frames and connection failures share the 'error' type, and
-        // both reach this slot. The protocol listener owns the frames; reporting one here too
-        // would replace the real reason with a fabricated network error. Only a protocol frame
-        // carries string `data`; typeof keeps a non-object payload from throwing.
-        if (typeof (err as { data?: unknown } | undefined)?.data === 'string') {
-          return;
-        }
-
-        if (err && typeof err.status === 'number') {
-          // This condition will be handled by the error filter.
-          return;
-        }
-
-        if (alreadyReported) {
-          return;
-        }
-        putWithFallback((fallback) =>
-          interrupted(errorInfoFromNetworkError(err?.message || 'IO Error'), fallback),
-        );
-      };
-
-      es.onopen = (e?: { headers?: { [key: string]: string } }) => {
-        if (stopped) {
-          return;
-        }
-        config.logger?.info('Opened LaunchDarkly stream connection');
-        protocolHandler.reset();
-
-        // Reset both the committed and pending directive on every connection
-        // open so a reconnect that does not carry the fallback header clears
-        // any state from a prior attempt. Resetting the committed flag here
-        // does not undo an already-emitted fallback: the result queue is
-        // FIFO, so a `fdv1Fallback: true` result queued before this reconnect
-        // is always drained before anything this connection queues after it,
-        // and the orchestrator closes this instance as soon as it sees that
-        // result - any later result from this reconnect is abandoned unread.
-        fdv1Fallback = false;
-        fdv1FallbackTtlMs = undefined;
-        pendingFallback = false;
-        pendingFallbackTtlMs = undefined;
-
-        // EventSource implementations that expose response headers can detect
-        // FDv1 fallback at connection open. Defer the directive; resolveFallback()
-        // applies it to whatever result is queued next, so a payload already
-        // in flight is delivered first.
-        const openHeaders = e?.headers;
-        if (openHeaders) {
-          const directive = internal.readFallbackDirective({
-            get: (name: string) => openHeaders[name.toLowerCase()] ?? null,
-          });
-          pendingFallback = directive.fdv1Fallback;
-          pendingFallbackTtlMs = directive.fdv1FallbackTtlMs;
-        }
-      };
-
-      es.onretrying = (e) => {
-        config.logger?.info(`Will retry stream connection in ${e.delayMillis} milliseconds`);
-      };
-
-      attachFDv2Listeners(es);
-      attachPingListener(es);
+      connect();
     },
 
     close(): void {
       if (stopped) {
         return;
       }
+      clearStreamHealth();
       stopped = true;
       pendingFallback = false;
       pendingFallbackTtlMs = undefined;
+      if (reconnectTimer !== undefined) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+      }
       eventSource?.close();
       eventSource = undefined;
       resultQueue.put(shutdown());

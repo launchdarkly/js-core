@@ -1,3 +1,5 @@
+import { MAX_TIMER_DELAY_MS } from '@launchdarkly/js-sdk-common';
+
 import { FDv2Requestor } from '../../../src/datasource/fdv2/FDv2Requestor';
 import { createPollingSynchronizer } from '../../../src/datasource/fdv2/PollingSynchronizer';
 import { makeHeaders, makeLogger, makeSuccessResponse } from './testHelpers';
@@ -114,6 +116,7 @@ it('stops polling on unexpected shutdown', async () => {
   expect(result2.type).toBe('status');
   if (result2.type === 'status') {
     expect(result2.state).toBe('shutdown');
+    expect(result2.failureClass).toBe('unexpected');
   }
 
   // No more polls should happen
@@ -203,4 +206,123 @@ it('handles 304 responses as changeSet with type none', async () => {
   }
 
   synchronizer.close();
+});
+
+it('emits retryReset on the second consecutive valid poll only once', async () => {
+  const requestor: FDv2Requestor = {
+    poll: jest
+      .fn()
+      .mockImplementation(() => Promise.resolve(makeSuccessResponse({ flag: { value: true } }))),
+  };
+  const synchronizer = createPollingSynchronizer(requestor, logger, () => undefined, 1000);
+
+  await jest.advanceTimersByTimeAsync(0);
+  expect((await synchronizer.next()).retryReset).toBe(false);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect((await synchronizer.next()).retryReset).toBe(true);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect((await synchronizer.next()).retryReset).toBe(false);
+  synchronizer.close();
+});
+
+it('applies a normal Retry-After without shortening the poll cadence', async () => {
+  const requestor: FDv2Requestor = {
+    poll: jest
+      .fn()
+      .mockResolvedValueOnce({
+        status: 429,
+        headers: makeHeaders({ 'retry-after': '5' }),
+        body: null,
+      })
+      .mockResolvedValueOnce(makeSuccessResponse({ flag: { value: true } })),
+  };
+  const synchronizer = createPollingSynchronizer(requestor, logger, () => undefined, 1000);
+
+  await jest.advanceTimersByTimeAsync(0);
+  expect(await synchronizer.next()).toMatchObject({
+    state: 'interrupted',
+    failureClass: 'normal',
+    serverDirectedDelay: 5000,
+  });
+  await jest.advanceTimersByTimeAsync(4999);
+  expect(requestor.poll).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(requestor.poll).toHaveBeenCalledTimes(2);
+  expect((await synchronizer.next()).type).toBe('changeSet');
+  synchronizer.close();
+});
+
+it('backs off exponentially on consecutive normal failures', async () => {
+  const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+  const requestor: FDv2Requestor = {
+    poll: jest.fn().mockResolvedValue({ status: 500, headers: makeHeaders(), body: null }),
+  };
+  const synchronizer = createPollingSynchronizer(requestor, logger, () => undefined, 1000);
+
+  try {
+    await jest.advanceTimersByTimeAsync(0);
+    expect(await synchronizer.next()).toMatchObject({ state: 'interrupted' });
+    expect(requestor.poll).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(999);
+    expect(requestor.poll).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(requestor.poll).toHaveBeenCalledTimes(2);
+    expect(await synchronizer.next()).toMatchObject({ state: 'interrupted' });
+
+    await jest.advanceTimersByTimeAsync(1999);
+    expect(requestor.poll).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(requestor.poll).toHaveBeenCalledTimes(3);
+  } finally {
+    synchronizer.close();
+    random.mockRestore();
+  }
+});
+
+it('clamps the poll timer delay to MAX_TIMER_DELAY_MS', async () => {
+  const setTimeoutSpy = jest.spyOn(global, 'setTimeout');
+  const requestor: FDv2Requestor = {
+    poll: jest.fn().mockResolvedValue(makeSuccessResponse({ flag: { value: true } })),
+  };
+  const synchronizer = createPollingSynchronizer(
+    requestor,
+    logger,
+    () => undefined,
+    MAX_TIMER_DELAY_MS + 1000,
+  );
+
+  try {
+    await jest.advanceTimersByTimeAsync(0);
+    expect((await synchronizer.next()).type).toBe('changeSet');
+    expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), MAX_TIMER_DELAY_MS);
+  } finally {
+    synchronizer.close();
+    setTimeoutSpy.mockRestore();
+  }
+});
+
+it('does not count basis-less up-to-date responses toward retryReset', async () => {
+  const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+  const requestor: FDv2Requestor = {
+    poll: jest.fn().mockResolvedValue({ status: 304, headers: makeHeaders(), body: null }),
+  };
+  const synchronizer = createPollingSynchronizer(requestor, logger, () => undefined, 1000);
+
+  try {
+    await jest.advanceTimersByTimeAsync(0);
+    expect(await synchronizer.next()).toMatchObject({
+      state: 'interrupted',
+      retryReset: false,
+    });
+
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(await synchronizer.next()).toMatchObject({
+      state: 'interrupted',
+      retryReset: false,
+    });
+  } finally {
+    synchronizer.close();
+    random.mockRestore();
+  }
 });

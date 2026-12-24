@@ -10,7 +10,7 @@ import type { Payload } from './protocolHandler';
 
 /** The RETRY classification of a failure. A synchronizer retries a `normal`
  * failure itself. The orchestrator parks the source on an `unexpected`
- * failure. An initializer is single-shot under either class.
+ * failure. Initializers follow their own retry policy.
  */
 export type FailureClass = 'normal' | 'unexpected';
 
@@ -73,8 +73,8 @@ export interface ChangeSetResult {
   acknowledge?: () => void;
 }
 
-/** A state-transition result (valid, interrupted, shutdown, or
- * goodbye) with no payload.
+/** A state-transition result (valid, interrupted, shutdown, or goodbye) with no
+ * payload.
  */
 export interface StatusResult {
   type: 'status';
@@ -150,8 +150,8 @@ export function valid(retryReset = false, fallback: FallbackDirective = NO_FALLB
 
 /**
  * Signals a transient error. A synchronizer retries a normal failure itself;
- * the orchestrator parks it on an unexpected one. For an initializer this is
- * terminal since there is no retry loop.
+ * the orchestrator parks it on an unexpected one. Initializers follow their
+ * own retry policy.
  */
 export function interrupted(
   errorInfo?: DataSourceStatusErrorInfo,
@@ -172,8 +172,8 @@ export function interrupted(
   };
 }
 
-/** Signals a server-initiated disconnect. The synchronizer will reconnect;
- * the orchestrator does not block this source.
+/** Signals a server-initiated disconnect. The synchronizer will reconnect; the
+ * orchestrator does not block this source.
  *
  * @param reason Human-readable description of why the server closed the stream.
  * @param fallback The FDv1 fallback directive, if one was observed.

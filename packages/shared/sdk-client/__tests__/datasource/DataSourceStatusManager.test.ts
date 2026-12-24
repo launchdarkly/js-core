@@ -17,6 +17,13 @@ describe('DataSourceStatusManager', () => {
     expect(underTest.status.state).toEqual(DataSourceState.Initializing);
   });
 
+  test('it moves to interrupted on an explicit request while initializing', async () => {
+    const underTest = createDataSourceStatusManager(new LDEmitter());
+    underTest.requestStateUpdate(DataSourceState.Initializing);
+    underTest.requestStateUpdate(DataSourceState.Interrupted);
+    expect(underTest.status.state).toEqual(DataSourceState.Interrupted);
+  });
+
   test('it moves to closed if receives unrecoverable error', async () => {
     const underTest = createDataSourceStatusManager(new LDEmitter());
     underTest.requestStateUpdate(DataSourceState.Initializing);

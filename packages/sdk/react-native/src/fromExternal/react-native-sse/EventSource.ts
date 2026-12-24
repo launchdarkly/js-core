@@ -14,6 +14,7 @@
  */
 import {
   EventSourceRetryDelayStrategy,
+  MAX_SERVER_DIRECTED_DELAY_MS,
   monotonicNow,
 } from '@launchdarkly/js-client-sdk-common';
 
@@ -42,6 +43,28 @@ export function backoff(base: number, retryCount: number) {
 
 export function jitter(computedDelayMillis: number) {
   return computedDelayMillis - Math.trunc(Math.random() * jitterRatio * computedDelayMillis);
+}
+
+function responseHeaders(xhr: XMLHttpRequest): Record<string, string> | undefined {
+  try {
+    const raw = xhr.getAllResponseHeaders?.();
+    if (!raw) {
+      return undefined;
+    }
+    const headers: Record<string, string> = {};
+    raw
+      .trim()
+      .split(/[\r\n]+/)
+      .forEach((line) => {
+        const index = line.indexOf(':');
+        if (index > 0) {
+          headers[line.slice(0, index).trim().toLowerCase()] = line.slice(index + 1).trim();
+        }
+      });
+    return Object.keys(headers).length > 0 ? headers : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export default class EventSource<E extends string = never> {
@@ -75,6 +98,7 @@ export default class EventSource<E extends string = never> {
   private _logger?: any;
   private _urlBuilder?: () => string;
   private _retryDelayStrategy?: EventSourceRetryDelayStrategy;
+  private _terminalFailureHandled = false;
 
   // Whether at least one event has been received on the current connection.
   // Used to anchor the retry strategy's healthy-reset on first data.
@@ -110,8 +134,20 @@ export default class EventSource<E extends string = never> {
     return delay;
   }
 
+  private _markTerminalFailure(): boolean {
+    if (this._terminalFailureHandled) {
+      return false;
+    }
+    this._terminalFailureHandled = true;
+    return true;
+  }
+
   private _tryConnect(initialConnection: boolean = false) {
-    let delay = initialConnection ? 0 : this._getNextRetryDelay();
+    if (this._status === this.CLOSED) {
+      return;
+    }
+    clearTimeout(this._connectTimer);
+    const delay = initialConnection ? 0 : this._getNextRetryDelay();
     if (initialConnection) {
       this._logger?.debug(`[EventSource] opening new connection.`);
     } else {
@@ -120,6 +156,10 @@ export default class EventSource<E extends string = never> {
     }
 
     this._connectTimer = setTimeout(() => {
+      this._connectTimer = undefined;
+      if (this._status === this.CLOSED) {
+        return;
+      }
       if (!initialConnection) {
         this.close();
       }
@@ -131,6 +171,7 @@ export default class EventSource<E extends string = never> {
   private _open() {
     try {
       this._lastIndexProcessed = 0;
+      this._terminalFailureHandled = false;
       this._status = this.CONNECTING;
       // Re-arm so the retry strategy's healthy-reset is measured per connection.
       this._firstEventAnchored = false;
@@ -199,19 +240,25 @@ export default class EventSource<E extends string = never> {
           }(${this._xhr.readyState}), status: ${this._xhr.status}`,
         );
 
+        const successfulResponse = this._xhr.status >= 200 && this._xhr.status < 400;
         if (
           this._xhr.readyState !== XMLHttpRequest.DONE &&
-          this._xhr.readyState !== XMLHttpRequest.LOADING
+          this._xhr.readyState !== XMLHttpRequest.LOADING &&
+          !(this._xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED && successfulResponse)
         ) {
           return;
         }
 
-        if (this._xhr.status >= 200 && this._xhr.status < 400) {
+        if (successfulResponse) {
           if (this._status === this.CONNECTING) {
             this._retryCount = 0;
             this._status = this.OPEN;
-            this.dispatch('open', { type: 'open' });
+            this.dispatch('open', { type: 'open', headers: responseHeaders(this._xhr) });
             this._logger?.debug('[EventSource][onreadystatechange][OPEN] Connection opened.');
+          }
+
+          if (this._xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED) {
+            return;
           }
 
           // retry from server gets set here
@@ -219,6 +266,9 @@ export default class EventSource<E extends string = never> {
 
           if (this._xhr.readyState === XMLHttpRequest.DONE) {
             this._logger?.debug('[EventSource][onreadystatechange][DONE] Operation done.');
+            if (!this._markTerminalFailure()) {
+              return;
+            }
 
             // A clean server close (2xx, stream ended) is still a connection
             // failure that must be recorded before reconnecting. Route it through
@@ -229,8 +279,10 @@ export default class EventSource<E extends string = never> {
             if (!this._retryAndHandleError) {
               this._tryConnect();
             } else {
+              const headers = responseHeaders(this._xhr);
               const shouldRetry = this._retryAndHandleError({
                 message: 'stream closed by server',
+                ...(headers !== undefined && { headers }),
               });
 
               if (shouldRetry) {
@@ -250,15 +302,20 @@ export default class EventSource<E extends string = never> {
 
           if (this._xhr.readyState === XMLHttpRequest.DONE) {
             this._logger?.debug('[EventSource][onreadystatechange][ERROR] Response status error.');
+            if (!this._markTerminalFailure()) {
+              return;
+            }
 
             if (!this._retryAndHandleError) {
               // by default just try and reconnect if there's an error.
               this._tryConnect();
             } else {
               // custom retry logic taking into account status codes.
+              const headers = responseHeaders(this._xhr);
               const shouldRetry = this._retryAndHandleError({
                 status: this._xhr.status,
                 message: this._xhr.responseText,
+                ...(headers !== undefined && { headers }),
               });
 
               if (shouldRetry) {
@@ -270,7 +327,7 @@ export default class EventSource<E extends string = never> {
       };
 
       this._xhr.onerror = () => {
-        if (this._status === this.CLOSED) {
+        if (this._status === this.CLOSED || !this._markTerminalFailure()) {
           return;
         }
 
@@ -281,6 +338,21 @@ export default class EventSource<E extends string = never> {
           xhrStatus: this._xhr.status,
           xhrState: this._xhr.readyState,
         });
+
+        if (!this._retryAndHandleError) {
+          this._tryConnect();
+        } else {
+          const headers = responseHeaders(this._xhr);
+          if (
+            this._retryAndHandleError({
+              status: this._xhr.status,
+              message: this._xhr.responseText,
+              ...(headers !== undefined && { headers }),
+            })
+          ) {
+            this._tryConnect();
+          }
+        }
       };
 
       if (this._body) {
@@ -316,7 +388,6 @@ export default class EventSource<E extends string = never> {
     }
 
     let data = [];
-    let retry = 0;
     let line = '';
 
     for (let i = 0; i < parts.length; i++) {
@@ -324,10 +395,11 @@ export default class EventSource<E extends string = never> {
       if (line.indexOf('event') === 0) {
         this._eventType = line.replace(/event:?\s*/, '') as EventType<E>;
       } else if (line.indexOf('retry') === 0) {
-        retry = parseInt(line.replace(/retry:?\s*/, ''), 10);
-        if (!Number.isNaN(retry)) {
-          // GOTCHA: Ignore the server retry recommendation. Use our own custom getNextRetryDelay logic.
-          // this.pollingInterval = retry;
+        const rawRetry = line.replace(/^retry:?\s*/, '');
+        if (/^\d+$/.test(rawRetry)) {
+          // SSE retry values are in milliseconds. Cap them at one hour.
+          const retryDelay = Math.min(Number(rawRetry), MAX_SERVER_DIRECTED_DELAY_MS);
+          this._retryDelayStrategy?.setBaseDelay(retryDelay);
         }
       } else if (line.indexOf('data') === 0) {
         data.push(line.replace(/data:?\s*/, ''));
@@ -396,7 +468,7 @@ export default class EventSource<E extends string = never> {
 
     switch (type) {
       case 'open':
-        this.onopen();
+        this.onopen(data);
         break;
       case 'close':
         this.onclose();
@@ -427,7 +499,7 @@ export default class EventSource<E extends string = never> {
     return this._status;
   }
 
-  onopen() {}
+  onopen(_e: any) {}
   onclose() {}
   onerror(_err: any) {}
   onretrying(_e: any) {}

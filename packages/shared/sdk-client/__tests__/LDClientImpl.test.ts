@@ -2,6 +2,7 @@ import { AutoEnvAttributes, clone, Hasher, LDLogger } from '@launchdarkly/js-sdk
 
 import { LDContext } from '../src/api/LDContext';
 import { DataSourceState } from '../src/datasource/DataSourceStatus';
+import { IdentifySupersededError } from '../src/datasource/IdentifySupersededError';
 import LDClientImpl from '../src/LDClientImpl';
 import { Flags } from '../src/types';
 import { createBasicPlatform } from './createBasicPlatform';
@@ -110,6 +111,70 @@ describe('sdk-client object', () => {
       test1: 's1',
       'this-is-a-test': true,
     });
+  });
+
+  test('a valid newer identify supersedes the active identify', async () => {
+    let pendingResolve: (() => void) | undefined;
+    let pendingReject: ((err: Error) => void) | undefined;
+    const identify = jest.fn((resolve: () => void, reject: (err: Error) => void) => {
+      pendingResolve = resolve;
+      pendingReject = reject;
+      return Promise.resolve();
+    });
+    const supersedePendingIdentify = jest.fn(() => {
+      const reject = pendingReject;
+      pendingReject = undefined;
+      reject?.(new IdentifySupersededError());
+    });
+    const client = new LDClientImpl(
+      testSdkKey,
+      AutoEnvAttributes.Disabled,
+      mockPlatform,
+      { logger, sendEvents: false },
+      () => ({ identify, supersedePendingIdentify, close: jest.fn() }) as any,
+    );
+
+    const first = client.identifyResult({ kind: 'user', key: 'first' });
+    await Promise.resolve();
+    await Promise.resolve();
+    const second = client.identifyResult({ kind: 'user', key: 'second' });
+
+    await expect(first).resolves.toEqual({ status: 'shed' });
+    expect(supersedePendingIdentify).toHaveBeenCalledTimes(1);
+    expect(identify).toHaveBeenCalledTimes(2);
+    pendingResolve?.();
+    await expect(second).resolves.toEqual({ status: 'completed' });
+    await client.close();
+  });
+
+  test('an invalid newer identify does not supersede the active identify', async () => {
+    let pendingResolve: (() => void) | undefined;
+    const identify = jest.fn((resolve: () => void) => {
+      pendingResolve = resolve;
+      return Promise.resolve();
+    });
+    const supersedePendingIdentify = jest.fn();
+    const client = new LDClientImpl(
+      testSdkKey,
+      AutoEnvAttributes.Disabled,
+      mockPlatform,
+      { logger, sendEvents: false },
+      () => ({ identify, supersedePendingIdentify, close: jest.fn() }) as any,
+    );
+
+    const first = client.identifyResult({ kind: 'user', key: 'first' });
+    await Promise.resolve();
+    await Promise.resolve();
+    // @ts-expect-error - invalid context
+    const invalid = client.identifyResult({ kind: 'car' });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(supersedePendingIdentify).not.toHaveBeenCalled();
+    pendingResolve?.();
+    await expect(first).resolves.toEqual({ status: 'completed' });
+    await expect(invalid).resolves.toMatchObject({ status: 'error' });
+    await client.close();
   });
 
   test('identify success', async () => {

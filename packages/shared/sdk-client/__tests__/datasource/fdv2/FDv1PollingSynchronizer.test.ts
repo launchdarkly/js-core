@@ -1,6 +1,8 @@
+import { internal, MAX_TIMER_DELAY_MS } from '@launchdarkly/js-sdk-common';
+
 import { createFDv1PollingSynchronizer } from '../../../src/datasource/fdv2/FDv1PollingSynchronizer';
 import { LDRequestError, Requestor } from '../../../src/datasource/Requestor';
-import { makeLogger } from './testHelpers';
+import { makeHeaders, makeLogger } from './testHelpers';
 
 const logger = makeLogger();
 
@@ -188,6 +190,7 @@ it('produces unexpected shutdown on an unrecoverable HTTP error and stops pollin
   expect(result.type).toBe('status');
   if (result.type === 'status') {
     expect(result.state).toBe('shutdown');
+    expect(result.failureClass).toBe('unexpected');
     expect(result.fdv1Fallback).toBe(false);
   }
 
@@ -348,4 +351,160 @@ it('produces a network error as interrupted when requestor throws without status
   }
 
   sync.close();
+});
+
+it('emits retryReset on the second consecutive valid FDv1 poll', async () => {
+  const requestor = makeFDv1Requestor(makeFDv1Flags({ flag: { value: true } }));
+  const synchronizer = createFDv1PollingSynchronizer(requestor, 1000, logger);
+
+  const first = synchronizer.next();
+  await jest.advanceTimersByTimeAsync(0);
+  expect((await first).retryReset).toBe(false);
+  const second = synchronizer.next();
+  await jest.advanceTimersByTimeAsync(1000);
+  expect((await second).retryReset).toBe(true);
+  synchronizer.close();
+});
+
+it('applies Retry-After to a normal FDv1 failure', async () => {
+  const requestor: Requestor = {
+    requestPayload: jest
+      .fn()
+      .mockRejectedValueOnce(
+        new LDRequestError('limited', 429, makeHeaders({ 'retry-after': '5' })),
+      )
+      .mockResolvedValueOnce(makeFDv1Flags({ flag: { value: true } })),
+  };
+  const synchronizer = createFDv1PollingSynchronizer(requestor, 1000, logger);
+
+  const first = synchronizer.next();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(await first).toMatchObject({
+    state: 'interrupted',
+    failureClass: 'normal',
+    serverDirectedDelay: 5000,
+  });
+  const second = synchronizer.next();
+  await jest.advanceTimersByTimeAsync(4999);
+  expect(requestor.requestPayload).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(requestor.requestPayload).toHaveBeenCalledTimes(2);
+  expect((await second).type).toBe('changeSet');
+  synchronizer.close();
+});
+
+it('stamps a fallback directive from a successful poll onto the changeSet', async () => {
+  const requestor: Requestor = {
+    requestPayload: jest.fn(),
+    requestPayloadWithHeaders: jest.fn().mockResolvedValue({
+      body: makeFDv1Flags({ flag: { value: true } }),
+      headers: makeHeaders({ 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '3600' }),
+    }),
+  };
+  const synchronizer = createFDv1PollingSynchronizer(requestor, 30000, logger);
+
+  const nextPromise = synchronizer.next();
+  await jest.advanceTimersByTimeAsync(0);
+  const result = await nextPromise;
+
+  expect(result.type).toBe('changeSet');
+  if (result.type === 'changeSet') {
+    expect(result.fdv1Fallback).toBe(true);
+    expect(result.fdv1FallbackTtlMs).toBe(3600000);
+  }
+
+  synchronizer.close();
+});
+
+it('keeps NO_FALLBACK on a successful poll without a directive header', async () => {
+  const requestor: Requestor = {
+    requestPayload: jest.fn(),
+    requestPayloadWithHeaders: jest.fn().mockResolvedValue({
+      body: makeFDv1Flags({ flag: { value: true } }),
+      headers: makeHeaders(),
+    }),
+  };
+  const synchronizer = createFDv1PollingSynchronizer(requestor, 30000, logger);
+
+  const nextPromise = synchronizer.next();
+  await jest.advanceTimersByTimeAsync(0);
+  const result = await nextPromise;
+
+  expect(result.fdv1Fallback).toBe(false);
+  expect(result.fdv1FallbackTtlMs).toBeUndefined();
+
+  synchronizer.close();
+});
+
+it('stamps a fallback directive from an error response onto the interruption', async () => {
+  const requestor: Requestor = {
+    requestPayload: jest
+      .fn()
+      .mockRejectedValueOnce(
+        new LDRequestError('limited', 429, makeHeaders({ 'x-ld-fd-fallback': 'true' })),
+      )
+      .mockResolvedValueOnce(makeFDv1Flags({ flag: { value: true } })),
+  };
+  const synchronizer = createFDv1PollingSynchronizer(requestor, 1000, logger);
+
+  const first = synchronizer.next();
+  await jest.advanceTimersByTimeAsync(0);
+  const result = await first;
+
+  expect(result.type).toBe('status');
+  if (result.type === 'status') {
+    expect(result.state).toBe('interrupted');
+    expect(result.fdv1Fallback).toBe(true);
+    expect(result.fdv1FallbackTtlMs).toBeGreaterThanOrEqual(
+      internal.DEFAULT_FDV1_FALLBACK_TTL_MS / 2,
+    );
+    expect(result.fdv1FallbackTtlMs).toBeLessThanOrEqual(internal.DEFAULT_FDV1_FALLBACK_TTL_MS);
+  }
+
+  synchronizer.close();
+});
+
+it('clamps the poll timer delay to MAX_TIMER_DELAY_MS', async () => {
+  const setTimeoutSpy = jest.spyOn(global, 'setTimeout');
+  const requestor = makeFDv1Requestor(makeFDv1Flags({ flag: { value: true } }));
+  const synchronizer = createFDv1PollingSynchronizer(requestor, MAX_TIMER_DELAY_MS + 1000, logger);
+
+  try {
+    const first = synchronizer.next();
+    await jest.advanceTimersByTimeAsync(0);
+    expect((await first).type).toBe('changeSet');
+    expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), MAX_TIMER_DELAY_MS);
+  } finally {
+    synchronizer.close();
+    setTimeoutSpy.mockRestore();
+  }
+});
+
+it('backs off exponentially on consecutive normal FDv1 failures', async () => {
+  const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+  const requestor: Requestor = {
+    requestPayload: jest.fn().mockRejectedValue(new LDRequestError('Server error', 503)),
+  };
+  const synchronizer = createFDv1PollingSynchronizer(requestor, 1000, logger);
+
+  try {
+    const first = synchronizer.next();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(await first).toMatchObject({ state: 'interrupted' });
+    expect(requestor.requestPayload).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(999);
+    expect(requestor.requestPayload).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(requestor.requestPayload).toHaveBeenCalledTimes(2);
+    expect(await synchronizer.next()).toMatchObject({ state: 'interrupted' });
+
+    await jest.advanceTimersByTimeAsync(1999);
+    expect(requestor.requestPayload).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(requestor.requestPayload).toHaveBeenCalledTimes(3);
+  } finally {
+    synchronizer.close();
+    random.mockRestore();
+  }
 });

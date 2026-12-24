@@ -154,6 +154,48 @@ describe('EventSource', () => {
     expect(es._retryCount).toEqual(0);
   });
 
+  test('forwards a valid server retry field to the injected retry delay strategy', () => {
+    const retryDelayStrategy = {
+      nextRetryDelay: jest.fn((_nowMs: number) => 300000),
+      setGoodSince: jest.fn((_timeMs?: number) => {}),
+      setBaseDelay: jest.fn((_baseDelayMs: number) => {}),
+    };
+    const es = new EventSource<EventName>(uri, { logger, retryDelayStrategy });
+
+    // @ts-ignore - private
+    es._handleEvent('retry: 9000\n\n');
+
+    expect(retryDelayStrategy.setBaseDelay).toHaveBeenCalledWith(9000);
+  });
+
+  test('caps a server retry field at one hour', () => {
+    const retryDelayStrategy = {
+      nextRetryDelay: jest.fn((_nowMs: number) => 300000),
+      setGoodSince: jest.fn((_timeMs?: number) => {}),
+      setBaseDelay: jest.fn((_baseDelayMs: number) => {}),
+    };
+    const es = new EventSource<EventName>(uri, { logger, retryDelayStrategy });
+
+    // @ts-ignore - private
+    es._handleEvent('retry: 3600001\n\n');
+
+    expect(retryDelayStrategy.setBaseDelay).toHaveBeenCalledWith(3600000);
+  });
+
+  test('ignores a malformed server retry field', () => {
+    const retryDelayStrategy = {
+      nextRetryDelay: jest.fn((_nowMs: number) => 300000),
+      setGoodSince: jest.fn((_timeMs?: number) => {}),
+      setBaseDelay: jest.fn((_baseDelayMs: number) => {}),
+    };
+    const es = new EventSource<EventName>(uri, { logger, retryDelayStrategy });
+
+    // @ts-ignore - private
+    es._handleEvent('retry: abc\n\n');
+
+    expect(retryDelayStrategy.setBaseDelay).not.toHaveBeenCalled();
+  });
+
   test('anchors the retryDelayStrategy healthy-reset on the first received event only', () => {
     const retryDelayStrategy = {
       nextRetryDelay: jest.fn((_nowMs: number) => 300000),
@@ -222,5 +264,124 @@ describe('EventSource', () => {
 
     // A reconnect is scheduled rather than the stream permanently stopping.
     expect(es.onretrying).toHaveBeenCalled();
+  });
+
+  test('routes onerror through the error filter and reconnects', () => {
+    const retryAndHandleError = jest.fn(() => true);
+    const es = new EventSource<EventName>(uri, { logger, retryAndHandleError });
+    es.onretrying = jest.fn();
+
+    // Open the connection so the onerror handler is wired up.
+    jest.runAllTimers();
+
+    mockXhr.status = 0;
+    mockXhr.readyState = 4;
+    mockXhr.responseText = '';
+    mockXhr.onerror();
+
+    expect(retryAndHandleError).toHaveBeenCalledTimes(1);
+    expect(retryAndHandleError).toHaveBeenCalledWith({ status: 0, message: '' });
+    expect(es.onretrying).toHaveBeenCalled();
+  });
+
+  test('records one terminal failure when onreadystatechange and onerror both fire', () => {
+    (window.XMLHttpRequest as any).DONE = 4;
+    eventSource.close();
+
+    const retryAndHandleError = jest.fn(() => true);
+    const es = new EventSource<EventName>(uri, { logger, retryAndHandleError });
+    es.onretrying = jest.fn();
+
+    jest.runAllTimers();
+    mockXhr.status = 0;
+    mockXhr.readyState = 4;
+    mockXhr.responseText = '';
+    mockXhr.onreadystatechange();
+    mockXhr.onerror();
+
+    expect(retryAndHandleError).toHaveBeenCalledTimes(1);
+    expect(es.onretrying).toHaveBeenCalledTimes(1);
+
+    es.close();
+    jest.runAllTimers();
+    expect(mockXhr.open).toHaveBeenCalledTimes(1);
+  });
+
+  test('passes response headers to the open event and error filter', () => {
+    (window.XMLHttpRequest as any).DONE = 4;
+
+    const retryAndHandleError = jest.fn(() => true);
+    const es = new EventSource<EventName>(uri, { logger, retryAndHandleError });
+    es.onretrying = jest.fn();
+
+    mockXhr.getAllResponseHeaders = jest.fn(
+      () => 'Retry-After: 30\r\nX-LD-FD-Fallback: true\r\n',
+    );
+
+    jest.runAllTimers();
+    mockXhr.status = 429;
+    mockXhr.readyState = 4;
+    mockXhr.responseText = '';
+    mockXhr.onreadystatechange();
+
+    expect(retryAndHandleError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 429,
+        headers: { 'retry-after': '30', 'x-ld-fd-fallback': 'true' },
+      }),
+    );
+  });
+
+  it('opens when response headers are available and does not reopen at DONE', () => {
+    (window.XMLHttpRequest as any).HEADERS_RECEIVED = 2;
+    (window.XMLHttpRequest as any).DONE = 4;
+
+    const es = new EventSource<EventName>(uri, { logger });
+    const openListener = jest.fn();
+    const openProperty = jest.fn();
+    es.addEventListener('open', openListener);
+    es.onopen = openProperty;
+    mockXhr.getAllResponseHeaders = jest.fn(() => 'Retry-After: 30\r\n');
+
+    jest.runAllTimers();
+    mockXhr.status = 200;
+    mockXhr.responseText = '';
+    mockXhr.readyState = 2;
+    mockXhr.onreadystatechange();
+
+    expect(openListener).toHaveBeenCalledTimes(1);
+    expect(openListener).toHaveBeenCalledWith(
+      expect.objectContaining({ headers: { 'retry-after': '30' } }),
+    );
+    expect(openProperty).toHaveBeenCalledTimes(1);
+
+    mockXhr.readyState = 4;
+    mockXhr.responseText = '';
+    mockXhr.onreadystatechange();
+
+    expect(openListener).toHaveBeenCalledTimes(1);
+    expect(openProperty).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not open or report an error for an error status before DONE', () => {
+    (window.XMLHttpRequest as any).HEADERS_RECEIVED = 2;
+    (window.XMLHttpRequest as any).DONE = 4;
+
+    eventSource.onopen = jest.fn();
+    eventSource.onerror = jest.fn();
+    jest.runAllTimers();
+    mockXhr.status = 500;
+    mockXhr.responseText = 'failure';
+    mockXhr.readyState = 2;
+    mockXhr.onreadystatechange();
+
+    expect(eventSource.onopen).not.toHaveBeenCalled();
+    expect(eventSource.onerror).not.toHaveBeenCalled();
+
+    mockXhr.readyState = 4;
+    mockXhr.onreadystatechange();
+
+    expect(eventSource.onopen).not.toHaveBeenCalled();
+    expect(eventSource.onerror).toHaveBeenCalledTimes(1);
   });
 });

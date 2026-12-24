@@ -1,4 +1,4 @@
-import { LDLogger } from '@launchdarkly/js-sdk-common';
+import { internal, LDLogger } from '@launchdarkly/js-sdk-common';
 
 import { PingHandler } from '../../../src/datasource/fdv2/StreamingFDv2Base';
 import {
@@ -16,6 +16,10 @@ let logger: LDLogger;
 
 beforeEach(() => {
   logger = createMockLogger();
+});
+
+afterEach(() => {
+  jest.useRealTimers();
 });
 
 it('creates EventSource with correct URI and options', () => {
@@ -130,7 +134,7 @@ it('produces a partial changeSet for incremental updates', async () => {
 it('produces a changeSet with type none for intent code none', async () => {
   const mockEventSource = createMockEventSource();
   const mockRequests = createMockRequests(mockEventSource);
-  const base = createBase(mockRequests, logger);
+  const base = createBase(mockRequests, logger, { selectorGetter: () => '(p:test:1)' });
   base.start();
 
   simulateEvent(mockEventSource, 'server-intent', {
@@ -145,6 +149,84 @@ it('produces a changeSet with type none for intent code none', async () => {
   expect(result.payload.updates).toHaveLength(0);
 
   base.close();
+});
+
+it('interrupts on an up-to-date response when the request had no basis', async () => {
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+
+  simulateEvent(mockEventSource, 'server-intent', {
+    payloads: [{ intentCode: 'none', id: 'p1', target: 1, reason: 'up-to-date' }],
+  });
+
+  const result = await base.takeResult();
+  expect(result).toMatchObject({
+    type: 'status',
+    state: 'interrupted',
+    failureClass: 'normal',
+    errorInfo: { kind: 'INVALID_DATA' },
+  });
+
+  base.close();
+});
+
+it('does not treat a full transfer with an empty selector as a basis', async () => {
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+
+  sendFullTransfer(mockEventSource, [{ key: 'flag-a', version: 1, value: true }], 'p1', 1, '');
+  expect((await base.takeResult()).type).toBe('changeSet');
+
+  simulateEvent(mockEventSource, 'server-intent', {
+    payloads: [{ intentCode: 'xfer-changes', id: 'p2', target: 2, reason: 'update' }],
+  });
+  simulateEvent(mockEventSource, 'put-object', {
+    kind: 'flag-eval',
+    key: 'flag-a',
+    version: 2,
+    object: { value: false, trackEvents: false },
+  });
+  simulateEvent(mockEventSource, 'payload-transferred', { state: 'p2', version: 2 });
+
+  expect(await base.takeResult()).toMatchObject({
+    type: 'status',
+    state: 'interrupted',
+    failureClass: 'normal',
+    errorInfo: { kind: 'INVALID_DATA' },
+  });
+
+  base.close();
+});
+
+it('closes and reconnects after a basis-less streaming response', async () => {
+  jest.useFakeTimers();
+  try {
+    const mockEventSource = createMockEventSource();
+    const mockRequests = createMockRequests(mockEventSource);
+    const base = createBase(mockRequests, logger);
+    base.start();
+
+    simulateEvent(mockEventSource, 'server-intent', {
+      payloads: [{ intentCode: 'none', id: 'p1', target: 1, reason: 'up-to-date' }],
+    });
+    expect(await base.takeResult()).toMatchObject({
+      type: 'status',
+      state: 'interrupted',
+      failureClass: 'normal',
+    });
+
+    await jest.advanceTimersByTimeAsync(30 * 1000);
+
+    expect(mockEventSource.close).toHaveBeenCalled();
+    expect(mockRequests.createEventSource).toHaveBeenCalledTimes(2);
+    base.close();
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('produces a goodbye status result', async () => {
@@ -264,6 +346,7 @@ describe.each([408, 429, 500, 503])('given recoverable HTTP error %d', (status) 
     expect(result.state).toBe('interrupted');
     expect(result.errorInfo?.kind).toBe('ERROR_RESPONSE');
     expect(result.errorInfo?.statusCode).toBe(status);
+    expect(result.failureClass).toBe('normal');
 
     base.close();
   });
@@ -289,6 +372,7 @@ describe.each([401, 403])('given irrecoverable HTTP error %d', (status) => {
 
     expect(result.state).toBe('shutdown');
     expect(result.errorInfo?.statusCode).toBe(status);
+    expect(result.failureClass).toBe('unexpected');
 
     base.close();
   });
@@ -312,7 +396,11 @@ it('detects x-ld-fd-fallback header and sets fdv1Fallback', async () => {
   expect(result.type).toBe('status');
   if (result.type !== 'status') return;
 
-  expect(result.state).toBe('shutdown');
+  // A 200 classifies as a normal failure, so the directive must surface on an
+  // interrupted result, not a terminal one (the orchestrator performs the
+  // directed fallback transition either way).
+  expect(result.state).toBe('interrupted');
+  expect(result.failureClass).toBe('normal');
   expect(result.fdv1Fallback).toBe(true);
 
   base.close();
@@ -380,6 +468,34 @@ it('handles ping events by calling ping handler and queuing the result', async (
 
   const result = await base.takeResult();
   expect(result).toEqual(pingResult);
+
+  base.close();
+});
+
+it('does not forward a ping poll server-directed delay to the streaming result', async () => {
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const pingResult = internal.interrupted(
+    internal.errorInfoFromNetworkError('unavailable'),
+    { fdv1Fallback: false },
+    'normal',
+    false,
+    900000,
+  );
+  const pingHandler: PingHandler = {
+    handlePing: jest.fn().mockResolvedValue(pingResult),
+  };
+
+  const base = createBase(mockRequests, logger, { pingHandler });
+  base.start();
+
+  const { calls } = mockEventSource.addEventListener.mock;
+  const pingListener = calls.find((c: any[]) => c[0] === 'ping')?.[1];
+  await pingListener();
+
+  const result = await base.takeResult();
+  expect(result.type).toBe('status');
+  expect(result.type === 'status' && result.serverDirectedDelay).toBeUndefined();
 
   base.close();
 });
@@ -570,7 +686,8 @@ it('reads x-ld-fd-fallback-ttl on the error path', async () => {
   const result = await base.takeResult();
   expect(result.type).toBe('status');
   if (result.type !== 'status') return;
-  expect(result.state).toBe('shutdown');
+  expect(result.state).toBe('interrupted');
+  expect(result.failureClass).toBe('normal');
   expect(result.fdv1Fallback).toBe(true);
   expect((result as any).fdv1FallbackTtlMs).toBe(60000);
 
@@ -599,7 +716,7 @@ it('defers the open fallback directive to the next changeSet', async () => {
   base.close();
 });
 
-it('emits shutdown for a goodbye with protocolFallbackTTL', async () => {
+it('emits goodbye for a goodbye with protocolFallbackTTL', async () => {
   const mockEventSource = createMockEventSource();
   const mockRequests = createMockRequests(mockEventSource);
   const base = createBase(mockRequests, logger);
@@ -613,16 +730,17 @@ it('emits shutdown for a goodbye with protocolFallbackTTL', async () => {
   const result = await base.takeResult();
   expect(result.type).toBe('status');
   if (result.type !== 'status') return;
-  expect(result.state).toBe('shutdown');
+  expect(result.state).toBe('goodbye');
+  expect(result.failureClass).toBeUndefined();
   expect(result.fdv1Fallback).toBe(true);
   expect((result as any).fdv1FallbackTtlMs).toBe(60000);
 
   base.close();
 });
 
-it('emits shutdown for a goodbye when a deferred open directive is pending', async () => {
+it('emits goodbye when a deferred open directive is pending', async () => {
   // When onopen sets pendingFallback but the goodbye event has no protocolFallbackTTL,
-  // the pending directive triggers the fallback path with the deferred TTL.
+  // the pending directive applies to the goodbye result with the deferred TTL.
   const mockEventSource = createMockEventSource();
   const mockRequests = createMockRequests(mockEventSource);
   const base = createBase(mockRequests, logger);
@@ -634,13 +752,14 @@ it('emits shutdown for a goodbye when a deferred open directive is pending', asy
     headers: { 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '45' },
   });
 
-  // Goodbye fires before any payload; the pending directive triggers the fallback
+  // Goodbye fires before any payload; the pending directive applies to it.
   simulateEvent(mockEventSource, 'goodbye', { reason: 'bye' });
 
   const result = await base.takeResult();
   expect(result.type).toBe('status');
   if (result.type !== 'status') return;
-  expect(result.state).toBe('shutdown');
+  expect(result.state).toBe('goodbye');
+  expect(result.failureClass).toBeUndefined();
   expect(result.fdv1Fallback).toBe(true);
   expect(result.fdv1FallbackTtlMs).toBe(45000);
 
@@ -671,7 +790,8 @@ it('prefers the in-band goodbye directive TTL over a pending onopen-deferred TTL
   const result = await base.takeResult();
   expect(result.type).toBe('status');
   if (result.type !== 'status') return;
-  expect(result.state).toBe('shutdown');
+  expect(result.state).toBe('goodbye');
+  expect(result.failureClass).toBeUndefined();
   expect(result.fdv1Fallback).toBe(true);
   expect(result.fdv1FallbackTtlMs).toBe(60000);
 
@@ -1183,6 +1303,288 @@ it('maps an empty transport failure message to IO Error', async () => {
   if (second.type !== 'status') return;
   expect(second.state).toBe('interrupted');
   expect(second.errorInfo?.message).toBe('IO Error');
+
+  base.close();
+});
+
+it('forwards a normal Retry-After and returns it from the retry strategy', async () => {
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+
+  expect(
+    simulateErrorFilter(mockRequests, {
+      status: 429,
+      message: 'limited',
+      headers: { 'retry-after': '5' },
+    }),
+  ).toBe(true);
+  expect(await base.takeResult()).toMatchObject({
+    state: 'interrupted',
+    failureClass: 'normal',
+    serverDirectedDelay: 5000,
+  });
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+  expect(options.retryDelayStrategy.nextRetryDelay(0)).toBe(5000);
+  base.close();
+});
+
+it('retains an SSE retry base and doubles it after later failures', async () => {
+  const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+
+  try {
+    options.retryDelayStrategy.setBaseDelay(7000);
+
+    expect(simulateErrorFilter(mockRequests, { status: 503, message: 'unavailable' })).toBe(true);
+    expect(await base.takeResult()).toMatchObject({
+      state: 'interrupted',
+      serverDirectedDelay: 7000,
+    });
+    expect(options.retryDelayStrategy.nextRetryDelay(0)).toBe(7000);
+
+    expect(simulateErrorFilter(mockRequests, { status: 503, message: 'unavailable' })).toBe(true);
+    expect(await base.takeResult()).toMatchObject({
+      state: 'interrupted',
+      serverDirectedDelay: 7000,
+    });
+    expect(options.retryDelayStrategy.nextRetryDelay(0)).toBe(14000);
+  } finally {
+    base.close();
+    random.mockRestore();
+  }
+});
+
+it('keeps the retained SSE retry base when a later value is invalid', async () => {
+  const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+  options.retryDelayStrategy.setBaseDelay(7000);
+  options.retryDelayStrategy.setBaseDelay(Number.NaN);
+
+  try {
+    expect(simulateErrorFilter(mockRequests, { status: 503, message: 'unavailable' })).toBe(true);
+    expect(await base.takeResult()).toMatchObject({
+      state: 'interrupted',
+      serverDirectedDelay: 7000,
+    });
+    expect(options.retryDelayStrategy.nextRetryDelay(0)).toBe(7000);
+  } finally {
+    base.close();
+    random.mockRestore();
+  }
+});
+
+it('honors an SSE retry above the normal backoff ceiling on a normal failure', async () => {
+  const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+  options.retryDelayStrategy.setBaseDelay(400000);
+
+  try {
+    expect(simulateErrorFilter(mockRequests, { status: 503, message: 'unavailable' })).toBe(true);
+    expect(await base.takeResult()).toMatchObject({
+      state: 'interrupted',
+      serverDirectedDelay: 400000,
+    });
+    expect(options.retryDelayStrategy.nextRetryDelay(0)).toBe(400000);
+  } finally {
+    base.close();
+    random.mockRestore();
+  }
+});
+
+it('prefers an HTTP Retry-After header over the retained SSE retry base', async () => {
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+  options.retryDelayStrategy.setBaseDelay(7000);
+
+  expect(
+    simulateErrorFilter(mockRequests, {
+      status: 503,
+      message: 'unavailable',
+      headers: { 'retry-after': '12' },
+    }),
+  ).toBe(true);
+  expect(await base.takeResult()).toMatchObject({
+    state: 'interrupted',
+    serverDirectedDelay: 12000,
+  });
+  expect(options.retryDelayStrategy.nextRetryDelay(0)).toBe(12000);
+
+  base.close();
+});
+
+it('forwards an SSE retry value on an unexpected failure to extend the park', async () => {
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+  options.retryDelayStrategy.setBaseDelay(400000);
+
+  expect(simulateErrorFilter(mockRequests, { status: 401, message: 'unauthorized' })).toBe(false);
+  expect(await base.takeResult()).toMatchObject({
+    state: 'shutdown',
+    failureClass: 'unexpected',
+    serverDirectedDelay: 400000,
+  });
+
+  base.close();
+});
+
+it('emits a payload-free retryReset after 60 seconds of valid stream health', async () => {
+  jest.useFakeTimers();
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+  sendFullTransfer(mockEventSource, [{ key: 'flag', version: 1, value: true }]);
+  expect((await base.takeResult()).type).toBe('changeSet');
+
+  const pending = base.takeResult();
+  const observer = jest.fn();
+  pending.then(observer);
+  await jest.advanceTimersByTimeAsync(59999);
+  expect(observer).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(1);
+  expect(await pending).toMatchObject({
+    type: 'status',
+    state: 'valid',
+    retryReset: true,
+  });
+  base.close();
+});
+
+it('does not anchor stream health on a heartbeat', async () => {
+  jest.useFakeTimers();
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+  simulateEvent(mockEventSource, 'heart-beat', {});
+  await jest.advanceTimersByTimeAsync(60000);
+
+  sendFullTransfer(mockEventSource, [{ key: 'flag', version: 1, value: true }]);
+  expect((await base.takeResult()).type).toBe('changeSet');
+  base.close();
+});
+
+it('restarts the healthy retry interval on goodbye', async () => {
+  jest.useFakeTimers();
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+
+  // Advance the retry sequence with two failures before the healthy stream.
+  expect(simulateErrorFilter(mockRequests, { status: 500, message: 'fail-1' })).toBe(true);
+  await base.takeResult();
+  expect(simulateErrorFilter(mockRequests, { status: 500, message: 'fail-2' })).toBe(true);
+  await base.takeResult();
+
+  sendFullTransfer(mockEventSource, [{ key: 'flag', version: 1, value: true }]);
+  expect((await base.takeResult()).type).toBe('changeSet');
+
+  await jest.advanceTimersByTimeAsync(50000);
+  simulateEvent(mockEventSource, 'goodbye', { reason: 'bye' });
+  expect((await base.takeResult()).type).toBe('status');
+
+  // More than 60 seconds after the valid payload, but only 11 seconds after
+  // goodbye. The healthy interval must start from the goodbye.
+  await jest.advanceTimersByTimeAsync(11000);
+  expect(simulateErrorFilter(mockRequests, { status: 500, message: 'fail-3' })).toBe(true);
+  await base.takeResult();
+
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+  const delay = options.retryDelayStrategy.nextRetryDelay(0);
+  expect(delay).toBeGreaterThan(2000);
+  expect(delay).toBeLessThanOrEqual(4000);
+  base.close();
+});
+
+it('records an RN HTTP failure once when onerror with xhrStatus precedes the filter', async () => {
+  jest.useFakeTimers();
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+
+  // The React Native transport dispatches a distinct error object carrying
+  // xhrStatus to onerror BEFORE running the filter with the real HTTP status.
+  mockEventSource.onerror({ type: 'error', message: 'Error 500', xhrStatus: 500, xhrState: 4 });
+
+  expect(simulateErrorFilter(mockRequests, { status: 500, message: 'Error 500' })).toBe(true);
+
+  // The filter's result is the only one queued for the failure.
+  const result = await base.takeResult();
+  expect(result.type).toBe('status');
+  if (result.type !== 'status') return;
+  expect(result.state).toBe('interrupted');
+  expect(result.errorInfo?.kind).toBe('ERROR_RESPONSE');
+  expect(result.errorInfo?.statusCode).toBe(500);
+
+  let secondResult = false;
+  base.takeResult().then(() => {
+    secondResult = true;
+  });
+  await jest.advanceTimersByTimeAsync(50);
+  expect(secondResult).toBe(false);
+
+  // One recording means the first retry uses the first backoff target (initial
+  // delay 1000, halved by jitter). A second recording would exceed it.
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+  const delay = options.retryDelayStrategy.nextRetryDelay(0);
+  expect(delay).toBeGreaterThan(500);
+  expect(delay).toBeLessThanOrEqual(1000);
+
+  base.close();
+});
+
+it('records an RN status-less failure once when onerror with xhrStatus 0 precedes the filter', async () => {
+  jest.useFakeTimers();
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const base = createBase(mockRequests, logger);
+  base.start();
+
+  // A React Native network failure dispatches xhrStatus 0 to onerror and is
+  // then followed by a filter call with status 0.
+  mockEventSource.onerror({ type: 'error', message: '', xhrStatus: 0, xhrState: 4 });
+
+  expect(simulateErrorFilter(mockRequests, { status: 0, message: '' })).toBe(true);
+
+  const result = await base.takeResult();
+  expect(result.type).toBe('status');
+  if (result.type !== 'status') return;
+  expect(result.state).toBe('interrupted');
+  expect(result.errorInfo?.kind).toBe('NETWORK_ERROR');
+
+  let secondResult = false;
+  base.takeResult().then(() => {
+    secondResult = true;
+  });
+  await jest.advanceTimersByTimeAsync(50);
+  expect(secondResult).toBe(false);
+
+  const options = mockRequests.createEventSource.mock.calls[0][1];
+  const delay = options.retryDelayStrategy.nextRetryDelay(0);
+  expect(delay).toBeGreaterThan(500);
+  expect(delay).toBeLessThanOrEqual(1000);
 
   base.close();
 });

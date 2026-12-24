@@ -1,4 +1,10 @@
-import { internal, isHttpRecoverable, LDLogger } from '@launchdarkly/js-sdk-common';
+import {
+  classifyHttpStatus,
+  classifyTransportFailure,
+  internal,
+  LDLogger,
+  readServerDirectedDelayMs,
+} from '@launchdarkly/js-sdk-common';
 
 import { processFlagEval } from '../flagEvalMapper';
 import { FDv2Requestor } from './FDv2Requestor';
@@ -22,15 +28,13 @@ function getEnvironmentId(headers: { get(name: string): string | null }): string
 /**
  * Processes FDv2 events using the protocol handler directly.
  *
- * A poll response must collapse every protocol action into a single result,
- * and the result must carry the response's fallback directive. A payload
- * becomes a change set with the directive. A goodbye paired with the directive
- * is an unexpected shutdown. A server error is an interruption with the
- * server's reason.
- *
- * PayloadProcessor cannot provide this shape. It dispatches a separate callback
- * for each action. It does not collapse a whole response into one result, and
- * it does not attach response metadata to the payload listener.
+ * A poll response collapses every protocol action into one result that
+ * carries the response's fallback directive. A payload becomes a change set.
+ * A goodbye keeps its reason and the effective directive. A server error
+ * becomes an interruption with the server's reason.
+ * PayloadProcessor dispatches a separate callback per action. It does not
+ * collapse a whole response into one result, and it does not attach response
+ * metadata to the payload listener.
  */
 function processEvents(
   events: internal.FDv2Event[],
@@ -45,53 +49,35 @@ function processEvents(
     logger,
   );
 
-  let earlyResult: FDv2SourceResult | undefined;
-
-  events.forEach((event) => {
-    if (earlyResult) {
-      return;
-    }
-
+  // The first result-producing event ends processing. Later events are ignored.
+  for (const event of events) {
     const action = handler.processEvent(event);
 
     switch (action.type) {
       case 'payload':
-        earlyResult = changeSet(action.payload, undefined, fallback, false, { environmentId });
-        break;
-      case 'goodbye':
-        // A plain goodbye is a status the orchestrator doesn't treat as an
-        // error. When it's paired with a fallback directive, report it as an
-        // unexpected shutdown instead so the orchestrator records the error and
-        // moves off this source rather than quietly continuing.
-        if (fallback.fdv1Fallback) {
-          earlyResult = shutdown(errorInfoFromUnknown(action.reason), fallback, 'unexpected');
-        } else {
-          earlyResult = goodbye(action.reason, fallback);
-        }
-        break;
+        return changeSet(action.payload, undefined, fallback, false, { environmentId });
+      case 'goodbye': {
+        const goodbyeDirective = internal.readGoodbyeFallbackDirective(event.data);
+        const effectiveFallback = goodbyeDirective.fdv1Fallback ? goodbyeDirective : fallback;
+        return goodbye(action.reason, effectiveFallback);
+      }
       case 'serverError': {
         const errorInfo = errorInfoFromUnknown(action.reason);
         logger?.error(`Server error during polling: ${action.reason}`);
-        earlyResult = interrupted(errorInfo, fallback);
-        break;
+        return interrupted(errorInfo, fallback);
       }
       case 'error': {
         if (action.kind === 'MISSING_PAYLOAD' || action.kind === 'PROTOCOL_ERROR') {
           const errorInfo = errorInfoFromInvalidData(action.message);
           logger?.warn(`Protocol error during polling: ${action.message}`);
-          earlyResult = interrupted(errorInfo, fallback);
-        } else {
-          logger?.warn(action.message);
+          return interrupted(errorInfo, fallback, 'normal');
         }
+        logger?.warn(action.message);
         break;
       }
       default:
         break;
     }
-  });
-
-  if (earlyResult) {
-    return earlyResult;
   }
 
   const errorInfo = errorInfoFromUnknown('Unexpected end of polling response');
@@ -103,8 +89,8 @@ function processEvents(
  * Performs a single FDv2 poll request, processes the protocol response, and
  * returns an {@link FDv2SourceResult}.
  *
- * Recoverable errors produce interrupted results; unrecoverable HTTP errors
- * produce shutdown results.
+ * Normal failures produce interrupted results; unexpected HTTP errors produce
+ * failed shutdown results.
  *
  * @internal
  */
@@ -121,10 +107,18 @@ export async function poll(
     directive = internal.readFallbackDirective(response.headers);
     environmentId = getEnvironmentId(response.headers);
 
-    // 304 Not Modified: no payload has changed since the last poll.
-    // Synthesize a 'none' payload so the orchestrator's changeSet path runs
-    // normally without touching stored flags.
+    // A 304 means nothing changed since the last poll. It is valid only when
+    // the request carried a basis.
     if (response.status === 304) {
+      if (!basis) {
+        return interrupted(
+          errorInfoFromInvalidData('Received an up-to-date response without a basis'),
+          directive,
+          'normal',
+        );
+      }
+      // Synthesize a 'none' payload so the orchestrator's changeSet path runs
+      // normally without touching stored flags.
       const nonePayload: internal.Payload = {
         version: 0,
         type: 'none',
@@ -133,25 +127,21 @@ export async function poll(
       return changeSet(nonePayload, undefined, directive, false, { environmentId });
     }
 
-    // Non-success HTTP status
     if (response.status < 200 || response.status >= 300) {
       const errorInfo = errorInfoFromHttpError(response.status);
+      const serverDirectedDelay = readServerDirectedDelayMs(response.headers);
+      const failureClass = classifyHttpStatus(response.status);
       logger?.error(`Polling request failed with HTTP error: ${response.status}`);
-
-      // status <= 0 means the request never got an HTTP response (e.g. a
-      // network failure surfaced without a status code); treat that as
-      // recoverable the same as a retryable HTTP status.
-      const recoverable = response.status <= 0 || isHttpRecoverable(response.status);
-      return recoverable
-        ? interrupted(errorInfo, directive)
-        : shutdown(errorInfo, directive, 'unexpected');
+      return failureClass === 'normal'
+        ? interrupted(errorInfo, directive, 'normal', false, serverDirectedDelay)
+        : shutdown(errorInfo, directive, 'unexpected', serverDirectedDelay);
     }
 
     // Successful response - process FDv2 events
     if (!response.body) {
       const errorInfo = errorInfoFromInvalidData('Empty response body');
       logger?.error('Polling request received empty response body');
-      return interrupted(errorInfo, directive);
+      return interrupted(errorInfo, directive, 'normal');
     }
 
     let parsed: internal.FDv2EventsCollection;
@@ -160,7 +150,7 @@ export async function poll(
     } catch {
       const errorInfo = errorInfoFromInvalidData('Malformed JSON data in polling response');
       logger?.error('Polling request received malformed data');
-      return interrupted(errorInfo, directive);
+      return interrupted(errorInfo, directive, 'normal');
     }
 
     if (!Array.isArray(parsed.events)) {
@@ -168,14 +158,42 @@ export async function poll(
         'Invalid polling response: missing or invalid events array',
       );
       logger?.error('Polling response does not contain a valid events array');
-      return interrupted(errorInfo, directive);
+      return interrupted(errorInfo, directive, 'normal');
     }
 
-    return processEvents(parsed.events, directive, environmentId, logger);
+    const result = processEvents(parsed.events, directive, environmentId, logger);
+    if (!basis && result.type === 'changeSet' && result.payload.type !== 'full') {
+      const effectiveFallback = result.fdv1Fallback
+        ? { fdv1Fallback: true, fdv1FallbackTtlMs: result.fdv1FallbackTtlMs }
+        : directive;
+      return interrupted(
+        errorInfoFromInvalidData('Received a delta or up-to-date response without a basis'),
+        effectiveFallback,
+        'normal',
+      );
+    }
+    return result;
   } catch (err: any) {
     const message = err?.message ?? String(err);
-    logger?.error(`Polling request failed with network error: ${message}`);
-    const errorInfo = errorInfoFromNetworkError(message);
-    return interrupted(errorInfo, directive);
+    const status = typeof err?.status === 'number' ? err.status : undefined;
+    const responseHeaders = err?.responseHeaders;
+    const effectiveFallback = responseHeaders
+      ? internal.readFallbackDirective(responseHeaders)
+      : directive;
+    const serverDirectedDelay = responseHeaders
+      ? readServerDirectedDelayMs(responseHeaders)
+      : undefined;
+    const errorInfo =
+      status !== undefined ? errorInfoFromHttpError(status) : errorInfoFromNetworkError(message);
+    logger?.error(`Polling request failed: ${message}`);
+    return status !== undefined && classifyHttpStatus(status) === 'unexpected'
+      ? shutdown(errorInfo, effectiveFallback, 'unexpected', serverDirectedDelay)
+      : interrupted(
+          errorInfo,
+          effectiveFallback,
+          status !== undefined ? classifyHttpStatus(status) : classifyTransportFailure(),
+          false,
+          serverDirectedDelay,
+        );
   }
 }

@@ -27,9 +27,7 @@ const DECIMAL_SECONDS_PATTERN = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
  * Upstream is expected to send a whole number of seconds in `(0, 1 hour]`.
  * Values outside that range are tolerated and replaced with the default; the
  * directive itself is unaffected. This function only resolves the TTL. The
- * layer that applies it owns the actual recovery delay and applies a minimum
- * of the recovery time, so an accepted small TTL does not recover FDv2
- * immediately.
+ * layer that applies it owns the recovery schedule.
  *
  * @param ttlSeconds The TTL carried by the directive, in seconds, or
  *   `undefined` when the directive carried none.

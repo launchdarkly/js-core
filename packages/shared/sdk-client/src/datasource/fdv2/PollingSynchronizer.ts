@@ -1,21 +1,32 @@
-import { internal, LDLogger } from '@launchdarkly/js-sdk-common';
+import {
+  createAfterConsecutiveSuccesses,
+  createRetryState,
+  internal,
+  LDLogger,
+  MAX_TIMER_DELAY_MS,
+} from '@launchdarkly/js-sdk-common';
 
 import { FDv2Requestor } from './FDv2Requestor';
 import { poll } from './PollingBase';
 
 const { createAsyncQueue, shutdown } = internal;
+type FDv2SourceResult = internal.FDv2SourceResult;
+type Synchronizer = internal.Synchronizer;
 
 /**
- * Creates a continuous polling synchronizer that periodically polls for FDv2
- * data and yields results via successive calls to `next()`.
+ * Creates a continuous polling synchronizer that polls for FDv2 data and
+ * yields results through `next()`.
  *
- * The first poll fires immediately. Subsequent polls are scheduled using
- * `setTimeout` after each poll completes, ensuring sequential execution and
- * preventing overlapping requests on slow networks.
+ * The first poll starts immediately. Each new poll starts only after the
+ * previous poll finishes. This keeps requests sequential.
  *
- * Results are buffered in an async queue. On a failed shutdown, polling stops
- * and the shutdown future is resolved. On `close()`, polling stops and the
- * next `next()` call returns a shutdown result.
+ * The synchronizer stops after a shutdown result or an unexpected failure.
+ * It does not schedule new polls after that result.
+ *
+ * The synchronizer sets `retryReset` after two consecutive healthy results.
+ * It emits the reset signal only once, until the next failure.
+ *
+ * `close()` stops polling. The next `next()` call returns a shutdown result.
  *
  * @internal
  */
@@ -24,75 +35,102 @@ export function createPollingSynchronizer(
   logger: LDLogger | undefined,
   selectorGetter: () => string | undefined,
   pollIntervalMs: number,
-): internal.Synchronizer {
-  const resultQueue = createAsyncQueue<internal.FDv2SourceResult>();
-  let shutdownResolve: ((result: internal.FDv2SourceResult) => void) | undefined;
-  const shutdownPromise = new Promise<internal.FDv2SourceResult>((resolve) => {
+): Synchronizer {
+  const resultQueue = createAsyncQueue<FDv2SourceResult>();
+  const retryState = createRetryState({
+    normalInitialDelayMs: 1000,
+    normalCeilingMs: 30 * 1000,
+    extendedInitialDelayMs: 5 * 60 * 1000,
+    extendedCeilingMs: 60 * 60 * 1000,
+    resetPolicy: createAfterConsecutiveSuccesses(2),
+    operatingCadenceMs: pollIntervalMs,
+  });
+  let resetEmitted = false;
+  let shutdownResolve: ((result: FDv2SourceResult) => void) | undefined;
+  const shutdownPromise = new Promise<FDv2SourceResult>((resolve) => {
     shutdownResolve = resolve;
   });
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
 
+  function recordOutcome(result: FDv2SourceResult): void {
+    if (result.type === 'changeSet' || result.state === 'valid') {
+      retryState.recordSuccess();
+      return;
+    }
+    if (result.state === 'goodbye') {
+      retryState.restartHealthyInterval?.();
+      return;
+    }
+    if (result.serverDirectedDelay !== undefined) {
+      retryState.applyServerDirectedRetry(result.serverDirectedDelay);
+    }
+    retryState.recordFailure(result.failureClass ?? 'normal');
+  }
+
+  function withRetryReset(result: FDv2SourceResult): FDv2SourceResult {
+    const healthy = result.type === 'changeSet' || result.state === 'valid';
+    if (!healthy) {
+      resetEmitted = false;
+      return result;
+    }
+
+    const retryReset = result.retryReset || (retryState.resetSatisfied && !resetEmitted);
+    if (retryReset) {
+      resetEmitted = true;
+    }
+    return { ...result, retryReset };
+  }
+
+  function scheduleNextPoll(startTime: number, failed: boolean): void {
+    if (stopped) {
+      return;
+    }
+    const elapsed = Date.now() - startTime;
+    const cadenceDelay = Math.min(Math.max(pollIntervalMs - elapsed, 0), pollIntervalMs);
+    const sleepFor = failed ? retryState.nextDelay : cadenceDelay;
+    // The timer callback enters the same sequential polling loop.
+    // eslint-disable-next-line @typescript-eslint/no-use-before-define
+    timeoutHandle = setTimeout(doPoll, Math.min(sleepFor, MAX_TIMER_DELAY_MS));
+  }
+
   async function doPoll(): Promise<void> {
     if (stopped) {
       return;
     }
-
     const startTime = Date.now();
     try {
       const result = await poll(requestor, selectorGetter(), logger);
-
       if (stopped) {
         return;
       }
+      recordOutcome(result);
 
-      let shouldShutdown = false;
-
-      if (result.type === 'status') {
-        switch (result.state) {
-          case 'interrupted':
-          case 'goodbye':
-            // Continue polling on transient errors and goodbyes
-            break;
-          case 'shutdown':
-            // A failed poll shuts the source down. A graceful close is handled
-            // at this level via close().
-            if (result.errorInfo) {
-              stopped = true;
-              shouldShutdown = true;
-            }
-            break;
-          default:
-            break;
-        }
-      }
-
-      if (shouldShutdown) {
+      const shouldPark =
+        result.type === 'status' &&
+        (result.state === 'shutdown' || result.failureClass === 'unexpected');
+      if (shouldPark) {
+        stopped = true;
         shutdownResolve?.(result);
         shutdownResolve = undefined;
-      } else {
-        resultQueue.put(result);
+        return;
       }
+
+      resultQueue.put(withRetryReset(result));
+      const failed =
+        result.type === 'status' && (result.state === 'interrupted' || result.state === 'shutdown');
+      scheduleNextPoll(startTime, failed);
     } catch (err) {
       logger?.debug(`Polling error: ${err}`);
-    }
-
-    // Schedule next poll after completion, accounting for elapsed time.
-    // This ensures sequential execution — no overlapping requests.
-    if (!stopped) {
-      const elapsed = Date.now() - startTime;
-      const sleepFor = Math.min(Math.max(pollIntervalMs - elapsed, 0), pollIntervalMs);
-      timeoutHandle = setTimeout(() => {
-        doPoll();
-      }, sleepFor);
+      retryState.recordFailure('normal');
+      scheduleNextPoll(startTime, true);
     }
   }
 
-  // Start polling immediately
   doPoll();
 
   return {
-    async next(): Promise<internal.FDv2SourceResult> {
+    next(): Promise<FDv2SourceResult> {
       return Promise.race([shutdownPromise, resultQueue.take()]);
     },
 

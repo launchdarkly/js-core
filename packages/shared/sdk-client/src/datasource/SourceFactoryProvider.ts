@@ -163,10 +163,17 @@ function resolvePollingRequestor(
   );
 }
 
+function streamingInitialReconnectDelayMs(
+  entry: { initialReconnectDelay?: number },
+  ctx: SourceFactoryContext,
+): number {
+  return (entry.initialReconnectDelay ?? ctx.streaming.initialReconnectDelaySeconds) * 1000;
+}
+
 /**
  * Build a streaming base instance using per-entry config with context defaults
  * as fallbacks. The `sg` selector getter is the canonical source of truth for
- * the current selector — both the stream and its ping handler use it.
+ * the current selector; both the stream and its ping handler use it.
  */
 function buildStreamingBase(
   entry: { endpoints?: EndpointConfig; initialReconnectDelay?: number },
@@ -187,8 +194,7 @@ function buildStreamingBase(
     parameters: ctx.queryParams,
     selectorGetter: sg,
     headers: ctx.baseHeaders,
-    initialRetryDelayMillis:
-      (entry.initialReconnectDelay ?? ctx.streaming.initialReconnectDelaySeconds) * 1000,
+    initialRetryDelayMillis: streamingInitialReconnectDelayMs(entry, ctx),
     logger: ctx.logger,
     pingHandler: createPingHandler(requestor, sg, ctx.logger),
     ...(streamPost ? { method: 'POST' as const, body: ctx.plainContextString } : {}),
@@ -209,12 +215,14 @@ export function createDefaultSourceFactoryProvider(): SourceFactoryProvider {
         case 'polling': {
           const requestor = resolvePollingRequestor(ctx, entry.endpoints);
           return {
+            name: 'PollingDataSourceV2',
             create: (sg) => createPollingInitializer(requestor, ctx.logger, sg),
           };
         }
 
         case 'streaming':
           return {
+            name: 'StreamingDataSourceV2',
             create: (sg) => createStreamingInitializer(buildStreamingBase(entry, ctx, sg)),
           };
 
@@ -241,13 +249,17 @@ export function createDefaultSourceFactoryProvider(): SourceFactoryProvider {
           const intervalMs = (entry.pollInterval ?? ctx.polling.intervalSeconds) * 1000;
           const requestor = resolvePollingRequestor(ctx, entry.endpoints);
           return internal.createSynchronizerSlot({
+            name: 'PollingDataSourceV2',
             create: (sg) => createPollingSynchronizer(requestor, ctx.logger, sg, intervalMs),
+            operatingCadenceMs: intervalMs,
           });
         }
 
         case 'streaming':
           return internal.createSynchronizerSlot({
+            name: 'StreamingDataSourceV2',
             create: (sg) => createStreamingSynchronizer(buildStreamingBase(entry, ctx, sg)),
+            initialReconnectDelayMs: streamingInitialReconnectDelayMs(entry, ctx),
           });
 
         default:

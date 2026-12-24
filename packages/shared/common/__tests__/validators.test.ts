@@ -108,6 +108,12 @@ describe.each([
   it('does not validate numbers less than the minimum', () => {
     expect(validator.is(min - 1)).toBeFalsy();
   });
+
+  it('does not validate non-finite numbers', () => {
+    expect(validator.is(Number.POSITIVE_INFINITY)).toBeFalsy();
+    expect(validator.is(Number.NEGATIVE_INFINITY)).toBeFalsy();
+    expect(validator.is(Number.NaN)).toBeFalsy();
+  });
 });
 
 describe('given a oneOf validator', () => {

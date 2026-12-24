@@ -67,7 +67,9 @@ export default class DefaultBrowserEventSource implements LDEventSource {
     this._receivedEventThisConnection = false;
     this._es = new EventSource(this._url);
     this._es.onopen = () => {
-      this._backoff.success();
+      if (!this._retryDelayStrategy) {
+        this._backoff.success();
+      }
       this.onopen?.();
     };
     // The error could be from the LaunchDarkly custom eventsource, or from the browser native event
@@ -155,8 +157,16 @@ export default class DefaultBrowserEventSource implements LDEventSource {
       return;
     }
 
-    // A native EventSource error carries no status, so the filter cannot
-    // classify it and the strategy is not advanced; use the built-in backoff.
+    // A native EventSource error carries no status. The FDv2 filter classifies
+    // it as a transport failure and advances the injected strategy. Preserve
+    // the built-in backoff for legacy connections without that strategy.
+    if (this._retryDelayStrategy) {
+      if (!this._errorFilter(err)) {
+        return;
+      }
+      this._tryConnect(this._retryDelayStrategy.nextRetryDelay(monotonicNow()));
+      return;
+    }
     this._tryConnect(this._backoff.fail());
   }
 }
