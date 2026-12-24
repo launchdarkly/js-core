@@ -183,8 +183,8 @@ describe('FDv2 source errors', () => {
         dataSystem: {
           dataSource: {
             dataSourceOptionsType: 'custom',
-            initializers: [],
-            synchronizers: [{ type: 'polling', baseUri: 'http://sync', pollInterval: 1000 }],
+            initializers: [{ type: 'polling', baseUri: 'http://sync' }],
+            synchronizers: [],
           },
           fdv1Fallback: null,
         },
@@ -193,7 +193,7 @@ describe('FDv2 source errors', () => {
     );
 
     await expect(client.waitForInitialization({ timeout: 10 })).rejects.toThrow(
-      'All data sources exhausted without receiving data.',
+      'All initializers exhausted and there are no available synchronizers.',
     );
 
     expect(callbacks.onError).toHaveBeenCalledTimes(1);
@@ -247,7 +247,7 @@ describe('FDv2 source errors', () => {
       await waitFor(() => (callbacks.onError as jest.Mock).mock.calls.length > 0);
 
       expect(callbacks.onError).toHaveBeenCalledWith(expect.objectContaining({ code: 401 }));
-      expect(callbacks.onFailed).toHaveBeenCalledWith(expect.objectContaining({ code: 401 }));
+      expect(callbacks.onFailed).not.toHaveBeenCalled();
       expect(client.initialized()).toBe(true);
     } finally {
       jest.useRealTimers();

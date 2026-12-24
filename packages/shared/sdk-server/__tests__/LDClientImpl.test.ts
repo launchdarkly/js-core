@@ -166,6 +166,66 @@ describe('LDClientImpl', () => {
     expect(callbacks.onFailed).toBeCalled();
   });
 
+  it('keeps polling when an update listener throws during FDv1 polling', async () => {
+    jest.useFakeTimers();
+    try {
+      const platform = createBasicPlatform();
+      const logger = new TestLogger();
+      let pollCount = 0;
+      platform.requests.fetch = jest.fn(async () => {
+        pollCount += 1;
+        const value = pollCount === 1;
+        return {
+          status: 200,
+          headers: new Headers(),
+          text: async () =>
+            JSON.stringify({
+              flags: {
+                flag: {
+                  key: 'flag',
+                  version: pollCount,
+                  on: true,
+                  variations: [value],
+                  fallthrough: { variation: 0 },
+                },
+              },
+              segments: {},
+            }),
+        };
+      });
+      const updateCallbacks = {
+        onFailed: jest.fn(),
+        onError: jest.fn(),
+        onReady: jest.fn(),
+        onUpdate: jest.fn(() => {
+          throw new Error('update listener failed');
+        }),
+        hasEventListeners: jest.fn(() => true),
+      };
+      client = new LDClientImpl(
+        'sdk-key-ldclientimpl.test',
+        platform,
+        { logger, sendEvents: false, diagnosticOptOut: true, stream: false, pollInterval: 30 },
+        updateCallbacks,
+      );
+
+      await jest.advanceTimersByTimeAsync(0);
+      await client.waitForInitialization({ timeout: 10 });
+      expect(await client.boolVariation('flag', { key: 'user' }, true)).toBe(true);
+      expect(updateCallbacks.onUpdate).toHaveBeenCalledTimes(1);
+
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(updateCallbacks.onUpdate).toHaveBeenCalledTimes(2);
+      expect(await client.boolVariation('flag', { key: 'user' }, true)).toBe(false);
+      expect(logger.getMessages(LogLevel.Error)).toContain(
+        'update listener error: Error: update listener failed',
+      );
+      expect(updateCallbacks.onFailed).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('initialization promise is rejected even if the failure happens before wait is called', (done) => {
     client = createClient({ updateProcessor: getUpdateProcessorFactory(true) });
 

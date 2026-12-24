@@ -97,6 +97,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   let initialized = false;
   let closed = false;
   let dataReceived = false;
+  let failedInitializerShutdown: StatusResult | undefined;
   let initResolve: (() => void) | undefined;
   let initReject: ((err: Error) => void) | undefined;
 
@@ -119,7 +120,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       state: slot.state,
     })),
     selectorGetter,
-    logger,
+    { logger },
   );
 
   function markInitialized() {
@@ -164,7 +165,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
   // The orchestration loops intentionally use await-in-loop for sequential
   // state machine processing, one result at a time.
   async function runInitializers(): Promise<void> {
-    // Tracks whether any initializer reported interrupted/terminal_error.
+    // Tracks whether any initializer reported interrupted/shutdown.
     // Used below so the cache-only exhaustion branch does not overwrite
     // that error status with VALID.
     let errorReportedDuringInit = false;
@@ -192,7 +193,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       } else if (result.type === 'status') {
         switch (result.state) {
           case 'interrupted':
-          case 'terminal_error':
             logger?.warn(`Initializer failed: ${result.errorInfo?.message ?? 'unknown error'}`);
             reportStatusError(result);
             errorReportedDuringInit = true;
@@ -201,6 +201,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
             if (result.errorInfo) {
               logger?.warn(`Initializer failed: ${result.errorInfo.message}`);
               reportStatusError(result);
+              failedInitializerShutdown = result;
               errorReportedDuringInit = true;
             }
             break;
@@ -272,6 +273,10 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       selectPreferred = false;
       if (synchronizer === undefined) {
         if (!initialized) {
+          if (failedInitializerShutdown) {
+            // No source remains to recover.
+            reportStatusError(failedInitializerShutdown, false);
+          }
           initReject?.(new Error('All data sources exhausted without receiving data.'));
           initResolve = undefined;
           initReject = undefined;
@@ -371,14 +376,6 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
                   `Synchronizer interrupted: ${syncResult.errorInfo?.message ?? 'unknown error'}`,
                 );
                 reportStatusError(syncResult);
-                break;
-              case 'terminal_error':
-                logger?.error(
-                  `Synchronizer terminal error: ${syncResult.errorInfo?.message ?? 'unknown error'}`,
-                );
-                reportStatusError(syncResult);
-                sourceManager.blockCurrentSynchronizer();
-                synchronizerRunning = false;
                 break;
               case 'valid':
                 statusManager.requestStateUpdate('VALID');

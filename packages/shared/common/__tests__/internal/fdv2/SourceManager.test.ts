@@ -2,6 +2,7 @@ import { shutdown } from '../../../src/internal/fdv2/FDv2SourceResult';
 import type { InitializerFactory } from '../../../src/internal/fdv2/Initializer';
 import { createSourceManager } from '../../../src/internal/fdv2/SourceManager';
 import type { SynchronizerFactory } from '../../../src/internal/fdv2/Synchronizer';
+import { createSynchronizerSlot } from '../../../src/internal/fdv2/SynchronizerSlot';
 
 function initializerFactory(name: string): InitializerFactory {
   return {
@@ -250,7 +251,7 @@ it('detaches the active source before a throwing close', () => {
       { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
     ],
     () => undefined,
-    logger,
+    { logger },
   );
   manager.getNextSynchronizer();
 
@@ -287,7 +288,7 @@ it('applies the FDv1 slot state before a throwing active close', () => {
       },
     ],
     () => undefined,
-    logger,
+    { logger },
   );
   manager.getNextSynchronizer();
 
@@ -319,7 +320,7 @@ it('clears the active reference even when close throws during shutdown', () => {
     [],
     [{ factory, isFDv1Fallback: false, state: 'available' }],
     () => undefined,
-    logger,
+    { logger },
   );
   manager.getNextSynchronizer();
 
@@ -415,4 +416,444 @@ it('closes a synchronizer created after the manager closes during construction',
 
   expect(manager.getNextSynchronizer()).toBeUndefined();
   expect(close).toHaveBeenCalledTimes(1);
+});
+
+it('parks only the current slot and selects the next eligible slot', () => {
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
+    ],
+    () => undefined,
+    { now: () => 0, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer()).toBe(300000);
+  expect(manager.eligibleCount).toBe(1);
+  expect(manager.getNextSynchronizer()).toBeDefined();
+  expect(manager.currentName).toBe('fallback');
+  manager.close();
+});
+
+it('extends a park to a longer server-directed delay', () => {
+  const nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer(600000)).toBe(600000);
+  expect(manager.earliestUnpark()).toBe(600000);
+  manager.close();
+});
+
+it('caps a server-directed park delay at one hour', () => {
+  const manager = createSourceManager(
+    [],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => 0, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer(2 * 60 * 60 * 1000)).toBe(3600000);
+  manager.close();
+});
+
+it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+  'ignores a non-finite server-directed delay %p',
+  (delay) => {
+    const manager = createSourceManager(
+      [],
+      [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+      () => undefined,
+      { now: () => 0, random: () => 0 },
+    );
+    manager.getNextSynchronizer();
+
+    expect(manager.parkCurrentSynchronizer(delay)).toBe(300000);
+    manager.close();
+  },
+);
+
+it('keeps the park delay when the server-directed delay is shorter', () => {
+  const manager = createSourceManager(
+    [],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => 0, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer(1000)).toBe(300000);
+  manager.close();
+});
+
+it('records park counts in the caller-supplied map', () => {
+  const factory = synchronizerFactory('primary');
+  const parkCounts = new Map<any, number>();
+  const manager = createSourceManager(
+    [],
+    [{ factory, isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => 0, random: () => 0, parkCounts },
+  );
+  manager.getNextSynchronizer();
+
+  manager.parkCurrentSynchronizer();
+  expect(parkCounts.get(factory)).toBe(1);
+  manager.parkCurrentSynchronizer();
+  expect(parkCounts.get(factory)).toBe(2);
+  manager.resetCurrentParkCount();
+  expect(parkCounts.get(factory)).toBe(0);
+  manager.close();
+});
+
+it('restores an escalated park count into a new slot', () => {
+  const factory = synchronizerFactory('primary');
+  const parkCounts = new Map<any, number>([[factory, 1]]);
+  const manager = createSourceManager(
+    [],
+    [createSynchronizerSlot(factory, { parkCount: parkCounts.get(factory) })],
+    () => undefined,
+    { now: () => 0, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer()).toBe(600000);
+  manager.close();
+});
+
+it('does not floor the park delay at the synchronizer operating cadence', () => {
+  const factory = {
+    ...synchronizerFactory('primary'),
+    operatingCadenceMs: 600000,
+  };
+  const manager = createSourceManager(
+    [],
+    [{ factory, isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => 0, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer()).toBe(300000);
+  expect(manager.earliestUnpark()).toBe(300000);
+  manager.close();
+});
+
+it('escalates the park delay on later parks', () => {
+  const factory = {
+    ...synchronizerFactory('primary'),
+    operatingCadenceMs: 600000,
+  };
+  const manager = createSourceManager(
+    [],
+    [{ factory, isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => 0, random: () => 0.5 },
+  );
+  manager.getNextSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer()).toBe(225000);
+  expect(manager.parkCurrentSynchronizer()).toBe(450000);
+  manager.close();
+});
+
+it('does not floor the park delay at the configured initial reconnect delay', () => {
+  const factory = {
+    ...synchronizerFactory('primary'),
+    initialReconnectDelayMs: 600000,
+  };
+  const manager = createSourceManager(
+    [],
+    [{ factory, isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => 0, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer()).toBe(300000);
+  expect(manager.parkCurrentSynchronizer()).toBe(600000);
+  manager.close();
+});
+
+it('waits for the earliest unpark and reports the unparked source', () => {
+  let nowMs = 0;
+  const info = jest.fn();
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      {
+        factory: synchronizerFactory('fallback'),
+        isFDv1Fallback: false,
+        state: 'available',
+        parkCount: 1,
+      },
+    ],
+    () => undefined,
+    {
+      now: () => nowMs,
+      random: () => 0,
+      logger: { error: jest.fn(), warn: jest.fn(), info, debug: jest.fn() },
+    },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+
+  expect(manager.getNextSynchronizer()).toBeUndefined();
+  expect(manager.earliestUnpark()).toBe(300000);
+  nowMs = 300000;
+  manager.unparkExpired();
+
+  expect(info).toHaveBeenCalledWith("Synchronizer 'primary' is eligible to run again.");
+  expect(manager.earliestUnpark()).toBe(600000);
+  expect(manager.selectPreferredSynchronizer()).toBeDefined();
+  expect(manager.currentName).toBe('primary');
+  manager.close();
+});
+
+it('preserves park escalation when returning to a preferred source', () => {
+  let nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
+    ],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  manager.getNextSynchronizer();
+  nowMs = 300000;
+  manager.selectPreferredSynchronizer();
+
+  expect(manager.currentName).toBe('primary');
+  expect(manager.parkCurrentSynchronizer()).toBe(600000);
+  manager.close();
+});
+
+it('resets only the current slot park count', () => {
+  let nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('fallback'), isFDv1Fallback: false, state: 'available' },
+    ],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  nowMs = 300000;
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  nowMs = 600000;
+
+  manager.resetCurrentParkCount();
+  manager.selectPreferredSynchronizer();
+
+  expect(manager.currentName).toBe('primary');
+  expect(manager.parkCurrentSynchronizer()).toBe(600000);
+  manager.close();
+});
+
+it('uses the jittered failover delay', () => {
+  const manager = createSourceManager(
+    [],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { random: () => 0.5 },
+  );
+
+  expect(manager.failoverDelay()).toBe(750);
+  manager.close();
+});
+
+it('allows an FDv2 park to elapse during directed fallback', () => {
+  let nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [
+      {
+        factory: synchronizerFactory('primary'),
+        isFDv1Fallback: false,
+        state: 'available' as const,
+      },
+      { factory: synchronizerFactory('fdv1'), isFDv1Fallback: true, state: 'blocked' as const },
+    ],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  manager.fdv1Fallback();
+  nowMs = 300000;
+
+  manager.fdv2Recovery();
+  expect(manager.selectPreferredSynchronizer()).toBeDefined();
+
+  expect(manager.currentName).toBe('primary');
+  manager.close();
+});
+
+it('keeps a still-parked FDv2 source parked after the TTL recovery', () => {
+  let nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [
+      {
+        factory: synchronizerFactory('primary'),
+        isFDv1Fallback: false,
+        state: 'available' as const,
+      },
+      { factory: synchronizerFactory('fdv1'), isFDv1Fallback: true, state: 'blocked' as const },
+    ],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  manager.fdv1Fallback();
+  nowMs = 60000;
+
+  manager.fdv2Recovery();
+
+  expect(manager.getNextSynchronizer()).toBeUndefined();
+  expect(manager.earliestUnpark()).toBe(300000);
+  manager.close();
+});
+
+it('holds a synchronizer out of selection until its directed delay elapses', () => {
+  let nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.setCurrentDirectedDelay(5000);
+  manager.closeActive();
+
+  expect(manager.getNextSynchronizer()).toBeUndefined();
+  expect(manager.earliestUnpark()).toBe(5000);
+
+  nowMs = 5000;
+  expect(manager.getNextSynchronizer()).toBeDefined();
+  manager.close();
+});
+
+it('logs when a blocked synchronizer leaves its park', () => {
+  let nowMs = 0;
+  const logger = { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() };
+  const manager = createSourceManager(
+    [],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => nowMs, random: () => 0, logger },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  manager.blockCurrentSynchronizer();
+  nowMs = 300000;
+
+  manager.unparkExpired();
+
+  expect(logger.info).toHaveBeenCalledWith("Synchronizer 'primary' is eligible to run again.");
+  manager.close();
+});
+
+it('replaces a directed delay with a zero or invalid value', () => {
+  let nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [{ factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' }],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.setCurrentDirectedDelay(5000);
+  expect(manager.earliestUnpark()).toBe(5000);
+
+  nowMs = 1000;
+  manager.setCurrentDirectedDelay(0);
+  expect(manager.earliestUnpark()).toBeUndefined();
+
+  manager.setCurrentDirectedDelay(5000);
+  expect(manager.earliestUnpark()).toBe(6000);
+  nowMs = 2000;
+  manager.setCurrentDirectedDelay(Number.NaN);
+  expect(manager.earliestUnpark()).toBeUndefined();
+
+  manager.setCurrentDirectedDelay(5000);
+  expect(manager.earliestUnpark()).toBe(7000);
+  nowMs = 3000;
+  manager.setCurrentDirectedDelay(Number.POSITIVE_INFINITY);
+  expect(manager.earliestUnpark()).toBeUndefined();
+
+  manager.closeActive();
+  expect(manager.getNextSynchronizer()).toBeDefined();
+  manager.close();
+});
+
+it('counts a held active source as a fallback candidate', () => {
+  const nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [
+      { factory: synchronizerFactory('primary'), isFDv1Fallback: false, state: 'available' },
+      { factory: synchronizerFactory('secondary'), isFDv1Fallback: false, state: 'available' },
+    ],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.setCurrentDirectedDelay(5000);
+
+  expect(manager.eligibleCount).toBe(1);
+  expect(manager.fallbackCandidateCount).toBe(2);
+  manager.close();
+});
+
+it('restores FDv2 preference order without resetting park counts', () => {
+  let nowMs = 0;
+  const manager = createSourceManager(
+    [],
+    [
+      {
+        factory: synchronizerFactory('primary'),
+        isFDv1Fallback: false,
+        state: 'available' as const,
+      },
+      {
+        factory: synchronizerFactory('fallback'),
+        isFDv1Fallback: false,
+        state: 'available' as const,
+      },
+      { factory: synchronizerFactory('fdv1'), isFDv1Fallback: true, state: 'blocked' as const },
+    ],
+    () => undefined,
+    { now: () => nowMs, random: () => 0 },
+  );
+  manager.getNextSynchronizer();
+  manager.parkCurrentSynchronizer();
+  manager.fdv1Fallback();
+  nowMs = 300000;
+  manager.fdv2Recovery();
+  manager.selectPreferredSynchronizer();
+
+  expect(manager.parkCurrentSynchronizer()).toBe(600000);
+  manager.close();
 });

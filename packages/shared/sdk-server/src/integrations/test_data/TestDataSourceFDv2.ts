@@ -1,9 +1,8 @@
-import { internal, subsystem } from '@launchdarkly/js-sdk-common';
+import { internal } from '@launchdarkly/js-sdk-common';
 
-import {
-  createLegacyInitializer,
-  createLegacySynchronizer,
-} from '../../data_sources/fdv2/LegacySourceAdapter';
+import { asError } from '../../data_sources/fdv2/SourceHelpers';
+
+const { changeSet, createAsyncQueue, NO_FALLBACK, shutdown } = internal;
 
 /**
  * How the data system uses an FDv2 test data source.
@@ -25,16 +24,16 @@ export type TestDataSourceFDv2Role = 'initializer' | 'synchronizer';
  *
  * @internal
  */
-export default class TestDataSourceFDv2
-  implements subsystem.DataSource, internal.Initializer, internal.Synchronizer
-{
+export default class TestDataSourceFDv2 implements internal.Initializer, internal.Synchronizer {
   private _started = false;
 
-  private _orchestratorInitializer?: internal.Initializer;
+  private _closed = false;
 
-  private _orchestratorSynchronizer?: internal.Synchronizer;
+  private _terminated = false;
 
-  private _dataCallback?: (basis: boolean, data: any) => void;
+  private _settle?: (result: internal.FDv2SourceResult) => void;
+
+  private _queue = createAsyncQueue<internal.FDv2SourceResult>();
 
   private _pendingUpdateResolvers = new Set<() => void>();
 
@@ -51,33 +50,28 @@ export default class TestDataSourceFDv2
     private readonly _onStop: (source: TestDataSourceFDv2) => void,
   ) {}
 
-  start(
-    dataCallback: (basis: boolean, data: any) => void,
-    statusCallback: (status: subsystem.DataSourceState, err?: any) => void,
-  ): void {
-    if (this._started) {
+  private _settleWith(result: internal.FDv2SourceResult): void {
+    this._settle?.(result);
+  }
+
+  private _unexpectedShutdown(error: unknown): internal.FDv2SourceResult {
+    return shutdown(internal.errorInfoFromError(asError(error)), NO_FALLBACK, 'unexpected');
+  }
+
+  private _startSynchronizer(): void {
+    if (this._started || this._closed) {
       return;
     }
     this._started = true;
-
-    if (this._role === 'initializer') {
-      statusCallback(subsystem.DataSourceState.Valid);
-      this._sendFullPayload(dataCallback);
-      statusCallback(subsystem.DataSourceState.Closed);
-      return;
+    try {
+      this._onStart(this);
+      const payload = this._makeFullPayload();
+      // The full payload always carries a selector, so the data system treats it as a basis.
+      this._queue.put(changeSet(payload, undefined, NO_FALLBACK));
+    } catch (err) {
+      this._terminated = true;
+      this._queue.close(this._unexpectedShutdown(err));
     }
-
-    this._dataCallback = dataCallback;
-    this._onStart(this);
-    statusCallback(subsystem.DataSourceState.Valid);
-    this._sendFullPayload(dataCallback);
-  }
-
-  private _sendFullPayload(dataCallback: (basis: boolean, data: any) => void): void {
-    const payload = this._makeFullPayload();
-    // The full payload always carries a selector, so the data system treats it as a basis.
-    // After an initializer sends it, the data system does not run the next initializer.
-    dataCallback(true, { payload });
   }
 
   /**
@@ -85,11 +79,7 @@ export default class TestDataSourceFDv2
    * reports that it has applied it to the store. A change payload is not a basis.
    */
   sendPayload(payload: internal.Payload): Promise<void> {
-    if (!this._dataCallback) {
-      return Promise.resolve();
-    }
-    if (!this._orchestratorSynchronizer) {
-      this._dataCallback(false, { payload });
+    if (this._role !== 'synchronizer' || !this._started || this._closed || this._terminated) {
       return Promise.resolve();
     }
     return new Promise<void>((resolve) => {
@@ -104,7 +94,7 @@ export default class TestDataSourceFDv2
       };
       this._pendingUpdateResolvers.add(settle);
       try {
-        this._dataCallback?.(false, { payload, acknowledge: settle });
+        this._queue.put(changeSet(payload, undefined, NO_FALLBACK, false, {}, settle));
       } catch (err) {
         settle();
         throw err;
@@ -118,37 +108,58 @@ export default class TestDataSourceFDv2
     resolvers.forEach((resolve) => resolve());
   }
 
-  stop(): void {
-    this._dataCallback = undefined;
-    this._resolvePendingUpdates();
-    this._onStop(this);
-  }
-
   run(): Promise<internal.FDv2SourceResult> {
     if (this._role !== 'initializer') {
       return Promise.reject(new Error('A synchronizer cannot run as an initializer.'));
     }
-    this._orchestratorInitializer ??= createLegacyInitializer(this);
-    return this._orchestratorInitializer.run();
+    if (this._closed) {
+      return Promise.resolve(shutdown());
+    }
+    if (this._started) {
+      return Promise.reject(new Error('An initializer can only run once.'));
+    }
+    this._started = true;
+    return new Promise<internal.FDv2SourceResult>((resolve) => {
+      let settled = false;
+      this._settle = (result) => {
+        if (!settled) {
+          settled = true;
+          resolve(result);
+        }
+      };
+      try {
+        this._settleWith(changeSet(this._makeFullPayload(), undefined, NO_FALLBACK));
+      } catch (err) {
+        this._settleWith(this._unexpectedShutdown(err));
+      }
+    });
   }
 
   next(): Promise<internal.FDv2SourceResult> {
     if (this._role !== 'synchronizer') {
       return Promise.reject(new Error('An initializer cannot produce a synchronizer stream.'));
     }
-    this._orchestratorSynchronizer ??= createLegacySynchronizer(this, 'testData');
-    return this._orchestratorSynchronizer.next();
+    if (this._closed) {
+      return Promise.resolve(shutdown());
+    }
+    this._startSynchronizer();
+    return this._queue.take();
   }
 
   close(): void {
-    // Always close through the adapter. It remembers the close, so a later
-    // run() or next() returns shutdown, and it stops the source only once.
-    if (this._role === 'initializer') {
-      this._orchestratorInitializer ??= createLegacyInitializer(this);
-      this._orchestratorInitializer.close();
+    if (this._closed) {
       return;
     }
-    this._orchestratorSynchronizer ??= createLegacySynchronizer(this, 'testData');
-    this._orchestratorSynchronizer.close();
+    this._closed = true;
+    this._resolvePendingUpdates();
+    try {
+      this._onStop(this);
+    } catch {
+      // Pending reads must settle even when the stop hook fails.
+    } finally {
+      this._settleWith(shutdown());
+      this._settle = undefined;
+      this._queue.close(shutdown());
+    }
   }
 }

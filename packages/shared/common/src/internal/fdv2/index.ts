@@ -1,3 +1,5 @@
+import { createCancelableDelay } from '../../utils/timers';
+import type { CancelableDelay } from '../../utils/timers';
 import { createAsyncQueue } from './AsyncQueue';
 import type { AsyncQueue } from './AsyncQueue';
 import {
@@ -15,6 +17,8 @@ import {
 } from './fallbackDirective';
 import type { FallbackDirective } from './fallbackDirective';
 import { fdv1PayloadAdaptor as FDv1PayloadAdaptor } from './FDv1PayloadAdaptor';
+import { createFDv2RecoveryTimer } from './FDv2RecoveryTimer';
+import type { FDv2RecoveryTimer } from './FDv2RecoveryTimer';
 import {
   changeSet,
   errorInfoFromError,
@@ -27,7 +31,6 @@ import {
   interrupted,
   NO_FALLBACK,
   shutdown,
-  terminalError,
   valid,
 } from './FDv2SourceResult';
 import type {
@@ -40,14 +43,14 @@ import type {
   StatusResult,
 } from './FDv2SourceResult';
 import type { Initializer, InitializerFactory } from './Initializer';
-import { PayloadProcessor } from './payloadProcessor';
-import { PayloadStreamReader } from './payloadStreamReader';
+import { createPayloadProcessor } from './payloadProcessor';
+import type { PayloadEventResult, PayloadProcessor } from './payloadProcessor';
+import { createPayloadStreamReader } from './payloadStreamReader';
 import type { FDv2Event, FDv2EventsCollection } from './proto';
 import { createProtocolHandler } from './protocolHandler';
 import type {
   ObjProcessors,
   Payload,
-  PayloadListener,
   PayloadType,
   ProtocolAction,
   ProtocolErrorKind,
@@ -55,6 +58,13 @@ import type {
   ProtocolState,
   Update,
 } from './protocolHandler';
+import {
+  FAILOVER_BASE_DELAY_MS,
+  PARK_INITIAL_DELAY_MS,
+  PARK_MAX_DELAY_MS,
+  failoverDelayMs,
+  parkDelayMs,
+} from './Retry';
 import { createSourceManager } from './SourceManager';
 import type { SourceManager } from './SourceManager';
 import type { Synchronizer, SynchronizerFactory } from './Synchronizer';
@@ -64,11 +74,17 @@ import type { SynchronizerSlot, SynchronizerSlotState } from './SynchronizerSlot
 export {
   changeSet,
   createAsyncQueue,
+  createCancelableDelay,
   createConditionTracker,
+  createFDv2RecoveryTimer,
+  createPayloadProcessor,
+  createPayloadStreamReader,
   createProtocolHandler,
   createSourceManager,
   createSynchronizerSlot,
   DEFAULT_FDV1_FALLBACK_TTL_MS,
+  FAILOVER_BASE_DELAY_MS,
+  failoverDelayMs,
   errorInfoFromError,
   errorInfoFromHttpError,
   errorInfoFromInvalidData,
@@ -81,14 +97,14 @@ export {
   INIT_FALLBACK_TIMEOUT_MS,
   interrupted,
   NO_FALLBACK,
-  PayloadProcessor,
-  PayloadStreamReader,
+  PARK_INITIAL_DELAY_MS,
+  PARK_MAX_DELAY_MS,
+  parkDelayMs,
   readFallbackDirective,
   readGoodbyeFallbackDirective,
   RECOVERY_TIMEOUT_MS,
   resolveFallbackTtlMs,
   shutdown,
-  terminalError,
   valid,
 };
 
@@ -96,6 +112,7 @@ export { monotonicNow } from '../../utils/time';
 
 export type {
   AsyncQueue,
+  CancelableDelay,
   ChangeSetMetadata,
   ChangeSetResult,
   ConditionConfig,
@@ -104,13 +121,15 @@ export type {
   FailureClass,
   FallbackDirective,
   FDv2Event,
+  FDv2RecoveryTimer,
   FDv2EventsCollection,
   FDv2SourceResult,
   Initializer,
   InitializerFactory,
   ObjProcessors,
   Payload,
-  PayloadListener,
+  PayloadEventResult,
+  PayloadProcessor,
   PayloadType,
   ProtocolAction,
   ProtocolErrorKind,

@@ -5,7 +5,6 @@ import {
   goodbye,
   interrupted,
   shutdown,
-  terminalError,
   valid,
 } from '../../../src/internal/fdv2/FDv2SourceResult';
 
@@ -67,13 +66,9 @@ it('ends the valid interval on a goodbye without starting an interruption', () =
   expect(tracker.shouldRecover(303000, true)).toBe(true);
 });
 
-it('does not start a fallback timer for terminal_error or shutdown', () => {
+it('does not start a fallback timer for shutdown', () => {
   const tracker = createConditionTracker(0, { initFallbackTimeoutMs: false });
   const errorInfo = errorInfoFromUnknown('failed');
-
-  tracker.inform(terminalError(errorInfo, noFallback), 1000);
-  expect(tracker.shouldFallback(1000000, true, 2)).toBe(false);
-  expect(tracker.nextDeadlineMs(true, 2, false)).toBeUndefined();
 
   tracker.inform(shutdown(errorInfo, noFallback, 'unexpected'), 2000);
   expect(tracker.shouldFallback(1000000, true, 2)).toBe(false);

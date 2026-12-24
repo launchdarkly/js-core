@@ -1,10 +1,4 @@
-import {
-  DataSourceErrorKind,
-  Filesystem,
-  LDPollingError,
-  Platform,
-  subsystem,
-} from '@launchdarkly/js-sdk-common';
+import { DataSourceErrorKind, Filesystem, Platform } from '@launchdarkly/js-sdk-common';
 
 import { FileSystemDataSourceConfiguration } from '../../src/api';
 import FileDataInitializerFDv2 from '../../src/data_sources/fileDataInitilizerFDv2';
@@ -24,8 +18,6 @@ it('reports a flag entry that is not an object as invalid data instead of reject
     fileSystem: filesystem as unknown as Filesystem,
   };
   const logger = new TestLogger();
-  const dataCallback = jest.fn();
-  const statusCallback = jest.fn();
   const rejections: unknown[] = [];
   const onRejection = (reason: unknown) => rejections.push(reason);
   process.on('unhandledRejection', onRejection);
@@ -35,17 +27,18 @@ it('reports a flag entry that is not an object as invalid data instead of reject
       paths: ['/data/flags.json'],
     };
     const initializer = new FileDataInitializerFDv2(options, platform, logger);
-    initializer.start(dataCallback, statusCallback);
+    const resultPromise = initializer.run();
     await jest.runAllTimersAsync();
+    const result = await resultPromise;
 
-    const closed = statusCallback.mock.calls.find(
-      (call) => call[0] === subsystem.DataSourceState.Closed,
-    );
-    expect(closed).toBeDefined();
-    const [, error] = closed ?? [];
-    expect(error).toBeInstanceOf(LDPollingError);
-    expect((error as LDPollingError).kind).toBe(DataSourceErrorKind.InvalidData);
-    expect(dataCallback).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      type: 'status',
+      state: 'shutdown',
+      errorInfo: {
+        kind: DataSourceErrorKind.InvalidData,
+      },
+    });
+    expect(result).not.toHaveProperty('payload');
     expect(logger.getCount(LogLevel.Error)).toBeGreaterThan(0);
     expect(rejections).toHaveLength(0);
   } finally {

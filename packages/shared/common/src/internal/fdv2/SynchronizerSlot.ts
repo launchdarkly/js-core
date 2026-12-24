@@ -19,6 +19,12 @@ export interface SynchronizerSlot {
   readonly factory: SynchronizerFactory;
   readonly isFDv1Fallback: boolean;
   state: SynchronizerSlotState;
+  /** The manager's clock reading at which the slot leaves its park. */
+  parkedUntil?: number;
+  /** The manager's clock reading at which the slot's server-directed delay ends. */
+  directedDelayUntil?: number;
+  /** Unexpected failures since the last retry reset; drives the escalating delay. */
+  parkCount?: number;
 }
 
 /**
@@ -30,9 +36,16 @@ export function createSynchronizerSlot(
   options?: {
     isFDv1Fallback?: boolean;
     initialState?: SynchronizerSlotState;
+    parkCount?: number;
   },
 ): SynchronizerSlot {
   const isFDv1Fallback = options?.isFDv1Fallback ?? false;
   const state = options?.initialState ?? (isFDv1Fallback ? 'blocked' : 'available');
-  return { factory, isFDv1Fallback, state };
+  const parkCount = options?.parkCount;
+  return {
+    factory,
+    isFDv1Fallback,
+    state,
+    ...(parkCount !== undefined && { parkCount }),
+  };
 }

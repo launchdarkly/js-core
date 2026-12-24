@@ -13,7 +13,7 @@ const { createAsyncQueue, shutdown } = internal;
  * `setTimeout` after each poll completes, ensuring sequential execution and
  * preventing overlapping requests on slow networks.
  *
- * Results are buffered in an async queue. On terminal errors, polling stops
+ * Results are buffered in an async queue. On a failed shutdown, polling stops
  * and the shutdown future is resolved. On `close()`, polling stops and the
  * next `next()` call returns a shutdown result.
  *
@@ -50,17 +50,17 @@ export function createPollingSynchronizer(
 
       if (result.type === 'status') {
         switch (result.state) {
-          case 'terminal_error':
-            stopped = true;
-            shouldShutdown = true;
-            break;
           case 'interrupted':
           case 'goodbye':
             // Continue polling on transient errors and goodbyes
             break;
           case 'shutdown':
-            // The base poll function doesn't emit shutdown; we handle it
+            // A failed poll shuts the source down. A graceful close is handled
             // at this level via close().
+            if (result.errorInfo) {
+              stopped = true;
+              shouldShutdown = true;
+            }
             break;
           default:
             break;

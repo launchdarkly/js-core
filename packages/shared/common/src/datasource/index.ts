@@ -16,6 +16,7 @@ import {
   ResetPolicy,
   RetryState,
   RetryStateConfig,
+  STREAMING_RESET_INTERVAL_MS,
 } from './retry';
 
 export {
@@ -34,5 +35,6 @@ export {
   ResetPolicy,
   RetryState,
   RetryStateConfig,
+  STREAMING_RESET_INTERVAL_MS,
   StreamingErrorHandler,
 };

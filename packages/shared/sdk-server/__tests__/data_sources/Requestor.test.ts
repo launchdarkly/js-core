@@ -8,6 +8,7 @@ import {
   Requests,
   Response,
 } from '@launchdarkly/js-sdk-common';
+import type { internal } from '@launchdarkly/js-sdk-common';
 
 import promisify from '../../src/async/promisify';
 import Requestor from '../../src/data_sources/Requestor';
@@ -22,6 +23,8 @@ describe('given a requestor', () => {
   let testHeaders: Record<string, string>;
   let testStatus = 200;
   let testResponse: string | undefined;
+  let testTextError: string | undefined;
+  let testHeaderGetError: string | undefined;
   let throwThis: string | undefined;
 
   const baseHeaders = { authorization: 'sdkKey' };
@@ -31,6 +34,8 @@ describe('given a requestor', () => {
     testHeaders = {};
     testStatus = 200;
     testResponse = undefined;
+    testTextError = undefined;
+    testHeaderGetError = undefined;
     throwThis = undefined;
   }
 
@@ -45,6 +50,9 @@ describe('given a requestor', () => {
           }
           const headers: Headers = {
             get(name: string): string | null {
+              if (testHeaderGetError) {
+                throw new Error(testHeaderGetError);
+              }
               return testHeaders[name] || null;
             },
             keys(): Iterable<string> {
@@ -65,6 +73,9 @@ describe('given a requestor', () => {
             headers,
             status: testStatus,
             async text(): Promise<string> {
+              if (testTextError) {
+                throw new Error(testTextError);
+              }
               return testResponse ?? '';
             },
             json(): Promise<any> {
@@ -331,6 +342,64 @@ describe('given a requestor', () => {
     expect(res.err.serverDirectedDelay).toEqual(30000);
   });
 
+  it('preserves fallback and retry headers when reading the body fails', async () => {
+    testStatus = 200;
+    testTextError = 'body read failed';
+    testHeaders = {
+      'x-ld-fd-fallback': 'true',
+      'x-ld-fd-fallback-ttl': '60',
+      'retry-after': '12',
+    };
+
+    const res = await promisify<{
+      err: any;
+      headers: any;
+      fallbackToFDv1: boolean | undefined;
+      directive: internal.FallbackDirective;
+      status: number | undefined;
+    }>((cb) => {
+      requestor.requestAllData((err, _body, headers, fallbackToFDv1, directive, status) =>
+        cb({
+          err,
+          headers,
+          fallbackToFDv1,
+          directive: directive ?? { fdv1Fallback: false },
+          status,
+        }),
+      );
+    });
+
+    expect(res.err).toBeInstanceOf(Error);
+    expect(res.err.message).toBe('body read failed');
+    expect(res.headers).toEqual(testHeaders);
+    expect(res.fallbackToFDv1).toBe(true);
+    expect(res.directive).toEqual({ fdv1Fallback: true, fdv1FallbackTtlMs: 60000 });
+    expect(res.status).toBe(200);
+  });
+
+  it('preserves the original body-read error when header access fails', async () => {
+    testStatus = 200;
+    testTextError = 'body read failed';
+    testHeaderGetError = 'header read failed';
+
+    const res = await promisify<{
+      err: any;
+      headers: any;
+      fallbackToFDv1: boolean | undefined;
+      status: number | undefined;
+    }>((cb) => {
+      requestor.requestAllData((err, _body, headers, fallbackToFDv1, _directive, status) =>
+        cb({ err, headers, fallbackToFDv1, status }),
+      );
+    });
+
+    expect(res.err).toBeInstanceOf(Error);
+    expect(res.err.message).toBe('body read failed');
+    expect(res.headers).toBeUndefined();
+    expect(res.fallbackToFDv1).toBe(false);
+    expect(res.status).toBe(200);
+  });
+
   it('passes the configured timeout (converted to milliseconds) in the request options', async () => {
     testResponse = 'a response';
     const localRequestor = new Requestor(new Configuration({ timeout: 10 }), requests, baseHeaders);
@@ -341,5 +410,43 @@ describe('given a requestor', () => {
     expect(requestsMade.length).toBe(1);
     // timeout: 10 (seconds) must be converted to milliseconds before being passed to fetch.
     expect(requestsMade[0].options.timeout).toBe(10000);
+  });
+
+  it('passes the parsed server TTL to the callback without adding jitter', async () => {
+    testStatus = 200;
+    testResponse = 'a response';
+    testHeaders = {
+      'x-ld-fd-fallback': 'true',
+      'x-ld-fd-fallback-ttl': '60',
+    };
+
+    const res = await promisify<{ directive: internal.FallbackDirective }>((cb) => {
+      requestor.requestAllData(
+        (
+          _err,
+          _body,
+          _headers,
+          _fallback,
+          directive: internal.FallbackDirective = { fdv1Fallback: false },
+        ) => cb({ directive }),
+      );
+    });
+
+    expect(res.directive).toEqual({ fdv1Fallback: true, fdv1FallbackTtlMs: 60000 });
+  });
+
+  it('attaches the TTL to a fallback error response', async () => {
+    testStatus = 401;
+    testHeaders = {
+      'x-ld-fd-fallback': 'true',
+      'x-ld-fd-fallback-ttl': '30',
+    };
+
+    const res = await promisify<{ err: any }>((cb) => {
+      requestor.requestAllData((err) => cb({ err }));
+    });
+
+    expect(res.err).toBeInstanceOf(LDFlagDeliveryFallbackError);
+    expect(res.err.fdv1FallbackTtlMs).toBe(30000);
   });
 });

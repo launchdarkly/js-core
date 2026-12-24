@@ -1,29 +1,94 @@
-import { PayloadProcessor } from '../../../src/internal/fdv2/payloadProcessor';
+import { DataSourceErrorKind } from '../../../src/datasource';
+import { createPayloadProcessor } from '../../../src/internal/fdv2/payloadProcessor';
 
-describe('given a payload processor with terminal-action listeners', () => {
-  it('surfaces a goodbye action to the goodbye listener', () => {
-    const errorHandler = jest.fn();
-    const goodbyeListener = jest.fn();
-    const processor = new PayloadProcessor({}, errorHandler);
-    processor.addGoodbyeListener(goodbyeListener);
+describe('given a payload processor', () => {
+  it('returns the first non-none result and ignores later events', () => {
+    const processor = createPayloadProcessor({});
 
-    processor.processEvents([{ event: 'goodbye', data: { reason: 'server shutdown' } }]);
+    expect(
+      processor.processEvents([
+        { event: 'unknown-event', data: {} },
+        { event: 'goodbye', data: { reason: 'server shutdown' } },
+        null as any,
+      ]),
+    ).toEqual({
+      type: 'goodbye',
+      reason: 'server shutdown',
+      fallback: { fdv1Fallback: false },
+    });
+  });
+});
 
-    expect(goodbyeListener).toHaveBeenCalledWith('server shutdown', { fdv1Fallback: false });
-    expect(errorHandler).not.toHaveBeenCalled();
+describe('given a payload processor processing one event', () => {
+  it('returns none until a payload is transferred', () => {
+    const processor = createPayloadProcessor({ flag: (flag: any) => flag });
+
+    expect(
+      processor.processEvent({
+        event: 'server-intent',
+        data: { payloads: [{ intentCode: 'xfer-full', id: 'p1' }] },
+      }),
+    ).toEqual({ type: 'none' });
+    expect(
+      processor.processEvent({
+        event: 'put-object',
+        data: { kind: 'flag', key: 'flagA', version: 1, object: { on: true } },
+      }),
+    ).toEqual({ type: 'none' });
+    expect(
+      processor.processEvent({ event: 'payload-transferred', data: { state: 's1', version: 1 } }),
+    ).toEqual({
+      type: 'payload',
+      payload: {
+        version: 1,
+        state: 's1',
+        type: 'full',
+        updates: [
+          {
+            kind: 'flag',
+            key: 'flagA',
+            version: 1,
+            object: { on: true },
+            deleted: undefined,
+          },
+        ],
+      },
+    });
   });
 
-  it('surfaces a server error action to the server error listener', () => {
-    const errorHandler = jest.fn();
-    const serverErrorListener = jest.fn();
-    const processor = new PayloadProcessor({}, errorHandler);
-    processor.addServerErrorListener(serverErrorListener);
+  it('returns goodbye and serverError for their events', () => {
+    const processor = createPayloadProcessor({});
 
-    processor.processEvents([
-      { event: 'error', data: { reason: 'over rate limit', payload_id: 'p1' } },
-    ]);
+    expect(
+      processor.processEvent({ event: 'goodbye', data: { reason: 'server shutdown' } }),
+    ).toEqual({
+      type: 'goodbye',
+      reason: 'server shutdown',
+      fallback: { fdv1Fallback: false },
+    });
+    expect(
+      processor.processEvent({
+        event: 'error',
+        data: { reason: 'over rate limit', payload_id: 'p1' },
+      }),
+    ).toEqual({ type: 'serverError', id: 'p1', reason: 'over rate limit' });
+  });
 
-    expect(serverErrorListener).toHaveBeenCalledWith('p1', 'over rate limit');
-    expect(errorHandler).not.toHaveBeenCalled();
+  it('returns error for an actionable protocol error', () => {
+    const processor = createPayloadProcessor({});
+
+    expect(
+      processor.processEvent({ event: 'payload-transferred', data: { state: 's1', version: 1 } }),
+    ).toEqual({
+      type: 'error',
+      errorKind: DataSourceErrorKind.InvalidData,
+      message: expect.stringContaining('without an intent'),
+    });
+  });
+
+  it('returns none for an informational error', () => {
+    const processor = createPayloadProcessor({});
+
+    expect(processor.processEvent({ event: 'unknown-event', data: {} })).toEqual({ type: 'none' });
   });
 });

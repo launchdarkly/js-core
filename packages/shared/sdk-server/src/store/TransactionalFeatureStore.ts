@@ -1,4 +1,10 @@
-import { DefaultBackoff, internal, LDLogger, monotonicNow } from '@launchdarkly/js-sdk-common';
+import {
+  DefaultBackoff,
+  internal,
+  LDLogger,
+  monotonicNow,
+  once,
+} from '@launchdarkly/js-sdk-common';
 
 import { DataKind } from '../api/interfaces';
 import {
@@ -51,18 +57,6 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
 
 const STORE_FAILURE_FALLBACK_MESSAGE =
   'Persistent store operation failed with a reason that could not be described.';
-
-// Wraps a callback so only its first call has an effect and NOOP the later calls.
-function once(fn: (err?: Error) => void): (err?: Error) => void {
-  let settled = false;
-  return (err?: Error) => {
-    if (settled) {
-      return;
-    }
-    settled = true;
-    fn(err);
-  };
-}
 
 // The failure channel of a persistence store call: a rejected promise from a store
 // that is actually async, or a synchronous throw.

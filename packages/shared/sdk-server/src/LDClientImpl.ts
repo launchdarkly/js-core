@@ -541,6 +541,7 @@ function constructFDv2(
               : undefined;
             synchronizers.push({
               name: 'StreamingDataSourceV2',
+              initialReconnectDelayMs: streamInitialReconnectDelay * 1000,
               create: (selectorGetter) =>
                 new StreamingProcessorFDv2(
                   clientContext,
@@ -564,6 +565,7 @@ function constructFDv2(
               : undefined;
             synchronizers.push({
               name: 'PollingDataSourceV2',
+              operatingCadenceMs: pollInterval * 1000,
               create: (selectorGetter) =>
                 new PollingProcessorFDv2(
                   new Requestor(
@@ -611,6 +613,7 @@ function constructFDv2(
         const reconnectDelay = dataSystem.dataSource.streamInitialReconnectDelay;
         synchronizers.push({
           name: 'StreamingDataSourceV2',
+          initialReconnectDelayMs: reconnectDelay === undefined ? undefined : reconnectDelay * 1000,
           create: (selectorGetter) =>
             new StreamingProcessorFDv2(
               clientContext,
@@ -629,6 +632,7 @@ function constructFDv2(
         const pollingInterval = dataSystem.dataSource.pollInterval ?? DEFAULT_POLL_INTERVAL;
         synchronizers.push({
           name: 'PollingDataSourceV2',
+          operatingCadenceMs: pollingInterval * 1000,
           create: (selectorGetter) =>
             new PollingProcessorFDv2(
               new Requestor(config, platform.requests, baseHeaders, '/sdk/poll', logger),
@@ -652,6 +656,7 @@ function constructFDv2(
         : undefined;
       fdv1FallbackSynchronizer = {
         name: 'FDv1 Polling',
+        operatingCadenceMs: pollInterval * 1000,
         create: (selectorGetter) =>
           new PollingProcessorFDv2(
             new Requestor(
@@ -676,12 +681,27 @@ function constructFDv2(
     // that establishes readiness is not rejected.
     let pendingFullPayloads = 0;
     let deferredDataSourceError: { error: any } | undefined;
+    let deferredFdv1FallbackError: { error: any } | undefined;
     handleDataSourceError = (e: any) => {
       if (pendingFullPayloads > 0) {
         deferredDataSourceError = { error: e };
         return;
       }
       onDataSourceError(e);
+    };
+    const reportFdv1FallbackError = (e: any) => {
+      try {
+        callbacks.onError(e);
+      } catch (err) {
+        logger?.error(`error listener error: ${safeString(err)}`);
+      }
+    };
+    const handleFdv1FallbackError = (e: any) => {
+      if (pendingFullPayloads > 0) {
+        deferredFdv1FallbackError = { error: e };
+        return;
+      }
+      reportFdv1FallbackError(e);
     };
     const orchestrator = createFDv2DataSource({
       initializerFactories: initializers,
@@ -693,10 +713,10 @@ function constructFDv2(
           initSuccess();
         }
       },
-      onUnrecoverableError: handleDataSourceError,
       onSourceError: (e) => {
         logger?.warn(`Data source error: ${errorMessage(e)}`);
       },
+      onFdv1FallbackError: handleFdv1FallbackError,
     });
     dataSource = orchestrator;
     const applyPayload = createPayloadListener(
@@ -715,6 +735,11 @@ function constructFDv2(
           } catch (callbackError) {
             logger?.error(`Error in data source error callback: ${errorMessage(callbackError)}`);
           }
+        }
+        if (pendingFullPayloads === 0 && deferredFdv1FallbackError) {
+          const { error } = deferredFdv1FallbackError;
+          deferredFdv1FallbackError = undefined;
+          reportFdv1FallbackError(error);
         }
       },
     );

@@ -71,7 +71,7 @@ it('returns error status if connection fails', async () => {
 
   expect(result.type).toBe('status');
   if (result.type === 'status') {
-    expect(result.state).toBe('terminal_error');
+    expect(result.state).toBe('shutdown');
   }
 });
 

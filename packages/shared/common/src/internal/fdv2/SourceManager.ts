@@ -1,19 +1,60 @@
-import type { LDLogger } from '../../api/logging/LDLogger';
+import type { LDLogger } from '../../api';
+import { monotonicNow } from '../../utils/time';
 import type { Initializer, InitializerFactory } from './Initializer';
-import type { Synchronizer } from './Synchronizer';
+import { failoverDelayMs, parkDelayMs } from './Retry';
+import { normalizeServerDirectedDelayMs } from './serverDirectedDelay';
+import type { Synchronizer, SynchronizerFactory } from './Synchronizer';
 import type { SynchronizerSlot } from './SynchronizerSlot';
+
+export interface SourceManagerOptions {
+  /** Clock used for park deadlines. Injectable so tests can control time. */
+  now?: () => number;
+  /** Random source used for park and failover jitter. Injectable so tests can control randomness. */
+  random?: () => number;
+  /** Logger for park and unpark messages. */
+  logger?: LDLogger;
+  /**
+   * Persisted park counts keyed by synchronizer factory. The manager writes
+   * the current count on every park and reset, so a replacement manager can
+   * restore the escalation state for the same factories.
+   */
+  parkCounts?: Map<SynchronizerFactory, number>;
+}
 
 export interface SourceManager {
   readonly currentName: string | undefined;
   readonly isCurrentFDv1Fallback: boolean;
   readonly eligibleCount: number;
+  /**
+   * Slots that can serve as the active or fallback source. Counts the active
+   * slot even while its own directed delay holds it, so fallback conditions
+   * still see an eligible alternative.
+   */
+  readonly fallbackCandidateCount: number;
   readonly hasFDv1Fallback: boolean;
   getNextInitializer(): Initializer | undefined;
   getNextSynchronizer(): Synchronizer | undefined;
   selectPreferredSynchronizer(): Synchronizer | undefined;
+  /**
+   * Parks the current synchronizer and returns the applied delay in ms. A
+   * server-directed delay extends the park when the park delay is shorter. It
+   * never shortens the park.
+   */
+  parkCurrentSynchronizer(serverDirectedDelayMs?: number): number;
+  /** Holds the current synchronizer out of selection until its directed delay elapses. */
+  setCurrentDirectedDelay(serverDirectedDelayMs: number): void;
+  /** Clears the current synchronizer's directed delay. */
+  clearCurrentDirectedDelay(): void;
+  resetCurrentParkCount(): void;
+  earliestUnpark(): number | undefined;
+  failoverDelay(): number;
+  unparkExpired(): void;
   blockCurrentSynchronizer(): void;
   hasMorePreferredEligible(): boolean;
   fdv1Fallback(): void;
+  fdv2Recovery(): void;
+  /** Restarts the initializer chain from the first configured initializer. */
+  resetInitializers(): void;
   closeActive(): void;
   close(): void;
 }
@@ -22,8 +63,11 @@ export function createSourceManager(
   initializerFactories: InitializerFactory[],
   synchronizerSlots: SynchronizerSlot[],
   selectorGetter: () => string | undefined,
-  logger?: LDLogger,
+  options: SourceManagerOptions = {},
 ): SourceManager {
+  const now = options.now ?? monotonicNow;
+  const random = options.random ?? Math.random;
+  const logger = options.logger;
   const slots: SynchronizerSlot[] = [...synchronizerSlots];
   let initializerIndex = -1;
   let currentIndex = -1;
@@ -56,14 +100,41 @@ export function createSourceManager(
     }
   }
 
+  function unparkExpired(): void {
+    slots.forEach((slot) => {
+      if (slot.parkedUntil !== undefined && now() >= slot.parkedUntil) {
+        slot.parkedUntil = undefined;
+        logger?.info(`Synchronizer '${slot.factory.name}' is eligible to run again.`);
+      }
+      if (slot.directedDelayUntil !== undefined && now() >= slot.directedDelayUntil) {
+        slot.directedDelayUntil = undefined;
+      }
+    });
+  }
+
+  // A parked slot holds a deadline, not a timer. Every check compares against
+  // now(), so unparking needs no scheduled wakeups.
+  function isParked(slot: SynchronizerSlot): boolean {
+    return slot.parkedUntil !== undefined && now() < slot.parkedUntil;
+  }
+
+  function isDirectedDelayed(slot: SynchronizerSlot): boolean {
+    return slot.directedDelayUntil !== undefined && now() < slot.directedDelayUntil;
+  }
+
+  function isEligible(slot: SynchronizerSlot): boolean {
+    return slot.state !== 'blocked' && !isParked(slot) && !isDirectedDelayed(slot);
+  }
+
   function getNextSynchronizer(): Synchronizer | undefined {
     if (closed || slots.length === 0) {
       return undefined;
     }
+    unparkExpired();
     for (let visited = 0; visited < slots.length; visited += 1) {
       const index = (currentIndex + 1 + visited) % slots.length;
       const slot = slots[index];
-      if (slot.state === 'blocked') {
+      if (!isEligible(slot)) {
         continue;
       }
       closeActive();
@@ -91,7 +162,13 @@ export function createSourceManager(
     },
 
     get eligibleCount(): number {
-      return slots.filter((slot) => slot.state !== 'blocked').length;
+      unparkExpired();
+      return slots.filter(isEligible).length;
+    },
+
+    get fallbackCandidateCount(): number {
+      unparkExpired();
+      return slots.filter((slot, index) => index === currentIndex || isEligible(slot)).length;
     },
 
     get hasFDv1Fallback(): boolean {
@@ -125,6 +202,61 @@ export function createSourceManager(
       return getNextSynchronizer();
     },
 
+    parkCurrentSynchronizer(serverDirectedDelayMs?: number): number {
+      const slot = slots[currentIndex];
+      if (!slot) {
+        throw new Error('No current synchronizer to park.');
+      }
+      slot.parkCount = (slot.parkCount ?? 0) + 1;
+      const directedDelay = normalizeServerDirectedDelayMs(serverDirectedDelayMs ?? 0);
+      const parkDelay = parkDelayMs(slot.parkCount, random);
+      const delayMs = Math.max(parkDelay, directedDelay);
+      slot.parkedUntil = now() + delayMs;
+      options.parkCounts?.set(slot.factory, slot.parkCount);
+      return delayMs;
+    },
+
+    setCurrentDirectedDelay(serverDirectedDelayMs: number): void {
+      const slot = slots[currentIndex];
+      if (!slot) {
+        return;
+      }
+      const delayMs = normalizeServerDirectedDelayMs(serverDirectedDelayMs);
+      slot.directedDelayUntil = delayMs > 0 ? now() + delayMs : undefined;
+    },
+
+    clearCurrentDirectedDelay(): void {
+      const slot = slots[currentIndex];
+      if (slot) {
+        slot.directedDelayUntil = undefined;
+      }
+    },
+
+    resetCurrentParkCount(): void {
+      const slot = slots[currentIndex];
+      if (slot) {
+        slot.parkCount = 0;
+        options.parkCounts?.set(slot.factory, 0);
+      }
+    },
+
+    earliestUnpark(): number | undefined {
+      unparkExpired();
+      const times = slots
+        .filter((slot) => slot.state !== 'blocked')
+        .flatMap((slot) => [
+          ...(isParked(slot) ? [slot.parkedUntil!] : []),
+          ...(isDirectedDelayed(slot) ? [slot.directedDelayUntil!] : []),
+        ]);
+      return times.length > 0 ? Math.min(...times) : undefined;
+    },
+
+    failoverDelay(): number {
+      return failoverDelayMs(random);
+    },
+
+    unparkExpired,
+
     blockCurrentSynchronizer(): void {
       const slot = slots[currentIndex];
       if (slot) {
@@ -132,11 +264,13 @@ export function createSourceManager(
       }
     },
 
+    // Preferred sources are the slots ordered before the current one.
     hasMorePreferredEligible(): boolean {
       if (currentIndex < 0) {
         return false;
       }
-      return slots.slice(0, currentIndex).some((slot) => slot.state !== 'blocked');
+      unparkExpired();
+      return slots.slice(0, currentIndex).some(isEligible);
     },
 
     fdv1Fallback(): void {
@@ -145,6 +279,21 @@ export function createSourceManager(
       });
       currentIndex = -1;
       closeActive();
+    },
+
+    fdv2Recovery(): void {
+      closeActive();
+      slots.forEach((slot) => {
+        slot.state = slot.isFDv1Fallback ? 'blocked' : 'available';
+      });
+      currentIndex = -1;
+      // An initializer-only configuration reruns its initializers after the
+      // directed fallback TTL, so the chain starts from the beginning.
+      initializerIndex = -1;
+    },
+
+    resetInitializers(): void {
+      initializerIndex = -1;
     },
 
     closeActive,

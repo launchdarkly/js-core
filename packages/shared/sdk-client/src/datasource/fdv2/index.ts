@@ -27,7 +27,6 @@ export const {
   goodbye,
   interrupted,
   shutdown,
-  terminalError,
 } = internal;
 
 export { calculatePollDelay } from './calculatePollDelay';

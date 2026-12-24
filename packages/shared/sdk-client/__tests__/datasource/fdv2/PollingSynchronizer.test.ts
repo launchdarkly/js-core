@@ -84,7 +84,7 @@ it('returns shutdown on close', async () => {
   }
 });
 
-it('stops polling on terminal error', async () => {
+it('stops polling on unexpected shutdown', async () => {
   let callCount = 0;
   const requestor: FDv2Requestor = {
     poll: jest.fn().mockImplementation(() => {
@@ -108,12 +108,12 @@ it('stops polling on terminal error', async () => {
   const result1 = await synchronizer.next();
   expect(result1.type).toBe('changeSet');
 
-  // Second poll (terminal error) — should resolve via shutdown future
+  // Second poll (unexpected shutdown) — should resolve via shutdown future
   await jest.advanceTimersByTimeAsync(1000);
   const result2 = await synchronizer.next();
   expect(result2.type).toBe('status');
   if (result2.type === 'status') {
-    expect(result2.state).toBe('terminal_error');
+    expect(result2.state).toBe('shutdown');
   }
 
   // No more polls should happen

@@ -1,23 +1,26 @@
 import { fdv1PayloadAdaptor as FDv1PayloadAdaptor } from '../../../src/internal/fdv2/FDv1PayloadAdaptor';
-import { PayloadProcessor } from '../../../src/internal/fdv2/payloadProcessor';
+import type {
+  PayloadEventResult,
+  PayloadProcessor,
+} from '../../../src/internal/fdv2/payloadProcessor';
 import { FDv2Event, PutObject } from '../../../src/internal/fdv2/proto';
 
 // Mock PayloadProcessor that captures events
-class MockPayloadProcessor extends PayloadProcessor {
-  public processedEvents: FDv2Event[] = [];
-
-  constructor() {
-    super({}, undefined, undefined);
-  }
-
-  override processEvents(events: FDv2Event[]) {
-    this.processedEvents = [...this.processedEvents, ...events];
-    // Don't call super.processEvents to avoid side effects in tests
-  }
+function createMockPayloadProcessor(): PayloadProcessor & { processedEvents: FDv2Event[] } {
+  const processedEvents: FDv2Event[] = [];
+  return {
+    processedEvents,
+    processEvent: () => ({ type: 'none' }),
+    processEvents(events: FDv2Event[]): PayloadEventResult {
+      processedEvents.push(...events);
+      // Capture events without running the protocol handler in tests
+      return { type: 'none' };
+    },
+  };
 }
 
 it('includes server-intent as the first event and payload-transferred as the last eventwith correct structure', () => {
-  const processor = new MockPayloadProcessor();
+  const processor = createMockPayloadProcessor();
   const adaptor = FDv1PayloadAdaptor(processor);
   adaptor.processFullTransfer({ flags: {}, segments: {} });
 
@@ -46,7 +49,7 @@ it('includes server-intent as the first event and payload-transferred as the las
 });
 
 it('pushFdv1Payload adds put-object events for flags and segments', () => {
-  const processor = new MockPayloadProcessor();
+  const processor = createMockPayloadProcessor();
   const adaptor = FDv1PayloadAdaptor(processor);
   const fdv1Payload = {
     flags: {

@@ -1,6 +1,8 @@
 import { internal, type ChangeSetResult } from '@launchdarkly/js-sdk-common';
 
+import { createDataSourceStatusManager } from '../../../src/datasource/DataSourceStatusManager';
 import { createFDv2DataSource } from '../../../src/datasource/fdv2/FDv2DataSource';
+import LDEmitter from '../../../src/LDEmitter';
 import {
   makeCacheInitFactory,
   makeErrorInfo,
@@ -13,7 +15,7 @@ import {
   noSelector,
 } from './orchestrationTestHelpers';
 
-const { goodbye, interrupted, shutdown, terminalError, valid } = internal;
+const { goodbye, interrupted, shutdown, valid } = internal;
 type FDv2SourceResult = internal.FDv2SourceResult;
 type Initializer = internal.Initializer;
 type Synchronizer = internal.Synchronizer;
@@ -226,7 +228,7 @@ it('rejects start() when close() is called before cache-only initialization runs
 
 it('does not overwrite error status when a cache-only initializer reports interrupted', async () => {
   // Latent guard: even though the default CacheInitializer never emits
-  // interrupted/terminal_error, a custom cache-marked factory could.
+  // interrupted/shutdown, a custom cache-marked factory could.
   // The cache-only exhaustion branch must not overwrite the reported
   // error status with VALID.
   const dataCallback = jest.fn();
@@ -285,9 +287,11 @@ it('rejects when a cache initializer returns transfer-none but synchronizers exi
   const statusManager = makeStatusManager();
   const nonePayload = makePayload({ type: 'none' });
 
-  // A synchronizer that produces a terminal error immediately, so no data is
+  // A synchronizer that produces an unexpected shutdown immediately, so no data is
   // delivered and the orchestrator exhausts all sources and rejects.
-  const sync = makeMockSynchronizer([terminalError(makeErrorInfo(), { fdv1Fallback: false })]);
+  const sync = makeMockSynchronizer([
+    shutdown(makeErrorInfo(), { fdv1Fallback: false }, 'unexpected'),
+  ]);
   const slots: internal.SynchronizerSlot[] = [
     internal.createSynchronizerSlot({ create: () => sync }),
   ];
@@ -303,6 +307,27 @@ it('rejects when a cache initializer returns transfer-none but synchronizers exi
   });
 
   await expect(ds.start()).rejects.toThrow('All data sources exhausted');
+  ds.close();
+});
+
+it('reports a closed status when one-shot initializers fail with shutdown', async () => {
+  const dataCallback = jest.fn();
+  const statusManager = createDataSourceStatusManager(new LDEmitter());
+  const failedShutdown = () =>
+    makeInitFactory(
+      makeMockInitializer(shutdown(makeErrorInfo(), { fdv1Fallback: false }, 'unexpected')),
+    );
+
+  const ds = createFDv2DataSource({
+    initializerFactories: [failedShutdown(), failedShutdown()],
+    synchronizerSlots: [],
+    dataCallback,
+    statusManager,
+    selectorGetter: noSelector,
+  });
+
+  await expect(ds.start()).rejects.toThrow('All data sources exhausted');
+  expect(statusManager.status.state).toBe('CLOSED');
   ds.close();
 });
 
@@ -332,14 +357,16 @@ it('continues past initializer errors', async () => {
   ds.close();
 });
 
-it('continues past terminal errors in initializers', async () => {
+it('continues past unexpected shutdowns in initializers', async () => {
   const dataCallback = jest.fn();
   const statusManager = makeStatusManager();
   const payload = makePayload({ state: 'selector' });
 
   const ds = createFDv2DataSource({
     initializerFactories: [
-      makeInitFactory(makeMockInitializer(terminalError(makeErrorInfo(), { fdv1Fallback: false }))),
+      makeInitFactory(
+        makeMockInitializer(shutdown(makeErrorInfo(), { fdv1Fallback: false }, 'unexpected')),
+      ),
       makeInitFactory(makeMockInitializer(changeSet(payload, { fdv1Fallback: false }))),
     ],
     synchronizerSlots: [],
@@ -404,13 +431,15 @@ it('delivers changeSet from synchronizer to callback', async () => {
   ds.close();
 });
 
-it('blocks synchronizer on terminal error and moves to next', async () => {
+it('blocks synchronizer on unexpected shutdown and moves to next', async () => {
   const dataCallback = jest.fn();
   const statusManager = makeStatusManager();
   const logger = makeLogger();
   const payload = makePayload({ state: 'selector' });
 
-  const sync1 = makeMockSynchronizer([terminalError(makeErrorInfo(), { fdv1Fallback: false })]);
+  const sync1 = makeMockSynchronizer([
+    shutdown(makeErrorInfo(), { fdv1Fallback: false }, 'unexpected'),
+  ]);
   const sync2 = makeMockSynchronizer([changeSet(payload, { fdv1Fallback: false })]);
 
   const slots: internal.SynchronizerSlot[] = [
@@ -495,7 +524,9 @@ it('rejects start() when all synchronizers are exhausted without data', async ()
   const dataCallback = jest.fn();
   const statusManager = makeStatusManager();
 
-  const sync = makeMockSynchronizer([terminalError(makeErrorInfo(), { fdv1Fallback: false })]);
+  const sync = makeMockSynchronizer([
+    shutdown(makeErrorInfo(), { fdv1Fallback: false }, 'unexpected'),
+  ]);
   const slots: internal.SynchronizerSlot[] = [
     internal.createSynchronizerSlot({ create: () => sync }),
   ];
@@ -603,14 +634,16 @@ it('triggers fdv1 fallback when synchronizer changeSet has fdv1Fallback flag', a
   ds.close();
 });
 
-it('triggers fdv1 fallback on terminal error with fdv1Fallback flag', async () => {
+it('triggers fdv1 fallback on unexpected shutdown with fdv1Fallback flag', async () => {
   const dataCallback = jest.fn();
   const statusManager = makeStatusManager();
   const logger = makeLogger();
 
   const fdv1Payload = makePayload({ state: 'fdv1-selector' });
 
-  const fdv2Sync = makeMockSynchronizer([terminalError(makeErrorInfo(), { fdv1Fallback: true })]);
+  const fdv2Sync = makeMockSynchronizer([
+    shutdown(makeErrorInfo(), { fdv1Fallback: true }, 'unexpected'),
+  ]);
   const fdv1Sync = makeMockSynchronizer([changeSet(fdv1Payload, { fdv1Fallback: false })]);
 
   const slots: internal.SynchronizerSlot[] = [
@@ -1468,7 +1501,9 @@ it('stops initializer chain when a status result triggers fdv1 fallback', async 
 
   const ds = createFDv2DataSource({
     initializerFactories: [
-      makeInitFactory(makeMockInitializer(terminalError(makeErrorInfo(), { fdv1Fallback: true }))),
+      makeInitFactory(
+        makeMockInitializer(shutdown(makeErrorInfo(), { fdv1Fallback: true }, 'unexpected')),
+      ),
       makeInitFactory(secondInit),
     ],
     synchronizerSlots: slots,

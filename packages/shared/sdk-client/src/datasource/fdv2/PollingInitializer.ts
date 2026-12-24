@@ -3,7 +3,7 @@ import { internal, LDLogger, sleep } from '@launchdarkly/js-sdk-common';
 import { FDv2Requestor } from './FDv2Requestor';
 import { poll } from './PollingBase';
 
-const { shutdown, terminalError } = internal;
+const { shutdown } = internal;
 
 const SHUTDOWN = Symbol('shutdown');
 
@@ -12,12 +12,12 @@ const SHUTDOWN = Symbol('shutdown');
  * retry logic. Retries up to 3 times on recoverable errors with a 1-second
  * delay between attempts.
  *
- * Unrecoverable errors (401, 403, etc.) are returned immediately as terminal
- * errors. A recoverable error that carries an FDv1 fallback directive is also
- * returned immediately as a terminal error, without spending any retries:
- * the server has explicitly directed the SDK off FDv2, so there is nothing
- * to gain by retrying. After exhausting retries on recoverable errors that
- * carry no directive, the result is converted to a terminal error.
+ * Unrecoverable errors (401, 403, etc.) are returned immediately as unexpected
+ * shutdowns. A recoverable error that carries an FDv1 fallback directive is
+ * also returned immediately as an unexpected shutdown, without spending any
+ * retries: the server has explicitly directed the SDK off FDv2, so there is
+ * nothing to gain by retrying. After exhausting retries on recoverable errors
+ * that carry no directive, the result is converted to an unexpected shutdown.
  *
  * If `close()` is called during a poll or retry delay, the result will be
  * a shutdown status.
@@ -53,7 +53,7 @@ export function createPollingInitializer(
           return result;
         }
 
-        // Non-retryable status (terminal_error, goodbye) -> return immediately
+        // Non-retryable status (shutdown, goodbye) -> return immediately
         if (result.state !== 'interrupted') {
           return result;
         }
@@ -61,10 +61,14 @@ export function createPollingInitializer(
         // A fallback directive overrides normal retry handling, even for an
         // otherwise-recoverable error.
         if (result.fdv1Fallback) {
-          return terminalError(result.errorInfo!, {
-            fdv1Fallback: result.fdv1Fallback,
-            fdv1FallbackTtlMs: result.fdv1FallbackTtlMs,
-          });
+          return shutdown(
+            result.errorInfo!,
+            {
+              fdv1Fallback: result.fdv1Fallback,
+              fdv1FallbackTtlMs: result.fdv1FallbackTtlMs,
+            },
+            'unexpected',
+          );
         }
 
         // Recoverable error: save it and retry if attempts remain
@@ -82,12 +86,16 @@ export function createPollingInitializer(
         }
       }
 
-      // Convert final interrupted -> terminal_error
+      // Convert the final interruption to an unexpected shutdown.
       const status = lastResult as internal.StatusResult;
-      return terminalError(status.errorInfo!, {
-        fdv1Fallback: status.fdv1Fallback,
-        fdv1FallbackTtlMs: status.fdv1FallbackTtlMs,
-      });
+      return shutdown(
+        status.errorInfo!,
+        {
+          fdv1Fallback: status.fdv1Fallback,
+          fdv1FallbackTtlMs: status.fdv1FallbackTtlMs,
+        },
+        'unexpected',
+      );
     },
 
     close(): void {

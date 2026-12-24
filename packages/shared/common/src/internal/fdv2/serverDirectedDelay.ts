@@ -1,6 +1,13 @@
 /** Maximum server-directed retry delay, one hour. */
 export const MAX_SERVER_DIRECTED_DELAY_MS = 60 * 60 * 1000;
 
+/** Clamps a server-directed delay to a non-negative value within the one-hour cap. */
+export function normalizeServerDirectedDelayMs(delayMs: number): number {
+  return Number.isFinite(delayMs)
+    ? Math.min(Math.max(delayMs, 0), MAX_SERVER_DIRECTED_DELAY_MS)
+    : 0;
+}
+
 type HeaderReader = { get(name: string): string | null };
 type HeaderRecord = Record<string, string | undefined>;
 

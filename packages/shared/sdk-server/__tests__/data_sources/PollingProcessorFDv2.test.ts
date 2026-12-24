@@ -1,4 +1,4 @@
-import { LDFlagDeliveryFallbackError } from '@launchdarkly/js-sdk-common';
+import { internal, LDFlagDeliveryFallbackError } from '@launchdarkly/js-sdk-common';
 
 import { DataSourceErrorKind, LDPollingError, subsystem } from '../../src';
 import { createFDv2DataSource } from '../../src/data_sources/fdv2/FDv2DataSource';
@@ -45,8 +45,6 @@ describe('given a polling processor', () => {
   const fdv1JsonData = JSON.stringify(allFDv1Data);
 
   let processor: PollingProcessorFDv2;
-  const mockDataCallback = jest.fn();
-  const mockStatusCallback = jest.fn();
 
   beforeEach(() => {
     requestor.invalidateETagCache.mockClear();
@@ -58,7 +56,7 @@ describe('given a polling processor', () => {
   });
 
   afterEach(() => {
-    processor.stop();
+    processor.close();
     jest.restoreAllMocks();
   });
 
@@ -66,65 +64,30 @@ describe('given a polling processor', () => {
     expect(requestor.requestAllData).not.toHaveBeenCalled();
   });
 
-  it('does not report a selectorless full payload as a basis', () => {
+  it('does not report a selectorless full payload as a basis', async () => {
     const body = JSON.parse(fdv2JsonData);
     body.events[0].data.payloads[0] = { id: '', target: 0, intentCode: 'xfer-full' };
     body.events[2].data = { state: '', version: 0 };
-    const dataCallback = jest.fn();
     const selectorlessProcessor = new PollingProcessorFDv2(
       { requestAllData: (cb: any) => cb(undefined, JSON.stringify(body)) } as Requestor,
       longInterval,
       new TestLogger(),
     );
-    selectorlessProcessor.start(dataCallback, jest.fn());
-    selectorlessProcessor.stop();
-    expect(dataCallback).toHaveBeenCalledWith(
-      false,
-      expect.objectContaining({
-        payload: expect.objectContaining({ type: 'full', state: '' }),
-      }),
-    );
+    const result = await selectorlessProcessor.next();
+    selectorlessProcessor.close();
+    expect(result).toMatchObject({
+      type: 'changeSet',
+      payload: expect.objectContaining({ type: 'full', state: '' }),
+    });
   });
 
   it('polls immediately on start', () => {
-    processor.start(mockDataCallback, mockStatusCallback);
+    const pending = processor.next();
     expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
-    expect(mockDataCallback).not.toHaveBeenCalled();
-    expect(mockStatusCallback).toHaveBeenNthCalledWith(1, subsystem.DataSourceState.Initializing);
+    expect(pending).toBeInstanceOf(Promise);
   });
 
-  it('calls callback on success', async () => {
-    requestor.requestAllData = jest.fn((cb) => cb(undefined, fdv2JsonData, headers));
-    let dataCallback;
-    await new Promise<void>((resolve) => {
-      dataCallback = jest.fn(() => {
-        resolve();
-      });
-
-      processor.start(dataCallback, mockStatusCallback);
-    });
-
-    expect(dataCallback).toHaveBeenNthCalledWith(1, true, {
-      initMetadata: {
-        environmentId: 'envKey',
-      },
-      payload: {
-        type: 'full',
-        state: `mockState`,
-        updates: [
-          {
-            kind: `flag`,
-            key: `flagA`,
-            version: 123,
-            object: { objectFieldA: 'objectValueA' },
-          },
-        ],
-        version: 1,
-      },
-    });
-  });
-
-  it('applies supported objects and ignores objects of unsupported kinds', () => {
+  it('applies supported objects and ignores objects of unsupported kinds', async () => {
     const logger = new TestLogger();
     processor = new PollingProcessorFDv2(requestor as unknown as Requestor, longInterval, logger);
     const body = JSON.stringify({
@@ -156,21 +119,16 @@ describe('given a polling processor', () => {
       ],
     });
     requestor.requestAllData = jest.fn((cb) => cb(undefined, body, headers));
-    const dataCallback = jest.fn();
-    const statusCallback = jest.fn();
 
     // Poll a response that mixes supported and unsupported kinds.
-    processor.start(dataCallback, statusCallback);
+    const result = await processor.next();
+    processor.close();
 
     // Only the supported objects are delivered, and the source reports valid without warnings.
-    expect(dataCallback).toHaveBeenCalledTimes(1);
-    expect(dataCallback.mock.calls[0][1].payload.updates).toEqual([
+    expect(result).toMatchObject({ type: 'changeSet' });
+    expect((result as internal.ChangeSetResult).payload.updates).toEqual([
       { kind: 'flag', key: 'flagA', version: 1, object: { key: 'flagA', version: 1 } },
       { kind: 'segment', key: 'segA', version: 1, object: { key: 'segA', version: 1 } },
-    ]);
-    expect(statusCallback.mock.calls).toEqual([
-      [subsystem.DataSourceState.Initializing],
-      [subsystem.DataSourceState.Valid],
     ]);
     expect(logger.getCount(LogLevel.Warn)).toBe(0);
     expect(logger.getCount(LogLevel.Error)).toBe(0);
@@ -184,22 +142,17 @@ describe('given a polling processor', () => {
       true,
     );
     requestor.requestAllData = jest.fn((cb) => cb(undefined, fdv1JsonData, headers));
-    let dataCallback;
-    await new Promise<void>((resolve) => {
-      dataCallback = jest.fn(() => {
-        resolve();
-      });
+    const result = await processor.next();
+    processor.close();
 
-      processor.start(dataCallback, mockStatusCallback);
-    });
-
-    expect(dataCallback).toHaveBeenNthCalledWith(1, true, {
+    expect(result).toMatchObject({
+      type: 'changeSet',
       initMetadata: {
         environmentId: 'envKey',
       },
       payload: {
         type: 'full',
-        state: `FDv1Fallback`,
+        state: '',
         updates: [
           {
             kind: `flag`,
@@ -219,69 +172,30 @@ describe('given a polling processor', () => {
     });
   });
 
-  // On a 200 with the fallback header, the payload and the directive must arrive atomically
-  // on the same dataCallback so the FDv2DataSource can swap to FDv1 without losing either.
-  it('attaches fallback marker to data callback when fallback header rides along on a 200', async () => {
-    requestor.requestAllData = jest.fn((cb) => cb(undefined, fdv2JsonData, headers, true));
-
-    let dataCallback: jest.Mock = jest.fn();
-    const statusCallback = jest.fn();
-
-    await new Promise<void>((resolve) => {
-      dataCallback = jest.fn(() => {
-        resolve();
-      });
-      processor.start(dataCallback, statusCallback);
-    });
-
-    // A single dataCallback invocation carries both the payload and the fallback marker.
-    expect(dataCallback).toHaveBeenCalledTimes(1);
-    expect(dataCallback).toHaveBeenCalledWith(
-      true,
-      expect.objectContaining({
-        fallbackToFDv1: true,
-        payload: expect.objectContaining({ type: 'full' }),
-      }),
-    );
-
-    // No LDFlagDeliveryFallbackError on the status callback path -- the composite would
-    // have disabled its handler before we got there.
-    statusCallback.mock.calls.forEach((call: any[]) => {
-      expect(call[1]).not.toBeInstanceOf(LDFlagDeliveryFallbackError);
-    });
-
-    // No subsequent poll should be scheduled. requestAllData was only called once.
-    expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
-  });
-
   // Malformed body + fallback header: the directive must be emitted before any
-  // Interrupted/LDPollingError so the composite can engage FDv1 instead of retrying.
+  // interruption so the composite can engage FDv1 instead of retrying.
   it('emits the fallback directive before the malformed-body error so it is not dropped', async () => {
     requestor.requestAllData = jest.fn((cb) => cb(undefined, '{not json', headers, true));
 
-    const dataCallback = jest.fn();
-    const statusCallback = jest.fn();
-    processor.start(dataCallback, statusCallback);
+    const result = await processor.next();
+    processor.close();
 
-    await new Promise<void>((resolve) => setImmediate(resolve));
-
-    // The very first non-Initializing status update carries the LDFlagDeliveryFallbackError.
-    const errorCalls = statusCallback.mock.calls.filter(
-      (call: any[]) => call[0] !== subsystem.DataSourceState.Initializing,
-    );
-    expect(errorCalls.length).toBeGreaterThan(0);
-    expect(errorCalls[0][0]).toBe(subsystem.DataSourceState.Closed);
-    expect(errorCalls[0][1]).toBeInstanceOf(LDFlagDeliveryFallbackError);
+    // The very first result carries the FDv1 fallback directive.
+    expect(result).toMatchObject({
+      type: 'status',
+      state: 'shutdown',
+      fdv1Fallback: true,
+    });
 
     // The processor must not schedule another poll.
     expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
   });
 
   // 200 + directive but the body parses to an event sequence that triggers an actionable
-  // PayloadProcessor error (e.g. payload-transferred without a preceding server-intent).
+  // protocol error (e.g. payload-transferred without a preceding server-intent).
   // The processor must still engage FDv1 -- the per-event error must not slip through as
   // a generic LDPollingError that the composite would treat as an ordinary failure.
-  it('engages FDv1 when the PayloadProcessor reports an error and the directive is in flight', async () => {
+  it('engages FDv1 when the protocol handler reports an error and the directive is in flight', async () => {
     // payload-transferred without a server-intent is a PROTOCOL_ERROR (actionable).
     const protocolErrorEvents = {
       events: [
@@ -295,40 +209,218 @@ describe('given a polling processor', () => {
       cb(undefined, JSON.stringify(protocolErrorEvents), headers, true),
     );
 
-    const dataCallback = jest.fn();
-    const statusCallback = jest.fn();
-    processor.start(dataCallback, statusCallback);
+    const result = await processor.next();
+    processor.close();
 
-    await new Promise<void>((resolve) => setImmediate(resolve));
-
-    // The terminal status emitted to the orchestrator must be the FDv1-fallback error so that
-    // the FDv2DataSource engages FDv1 instead of falling through to the next FDv2 source.
-    const errorCalls = statusCallback.mock.calls.filter((call: any[]) => call[1] !== undefined);
-    expect(errorCalls.length).toBeGreaterThan(0);
-    expect(errorCalls[errorCalls.length - 1][1]).toBeInstanceOf(LDFlagDeliveryFallbackError);
-
-    // No LDPollingError must be reported -- that path would let the composite treat the
-    // failure as an ordinary error and fall through to the next FDv2 source.
-    statusCallback.mock.calls.forEach((call: any[]) => {
-      expect(call[1]).not.toBeInstanceOf(LDPollingError);
+    // The terminal result must carry the FDv1-fallback directive so the orchestrator
+    // engages FDv1 instead of moving on to the next FDv2 source.
+    expect(result).toMatchObject({
+      type: 'status',
+      state: 'shutdown',
+      fdv1Fallback: true,
+      errorInfo: expect.objectContaining({ kind: DataSourceErrorKind.ErrorResponse }),
     });
   });
 
-  // Error response + directive: emit the directive and don't reschedule a poll, even
-  // when the HTTP status would otherwise be recoverable.
-  it('signals fallback on an error response without retrying', async () => {
-    requestor.requestAllData = jest.fn((cb) => cb({ status: 500 }, undefined, headers, true));
+  // A fallback-marked payload is delivered before the fallback signal even when
+  // a later event in the same poll is an actionable error. The failed poll must
+  // not count as a successful poll or report Valid.
+  it('delivers a fallback-marked payload and ignores a later actionable error', async () => {
+    const mixedEvents = {
+      events: [
+        {
+          event: 'server-intent',
+          data: { payloads: [{ intentCode: 'xfer-full', id: 'mockId' }] },
+        },
+        {
+          event: 'put-object',
+          data: {
+            kind: 'flag',
+            key: 'flagA',
+            version: 123,
+            object: { objectFieldA: 'objectValueA' },
+          },
+        },
+        {
+          event: 'payload-transferred',
+          data: { state: 'mockState', version: 1 },
+        },
+        // An empty payloads array is an actionable MISSING_PAYLOAD error.
+        {
+          event: 'server-intent',
+          data: { payloads: [] },
+        },
+      ],
+    };
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(undefined, JSON.stringify(mixedEvents), headers, true),
+    );
 
-    const statusCallback = jest.fn();
-    processor.start(mockDataCallback, statusCallback);
+    const first = await processor.next();
+    processor.close();
+    const closed = await processor.next();
 
-    // Wait for the synchronous fallback emission.
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(first).toMatchObject({
+      type: 'changeSet',
+      fdv1Fallback: true,
+      payload: { state: 'mockState', type: 'full' },
+      retryReset: false,
+    });
+    expect(closed).toMatchObject({ state: 'shutdown' });
+  });
 
-    expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
-    const lastCall = statusCallback.mock.calls[statusCallback.mock.calls.length - 1];
-    expect(lastCall[0]).toBe(subsystem.DataSourceState.Closed);
-    expect(lastCall[1]).toBeInstanceOf(LDFlagDeliveryFallbackError);
+  it('delivers a completed payload and ignores a later goodbye and error', async () => {
+    jest.useFakeTimers();
+    try {
+      const mixedEvents = {
+        events: [
+          ...allFDv2Events.events,
+          { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
+          // An empty payloads array is an actionable MISSING_PAYLOAD error.
+          { event: 'server-intent', data: { payloads: [] } },
+        ],
+      };
+      requestor.requestAllData = jest.fn((cb) =>
+        cb(undefined, JSON.stringify(mixedEvents), headers, false),
+      );
+
+      await expect(processor.next()).resolves.toMatchObject({
+        type: 'changeSet',
+        payload: expect.objectContaining({ type: 'full' }),
+      });
+      await expect(processor.next()).resolves.toMatchObject({ state: 'valid' });
+
+      // The later events are ignored, so polling continues on the normal cadence.
+      await jest.advanceTimersByTimeAsync(longInterval * 1000);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('schedules the next poll when an error precedes a fallback goodbye', async () => {
+    jest.useFakeTimers();
+    try {
+      const events = {
+        events: [
+          // An empty payloads array is an actionable MISSING_PAYLOAD error.
+          { event: 'server-intent', data: { payloads: [] } },
+          { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
+        ],
+      };
+      requestor.requestAllData = jest.fn((cb) =>
+        cb(undefined, JSON.stringify(events), headers, false),
+      );
+      const shortProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        1,
+        new TestLogger(),
+      );
+
+      const first = await shortProcessor.next();
+      expect(first).toMatchObject({ type: 'status', state: 'interrupted' });
+
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(requestor.requestAllData.mock.calls.length).toBeGreaterThanOrEqual(2);
+      shortProcessor.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('records only one failure per poll with multiple error events', async () => {
+    const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0);
+    const events = {
+      events: [
+        { event: 'error', data: { id: 'first', reason: 'first error' } },
+        { event: 'error', data: { id: 'second', reason: 'second error' } },
+      ],
+    };
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, JSON.stringify(events), headers));
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+    );
+    // Put the retry state into the extended regime so a second failure changes the delay.
+    // eslint-disable-next-line no-underscore-dangle
+    (processor as any)._retryState.recordFailure('unexpected');
+
+    await expect(processor.next()).resolves.toMatchObject({ state: 'interrupted' });
+
+    // eslint-disable-next-line no-underscore-dangle
+    expect((processor as any)._retryState.nextDelay).toBe(600000);
+    processor.close();
+    randomSpy.mockRestore();
+  });
+
+  it('does not deliver a payload that follows a fallback goodbye', async () => {
+    const mixedEvents = {
+      events: [
+        { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
+        ...allFDv2Events.events,
+      ],
+    };
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(undefined, JSON.stringify(mixedEvents), headers, false),
+    );
+
+    const first = await processor.next();
+    processor.close();
+    const closed = await processor.next();
+
+    expect(first).toMatchObject({
+      type: 'status',
+      state: 'goodbye',
+      reason: 'migrate',
+      fdv1Fallback: true,
+      fdv1FallbackTtlMs: 60000,
+    });
+    expect(closed).toMatchObject({ state: 'shutdown' });
+  });
+
+  it('delivers a completed payload and ignores a later event that throws', async () => {
+    const mixedEvents = {
+      events: [
+        ...allFDv2Events.events,
+        { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
+        null,
+      ],
+    };
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(undefined, JSON.stringify(mixedEvents), headers, false),
+    );
+
+    const changeSetResult = await processor.next();
+    const validResult = await processor.next();
+    processor.close();
+
+    expect(changeSetResult).toMatchObject({
+      type: 'changeSet',
+      payload: expect.objectContaining({ type: 'full' }),
+    });
+    expect(validResult).toMatchObject({ type: 'status', state: 'valid' });
+  });
+
+  // The FDv1 fallback source must keep its own polling cadence when a response carries a
+  // repeated directive, even one that arrives on a body with no flag or segment content.
+  it('keeps polling in FDv1 mode when a zero-event body carries the directive', async () => {
+    jest.useFakeTimers();
+    const fdv1Processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      1,
+      new TestLogger(),
+      true,
+    );
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, '{"events":[]}', headers, true));
+
+    const first = fdv1Processor.next();
+    await jest.advanceTimersByTimeAsync(2500);
+
+    await expect(first).resolves.toMatchObject({ type: 'changeSet' });
+    expect(requestor.requestAllData.mock.calls.length).toBeGreaterThanOrEqual(3);
+    fdv1Processor.close();
+    jest.useRealTimers();
   });
 
   it('keeps polling in FDv1 mode when the fallback directive repeats', async () => {
@@ -375,7 +467,7 @@ describe('given a polling processor', () => {
       401,
       60000,
     );
-    requestor.requestAllData = jest.fn((cb) => cb(error, undefined, headers, true, 401));
+    requestor.requestAllData = jest.fn((cb) => cb(error, undefined, headers, true, undefined, 401));
 
     const result = await fd1Processor.next();
 
@@ -403,7 +495,7 @@ describe('given a polling processor', () => {
       500,
       60000,
     );
-    requestor.requestAllData = jest.fn((cb) => cb(error, undefined, headers, true, 500));
+    requestor.requestAllData = jest.fn((cb) => cb(error, undefined, headers, true, undefined, 500));
 
     const result = await fd1Processor.next();
 
@@ -433,6 +525,7 @@ describe('given a polling processor', () => {
           body || null,
           { ...headers, 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '60' },
           true,
+          { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 },
           200,
         ),
       );
@@ -456,16 +549,11 @@ describe('given a polling processor', () => {
       longInterval,
       new TestLogger(),
       true,
+      () => 'mockSelector',
     );
     requestor.requestAllData = jest.fn((cb) => cb(undefined, fdv2JsonData, headers));
-    let dataCallback;
-    await new Promise<void>((resolve) => {
-      dataCallback = jest.fn(() => {
-        resolve();
-      });
-
-      processor.start(dataCallback, mockStatusCallback, () => 'mockSelector');
-    });
+    await processor.next();
+    processor.close();
 
     expect(requestor.requestAllData).toHaveBeenNthCalledWith(1, expect.anything(), [
       { key: 'basis', value: 'mockSelector' },
@@ -479,7 +567,22 @@ describe('given a polling processor', () => {
 
     expect(result).toMatchObject({
       type: 'changeSet',
-      payload: { type: 'full', state: 'mockState' },
+      initMetadata: {
+        environmentId: 'envKey',
+      },
+      payload: {
+        type: 'full',
+        state: `mockState`,
+        updates: [
+          {
+            kind: `flag`,
+            key: `flagA`,
+            version: 123,
+            object: { objectFieldA: 'objectValueA' },
+          },
+        ],
+        version: 1,
+      },
     });
     expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
     processor.close();
@@ -492,6 +595,7 @@ describe('given a polling processor', () => {
         fdv2JsonData,
         { ...headers, 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '60' },
         true,
+        { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 },
       ),
     );
 
@@ -501,6 +605,7 @@ describe('given a polling processor', () => {
       type: 'changeSet',
       fdv1Fallback: true,
       fdv1FallbackTtlMs: 60000,
+      payload: expect.objectContaining({ type: 'full' }),
     });
     processor.close();
   });
@@ -572,6 +677,7 @@ describe('given a polling processor', () => {
         }),
         { ...headers, 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '60' },
         true,
+        { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 },
       ),
     );
 
@@ -597,6 +703,7 @@ describe('given a polling processor', () => {
         }),
         { ...headers, 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '60' },
         true,
+        { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 },
       ),
     );
 
@@ -614,13 +721,48 @@ describe('given a polling processor', () => {
   });
 
   it('does not treat an empty 200 response as a successful poll', async () => {
-    requestor.requestAllData = jest.fn((cb) => cb(undefined, '', headers, false, 200));
+    requestor.requestAllData = jest.fn((cb) => cb(undefined, '', headers, false, undefined, 200));
 
     const result = await processor.next();
 
     expect(result).toMatchObject({
       state: 'interrupted',
       errorInfo: expect.objectContaining({ kind: DataSourceErrorKind.InvalidData }),
+    });
+    expect(requestor.invalidateETagCache).toHaveBeenCalledTimes(1);
+    processor.close();
+  });
+
+  it('classifies a body-read failure with a nonrecoverable status as unexpected', async () => {
+    const error = new Error('body read failed');
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(error, undefined, headers, false, undefined, 401),
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({
+      state: 'shutdown',
+      failureClass: 'unexpected',
+      errorInfo: expect.objectContaining({ statusCode: 401 }),
+    });
+    processor.close();
+  });
+
+  it('preserves the status on a fallback error after a body-read failure', async () => {
+    const error = new Error('body read failed');
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(error, undefined, headers, true, { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 }, 401),
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({
+      state: 'shutdown',
+      failureClass: 'unexpected',
+      fdv1Fallback: true,
+      fdv1FallbackTtlMs: 60000,
+      errorInfo: expect.objectContaining({ statusCode: 401 }),
     });
     processor.close();
   });
@@ -648,6 +790,8 @@ describe('given a polling processor', () => {
       requestor as unknown as Requestor,
       0.05,
       new TestLogger(),
+      false,
+      () => 'selector-1',
     );
     let callCount = 0;
     requestor.requestAllData = jest.fn((cb) => {
@@ -655,7 +799,7 @@ describe('given a polling processor', () => {
       if (callCount === 1) {
         cb({ status: 500 }, undefined, headers);
       } else {
-        // An older requestor supplies no status argument.
+        // A requestor without a status argument takes the unchanged-poll path.
         cb(undefined, null, headers);
       }
     });
@@ -666,6 +810,42 @@ describe('given a polling processor', () => {
     const second = await shortProcessor.next();
     expect(second).toMatchObject({ state: 'valid' });
     shortProcessor.close();
+  });
+
+  it('resolves an unexpected shutdown when the requestor throws on start', async () => {
+    const throwingRequestor = {
+      requestAllData: jest.fn(() => {
+        throw new Error('start failed');
+      }),
+      invalidateETagCache: jest.fn(),
+    };
+    const throwingProcessor = new PollingProcessorFDv2(
+      throwingRequestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+    );
+
+    await expect(throwingProcessor.next()).resolves.toMatchObject({
+      state: 'shutdown',
+      failureClass: 'unexpected',
+    });
+    await expect(throwingProcessor.next()).resolves.toMatchObject({ state: 'shutdown' });
+  });
+
+  it('settles a pending read with shutdown when closed', async () => {
+    const pendingRequestor = {
+      requestAllData: jest.fn(),
+      invalidateETagCache: jest.fn(),
+    };
+    const pendingProcessor = new PollingProcessorFDv2(
+      pendingRequestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+    );
+    const pending = pendingProcessor.next();
+    pendingProcessor.close();
+
+    await expect(pending).resolves.toMatchObject({ state: 'shutdown' });
   });
 
   it('returns shutdown when closed before the first read', async () => {
@@ -682,6 +862,8 @@ describe('given a polling processor', () => {
       requestor as unknown as Requestor,
       0.05,
       new TestLogger(),
+      false,
+      () => 'selector-1',
     );
     let callCount = 0;
     requestor.requestAllData = jest.fn((cb) => {
@@ -689,8 +871,7 @@ describe('given a polling processor', () => {
       if (callCount === 1) {
         cb({ status: 500 }, undefined, headers);
       } else {
-        // A 304 has no body. It is still a successful poll.
-        cb(undefined, null, headers, false, 304);
+        cb(undefined, null, headers, false, undefined, 304);
       }
     });
 
@@ -702,47 +883,20 @@ describe('given a polling processor', () => {
     shortProcessor.close();
   });
 
-  it('does not report a successful poll after a payload processing error', () => {
-    const badEvents = {
-      events: [{ event: 'payload-transferred', data: { state: 'mockState', version: 1 } }],
-    };
-    requestor.requestAllData = jest.fn((cb) => cb(undefined, JSON.stringify(badEvents), headers));
-    const dataCallback = jest.fn();
-    const statusCallback = jest.fn();
-
-    processor.start(dataCallback, statusCallback);
-
-    const states = statusCallback.mock.calls.map((call) => call[0]);
-    expect(states).toContain(subsystem.DataSourceState.Interrupted);
-    expect(states).not.toContain(subsystem.DataSourceState.Valid);
-  });
-
-  it('drops the cached response after a payload processing error', () => {
+  it('does not report a successful poll after a payload processing error', async () => {
     const badEvents = {
       events: [{ event: 'payload-transferred', data: { state: 'mockState', version: 1 } }],
     };
     requestor.requestAllData = jest.fn((cb) => cb(undefined, JSON.stringify(badEvents), headers));
 
-    processor.start(mockDataCallback, mockStatusCallback);
+    const result = await processor.next();
+    processor.close();
 
-    // A cached body that was never applied must not be revalidated forever.
-    expect(requestor.invalidateETagCache).toHaveBeenCalledTimes(1);
-  });
-
-  it('drops the cached response after a malformed body', () => {
-    requestor.requestAllData = jest.fn((cb) => cb(undefined, '{not json', headers));
-
-    processor.start(mockDataCallback, mockStatusCallback);
-
-    expect(requestor.invalidateETagCache).toHaveBeenCalledTimes(1);
-  });
-
-  it('drops the cached response after an empty 200 body', () => {
-    requestor.requestAllData = jest.fn((cb) => cb(undefined, '', headers, false, 200));
-
-    processor.start(mockDataCallback, mockStatusCallback);
-
-    // An empty body was rejected, so it must not be revalidated by the next poll.
+    expect(result).toMatchObject({
+      type: 'status',
+      state: 'interrupted',
+      errorInfo: expect.objectContaining({ kind: DataSourceErrorKind.InvalidData }),
+    });
     expect(requestor.invalidateETagCache).toHaveBeenCalledTimes(1);
   });
 
@@ -1121,6 +1275,7 @@ describe('given a polling processor', () => {
         JSON.stringify({ events: [] }),
         { ...headers, 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '60' },
         true,
+        { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 },
         200,
       ),
     );
@@ -1150,6 +1305,7 @@ describe('given a polling processor', () => {
         null,
         { ...headers, 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '60' },
         true,
+        { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 },
         304,
       ),
     );
@@ -1180,7 +1336,7 @@ describe('given a polling processor', () => {
     processor.close();
   });
 
-  it('schedules the next poll from monotonic elapsed time when the wall clock moves backward', () => {
+  it('schedules the next poll from monotonic elapsed time when the wall clock moves backward', async () => {
     jest.useFakeTimers();
     jest.setSystemTime(new Date('2023-08-10T00:00:00Z'));
     try {
@@ -1190,14 +1346,13 @@ describe('given a polling processor', () => {
           completeFirstPoll = () => cb(undefined, fdv2JsonData, headers);
         }
       });
-      const dataCallback = jest.fn();
-      const statusCallback = jest.fn();
       processor = new PollingProcessorFDv2(requestor as unknown as Requestor, 30, new TestLogger());
 
-      processor.start(dataCallback, statusCallback);
+      const firstRead = processor.next();
       jest.advanceTimersByTime(1000);
       jest.setSystemTime(new Date('2023-08-09T00:00:00Z'));
       completeFirstPoll!();
+      await firstRead;
 
       // One second of request time leaves the remainder of the 30-second interval.
       jest.advanceTimersByTime(28999);
@@ -1205,9 +1360,332 @@ describe('given a polling processor', () => {
       jest.advanceTimersByTime(1);
       expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
     } finally {
-      processor.stop();
+      processor.close();
       jest.useRealTimers();
     }
+  });
+
+  it('treats a 304 as a valid poll after a selectorless full response', async () => {
+    jest.useFakeTimers();
+    try {
+      const shortProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        0.05,
+        new TestLogger(),
+      );
+      const selectorlessBody = JSON.parse(fdv2JsonData);
+      selectorlessBody.events[2].data = { state: '', version: 0 };
+      let callCount = 0;
+      requestor.requestAllData = jest.fn((cb) => {
+        callCount += 1;
+        if (callCount === 1) {
+          cb(undefined, JSON.stringify(selectorlessBody), headers, false, undefined, 200);
+        } else {
+          cb(undefined, null, headers, false, undefined, 304);
+        }
+      });
+
+      const first = await shortProcessor.next();
+      expect(first.type).toBe('changeSet');
+      const second = await shortProcessor.next();
+      expect(second).toMatchObject({ state: 'valid' });
+
+      await jest.advanceTimersByTimeAsync(50);
+      const third = await shortProcessor.next();
+      expect(third).toMatchObject({ state: 'valid' });
+      expect(requestor.invalidateETagCache).not.toHaveBeenCalled();
+      shortProcessor.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('treats a 304 as valid after a selectorless full payload followed by a goodbye', async () => {
+    jest.useFakeTimers();
+    try {
+      const shortProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        0.05,
+        new TestLogger(),
+      );
+      const selectorlessBody = JSON.parse(fdv2JsonData);
+      selectorlessBody.events[2].data = { state: '', version: 0 };
+      selectorlessBody.events.push({
+        event: 'goodbye',
+        data: { reason: 'server shutdown' },
+      });
+      let callCount = 0;
+      requestor.requestAllData = jest.fn((cb) => {
+        callCount += 1;
+        if (callCount === 1) {
+          cb(undefined, JSON.stringify(selectorlessBody), headers, false, undefined, 200);
+        } else {
+          cb(undefined, null, headers, false, undefined, 304);
+        }
+      });
+
+      const first = await shortProcessor.next();
+      expect(first.type).toBe('changeSet');
+      const second = await shortProcessor.next();
+      expect(second).toMatchObject({ state: 'valid' });
+
+      await jest.advanceTimersByTimeAsync(1000);
+      const third = await shortProcessor.next();
+      expect(third).toMatchObject({ state: 'valid' });
+      expect(requestor.invalidateETagCache).not.toHaveBeenCalled();
+      shortProcessor.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not treat a 304 as valid after an empty ordinary goodbye', async () => {
+    jest.useFakeTimers();
+    try {
+      const shortProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        0.05,
+        new TestLogger(),
+      );
+      const emptyGoodbye = JSON.stringify({
+        events: [{ event: 'goodbye', data: { reason: 'server shutdown' } }],
+      });
+      let callCount = 0;
+      requestor.requestAllData = jest.fn((cb) => {
+        callCount += 1;
+        if (callCount === 1) {
+          cb(undefined, emptyGoodbye, headers, false, undefined, 200);
+        } else {
+          cb(undefined, null, headers, false, undefined, 304);
+        }
+      });
+
+      const first = await shortProcessor.next();
+      expect(first).toMatchObject({ state: 'goodbye' });
+
+      await jest.advanceTimersByTimeAsync(1000);
+      const second = await shortProcessor.next();
+      expect(second).toMatchObject({
+        state: 'interrupted',
+        errorInfo: expect.objectContaining({ kind: DataSourceErrorKind.InvalidData }),
+      });
+      shortProcessor.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('ignores an ordinary goodbye after a completed payload and uses the healthy cadence', async () => {
+    jest.useFakeTimers();
+    try {
+      const body = JSON.stringify({
+        events: [
+          ...allFDv2Events.events,
+          { event: 'goodbye', data: { reason: 'server shutdown' } },
+        ],
+      });
+      requestor.requestAllData = jest.fn((cb) =>
+        cb(undefined, body, { ...headers, 'retry-after': '2' }, false, undefined, 200),
+      );
+      const shortProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        0.05,
+        new TestLogger(),
+      );
+
+      await expect(shortProcessor.next()).resolves.toMatchObject({
+        type: 'changeSet',
+        payload: expect.objectContaining({ type: 'full' }),
+      });
+      await expect(shortProcessor.next()).resolves.toMatchObject({ state: 'valid' });
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+
+      // The payload is a successful result, so the goodbye and its delay are ignored.
+      await jest.advanceTimersByTimeAsync(49);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+      shortProcessor.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('reads the fallback TTL from headers when the directive argument is omitted', async () => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(
+        undefined,
+        null,
+        { ...headers, 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '45' },
+        true,
+      ),
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({
+      state: 'shutdown',
+      fdv1Fallback: true,
+      fdv1FallbackTtlMs: 45000,
+    });
+    processor.close();
+  });
+
+  it('keeps the response status on a recoverable body-read failure', async () => {
+    const bodyError = new Error('body read failed');
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(bodyError, undefined, headers, false, undefined, 503),
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({
+      state: 'interrupted',
+      failureClass: 'normal',
+      errorInfo: expect.objectContaining({
+        kind: DataSourceErrorKind.ErrorResponse,
+        statusCode: 503,
+      }),
+    });
+    processor.close();
+  });
+
+  it('reports a no-change response without a basis as a normal interruption', async () => {
+    const requestor = {
+      requestAllData: jest.fn((cb) => cb(undefined, null, headers)),
+      invalidateETagCache: jest.fn(),
+    };
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      30,
+      new TestLogger(),
+    );
+
+    const result = await processor.next();
+
+    expect(result).toMatchObject({
+      state: 'interrupted',
+      failureClass: 'normal',
+      errorInfo: expect.objectContaining({
+        kind: DataSourceErrorKind.InvalidData,
+        message: 'Up-to-date response received without a basis',
+      }),
+    });
+    processor.close();
+  });
+
+  describe('with orchestrator retry scheduling', () => {
+    let orchestratorProcessor: PollingProcessorFDv2;
+
+    afterEach(() => {
+      orchestratorProcessor.close();
+      jest.useRealTimers();
+    });
+
+    it('uses normal-tier backoff with the poll cadence as a floor', async () => {
+      jest.useFakeTimers();
+      const requestor = {
+        requestAllData: jest.fn((cb) => cb({ status: 503 }, undefined)),
+        invalidateETagCache: jest.fn(),
+      };
+      orchestratorProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        0.1,
+        new TestLogger(),
+      );
+      const first = await orchestratorProcessor.next();
+      expect(first).toMatchObject({ state: 'interrupted', failureClass: 'normal' });
+      const second = orchestratorProcessor.next();
+
+      await jest.advanceTimersByTimeAsync(100);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(900);
+      await second;
+
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+    });
+
+    it('holds the retry until the poll cadence when the cadence exceeds the backoff', async () => {
+      jest.useFakeTimers();
+      const requestor = {
+        requestAllData: jest.fn((cb) => cb({ status: 503 }, undefined)),
+        invalidateETagCache: jest.fn(),
+      };
+      orchestratorProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        2,
+        new TestLogger(),
+      );
+      const first = await orchestratorProcessor.next();
+      expect(first).toMatchObject({ state: 'interrupted', failureClass: 'normal' });
+      const second = orchestratorProcessor.next();
+
+      await jest.advanceTimersByTimeAsync(1500);
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1000);
+      await second;
+
+      expect(requestor.requestAllData).toHaveBeenCalledTimes(2);
+    });
+
+    it('reports one failure outcome for a poll with an actionable protocol error', async () => {
+      // A payload-transferred without a preceding server-intent is an actionable
+      // protocol error; the valid transfer that follows must not rescue the poll.
+      const protocolErrorEvents = {
+        events: [
+          {
+            event: 'payload-transferred',
+            data: { state: 'mockState', version: 1 },
+          },
+          {
+            event: 'server-intent',
+            data: { payloads: [{ intentCode: 'xfer-full', id: 'mockId' }] },
+          },
+          {
+            event: 'put-object',
+            data: {
+              kind: 'flag',
+              key: 'flagA',
+              version: 123,
+              object: { objectFieldA: 'objectValueA' },
+            },
+          },
+          {
+            event: 'payload-transferred',
+            data: { state: 'mockState', version: 1 },
+          },
+        ],
+      };
+      const requestor = {
+        requestAllData: jest.fn((cb) =>
+          cb(undefined, JSON.stringify(protocolErrorEvents), headers),
+        ),
+        invalidateETagCache: jest.fn(),
+      };
+      orchestratorProcessor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        longInterval,
+        new TestLogger(),
+      );
+
+      const first = await orchestratorProcessor.next();
+
+      expect(first).toMatchObject({ type: 'status', state: 'interrupted' });
+
+      // The same poll must not also deliver its payload or report valid.
+      const second = orchestratorProcessor.next();
+      let settled = false;
+      void second.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(settled).toBe(false);
+    });
   });
 });
 
@@ -1220,33 +1698,9 @@ describe('given a polling processor with a short poll duration', () => {
   const headers = {
     'x-ld-envid': 'envKey',
   };
-  const allEvents = {
-    events: [
-      {
-        event: 'server-intent',
-        data: { payloads: [{ code: 'xfer-full', id: 'mockId' }] },
-      },
-      {
-        event: 'put-object',
-        data: {
-          kind: 'flag',
-          key: 'flagA',
-          version: 123,
-          object: { objectFieldA: 'objectValueA' },
-        },
-      },
-      {
-        event: 'payload-transferred',
-        data: { state: 'mockState', version: 1 },
-      },
-    ],
-  };
-  const jsonData = JSON.stringify(allEvents);
 
   let testLogger: TestLogger;
   let processor: PollingProcessorFDv2;
-  const mockDataCallback = jest.fn();
-  const mockStatusCallback = jest.fn();
 
   beforeEach(() => {
     testLogger = new TestLogger();
@@ -1259,33 +1713,53 @@ describe('given a polling processor with a short poll duration', () => {
   });
 
   afterEach(() => {
-    processor.stop();
+    processor.close();
     jest.resetAllMocks();
-  });
-
-  it('polls repeatedly', async () => {
-    const expectedCalls = new Promise<void>((resolve) => {
-      let callCount = 0;
-      requestor.requestAllData = jest.fn((cb) => {
-        cb(undefined, jsonData, headers);
-        callCount += 1;
-        if (callCount >= 5) {
-          resolve();
-        }
-      });
-    });
-
-    processor.start(mockDataCallback, mockStatusCallback);
-    await expectedCalls;
   });
 
   it.each<number>([400, 408, 429, 500, 503])(
     'continues polling after recoverable error',
     async (status) => {
+      jest.useFakeTimers();
+      try {
+        const expectedCalls = new Promise<void>((resolve) => {
+          let callCount = 0;
+          requestor.requestAllData = jest.fn((cb) => {
+            cb({ status }, undefined);
+            callCount += 1;
+            if (callCount >= 5) {
+              resolve();
+            }
+          });
+        });
+
+        const firstRead = processor.next();
+        // Consecutive failures back off, so advance through the retry delays.
+        await jest.advanceTimersByTimeAsync(30_000);
+        await expectedCalls;
+
+        // The interruption carries the error detail so the orchestrator can classify it.
+        await expect(firstRead).resolves.toMatchObject({
+          type: 'status',
+          state: 'interrupted',
+          errorInfo: expect.objectContaining({ kind: DataSourceErrorKind.ErrorResponse }),
+        });
+        expect(requestor.requestAllData.mock.calls.length).toBeGreaterThanOrEqual(2);
+        expect(testLogger.getCount(LogLevel.Error)).toBe(0);
+        expect(testLogger.getCount(LogLevel.Warn)).toBeGreaterThan(2);
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  it('continues polling after receiving invalid JSON', async () => {
+    jest.useFakeTimers();
+    try {
       const expectedCalls = new Promise<void>((resolve) => {
         let callCount = 0;
         requestor.requestAllData = jest.fn((cb) => {
-          cb({ status }, undefined);
+          cb(undefined, '{sad', headers);
           callCount += 1;
           if (callCount >= 5) {
             resolve();
@@ -1293,124 +1767,103 @@ describe('given a polling processor with a short poll duration', () => {
         });
       });
 
-      processor.start(mockDataCallback, mockStatusCallback);
+      const firstRead = processor.next();
+      // Consecutive failures back off, so advance through the retry delays.
+      await jest.advanceTimersByTimeAsync(30_000);
       await expectedCalls;
 
-      expect(mockDataCallback).not.toHaveBeenCalled();
-      expect(mockStatusCallback).toHaveBeenNthCalledWith(1, subsystem.DataSourceState.Initializing);
-      // The interruption carries the error detail so the orchestrator can classify it.
-      expect(mockStatusCallback).toHaveBeenNthCalledWith(
-        2,
-        subsystem.DataSourceState.Interrupted,
-        expect.any(LDPollingError),
-      );
-      expect(requestor.requestAllData.mock.calls.length).toBeGreaterThanOrEqual(2);
-      expect(testLogger.getCount(LogLevel.Error)).toBe(0);
-      expect(testLogger.getCount(LogLevel.Warn)).toBeGreaterThan(2);
-    },
-  );
-
-  it('continues polling after receiving invalid JSON', async () => {
-    const expectedCalls = new Promise<void>((resolve) => {
-      let callCount = 0;
-      requestor.requestAllData = jest.fn((cb) => {
-        cb(undefined, '{sad', headers);
-        callCount += 1;
-        if (callCount >= 5) {
-          resolve();
-        }
+      await expect(firstRead).resolves.toMatchObject({
+        type: 'status',
+        state: 'interrupted',
+        errorInfo: expect.objectContaining({
+          kind: DataSourceErrorKind.InvalidData,
+          message: 'Malformed data in polling response',
+        }),
       });
-    });
 
-    processor.start(mockDataCallback, mockStatusCallback);
-    await expectedCalls;
-
-    expect(mockDataCallback).not.toHaveBeenCalled();
-    expect(mockStatusCallback).toHaveBeenNthCalledWith(1, subsystem.DataSourceState.Initializing);
-    expect(mockStatusCallback).toHaveBeenNthCalledWith(
-      2,
-      subsystem.DataSourceState.Interrupted,
-      new LDPollingError(DataSourceErrorKind.ErrorResponse, `Malformed data in polling response`),
-    );
-
-    expect(requestor.requestAllData.mock.calls.length).toBeGreaterThanOrEqual(2);
-    expect(testLogger.getCount(LogLevel.Error)).toBeGreaterThan(2);
+      expect(requestor.requestAllData.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(testLogger.getCount(LogLevel.Error)).toBeGreaterThan(2);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
-  it('reports Retry-After on a non-recoverable error response', () => {
+  it('reports Retry-After on a non-recoverable error response', async () => {
     requestor.requestAllData = jest.fn((cb) =>
       cb({ status: 401 }, undefined, { 'retry-after': '9' }),
     );
-    processor.start(mockDataCallback, mockStatusCallback);
+    const result = await processor.next();
+    processor.close();
 
-    expect(mockStatusCallback).toHaveBeenNthCalledWith(
-      2,
-      subsystem.DataSourceState.Closed,
-      expect.objectContaining({ status: 401, serverDirectedDelay: 9000 }),
-    );
+    expect(result).toMatchObject({
+      type: 'status',
+      state: 'shutdown',
+      serverDirectedDelay: 9000,
+      errorInfo: expect.objectContaining({ statusCode: 401 }),
+    });
   });
 
-  it('reports Retry-After on a fallback error response', () => {
+  it('reports Retry-After on a fallback error response', async () => {
     requestor.requestAllData = jest.fn((cb) =>
-      cb({ status: 500 }, undefined, { 'x-ld-fd-fallback': 'true', 'retry-after': '7' }, true),
-    );
-    processor.start(mockDataCallback, mockStatusCallback);
-
-    expect(mockStatusCallback).toHaveBeenNthCalledWith(
-      2,
-      subsystem.DataSourceState.Closed,
-      expect.objectContaining({
-        fdv1FallbackTtlMs: expect.any(Number),
-        serverDirectedDelay: 7000,
+      cb({ status: 500 }, undefined, { 'x-ld-fd-fallback': 'true', 'retry-after': '7' }, true, {
+        fdv1Fallback: true,
+        fdv1FallbackTtlMs: 60000,
       }),
     );
-    expect(mockStatusCallback.mock.calls[1][1]).toBeInstanceOf(LDFlagDeliveryFallbackError);
+    const result = await processor.next();
+    processor.close();
+
+    expect(result).toMatchObject({
+      type: 'status',
+      state: 'shutdown',
+      fdv1Fallback: true,
+      fdv1FallbackTtlMs: 60000,
+      serverDirectedDelay: 7000,
+    });
+    expect(requestor.requestAllData).toHaveBeenCalledTimes(1);
   });
 
-  it('reports Retry-After on a malformed polling response', () => {
+  it('reports Retry-After on a malformed polling response', async () => {
     requestor.requestAllData = jest.fn((cb) => cb(undefined, '{sad', { 'retry-after': '5' }));
-    processor.start(mockDataCallback, mockStatusCallback);
+    const result = await processor.next();
+    processor.close();
 
-    expect(mockStatusCallback).toHaveBeenNthCalledWith(
-      2,
-      subsystem.DataSourceState.Interrupted,
-      expect.objectContaining({ serverDirectedDelay: 5000 }),
-    );
+    expect(result).toMatchObject({
+      type: 'status',
+      state: 'interrupted',
+      serverDirectedDelay: 5000,
+    });
+    expect(requestor.invalidateETagCache).toHaveBeenCalledTimes(1);
   });
 
-  it.each<number | jest.DoneCallback>([401, 403])(
-    'does not continue after non-recoverable error',
-    (status, done) => {
-      requestor.requestAllData = jest.fn((cb) =>
-        cb(
-          {
-            status,
-          },
-          undefined,
-        ),
-      );
-      processor.start(mockDataCallback, mockStatusCallback);
-      expect(mockDataCallback).not.toHaveBeenCalled();
-      expect(mockStatusCallback).toHaveBeenNthCalledWith(1, subsystem.DataSourceState.Initializing);
-      expect(mockStatusCallback).toHaveBeenNthCalledWith(
-        2,
-        subsystem.DataSourceState.Closed,
-        new LDPollingError(
-          DataSourceErrorKind.ErrorResponse,
+  it.each<number>([401, 403])('does not continue after non-recoverable error', async (status) => {
+    requestor.requestAllData = jest.fn((cb) =>
+      cb(
+        {
+          status,
+        },
+        undefined,
+      ),
+    );
+    const result = await processor.next();
+    processor.close();
+
+    expect(result).toMatchObject({
+      type: 'status',
+      state: 'shutdown',
+      failureClass: 'unexpected',
+      errorInfo: {
+        kind: DataSourceErrorKind.ErrorResponse,
+        statusCode: status,
+        message:
           status === 401
             ? `Received error ${status} (invalid SDK key) for polling request - giving up permanently`
             : `Received error ${status} for polling request - giving up permanently`,
-          status as number,
-          false,
-        ),
-      );
-      setTimeout(() => {
-        expect(requestor.requestAllData.mock.calls.length).toBe(1);
-        expect(testLogger.getCount(LogLevel.Error)).toBe(1);
-        (done as jest.DoneCallback)();
-      }, 300);
-    },
-  );
+      },
+    });
+    expect(requestor.requestAllData.mock.calls.length).toBe(1);
+    expect(testLogger.getCount(LogLevel.Error)).toBe(1);
+  });
 
   it('reports an interruption when polling error accessors throw', async () => {
     const error = {
@@ -1752,7 +2205,7 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
     processor.close();
   });
 
-  it('accepts a full payload and a delta in one response', async () => {
+  it('ignores a delta that follows a full payload in one response', async () => {
     const body = JSON.stringify({
       events: [
         {
@@ -1804,10 +2257,6 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
     await expect(processor.next()).resolves.toMatchObject({
       type: 'changeSet',
       payload: { type: 'full', state: 'basis-1' },
-    });
-    await expect(processor.next()).resolves.toMatchObject({
-      type: 'changeSet',
-      payload: { type: 'partial', state: 'basis-2' },
     });
     await expect(processor.next()).resolves.toMatchObject({ state: 'valid' });
     processor.close();
@@ -1872,7 +2321,7 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
     processor.close();
   });
 
-  it('counts one directive response with two payloads as one successful poll', async () => {
+  it('counts the first payload of a directive response and ignores a later delta', async () => {
     const ordinaryBody = JSON.stringify({
       events: [
         {
@@ -1961,19 +2410,13 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
     await expect(directiveFirst).resolves.toMatchObject({
       type: 'changeSet',
       payload: { type: 'full', state: 'basis-1' },
-      retryReset: false,
-      fdv1Fallback: false,
-    });
-    await expect(processor.next()).resolves.toMatchObject({
-      type: 'changeSet',
-      payload: { type: 'partial', state: 'basis-2' },
       retryReset: true,
       fdv1Fallback: true,
     });
     processor.close();
   });
 
-  it('does not count a payload from a failed directive response', async () => {
+  it('counts a directive payload and ignores a later error', async () => {
     const ordinaryBody = JSON.stringify({
       events: [
         {
@@ -2049,11 +2492,7 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
     await expect(failedDirective).resolves.toMatchObject({
       type: 'changeSet',
       payload: { type: 'full', state: 'basis-1' },
-      retryReset: false,
-    });
-    await expect(processor.next()).resolves.toMatchObject({
-      type: 'status',
-      state: 'shutdown',
+      retryReset: true,
       fdv1Fallback: true,
     });
     processor.close();
@@ -2131,8 +2570,8 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
     processor.close();
   });
 
-  it('delivers a valid full payload before a basis-less delta in a directive response', async () => {
-    const body = JSON.stringify({
+  it('does not count a basis-less delta from a directive response toward the polling reset', async () => {
+    const ordinaryBody = JSON.stringify({
       events: [
         {
           event: 'server-intent',
@@ -2149,122 +2588,65 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
         },
         {
           event: 'payload-transferred',
-          data: { state: '', version: 0 },
-        },
-        {
-          event: 'server-intent',
-          data: { payloads: [{ intentCode: 'xfer-changes', id: 'mockId' }] },
-        },
-        {
-          event: 'payload-transferred',
-          data: { state: 'delta-state', version: 1 },
+          data: { state: 'mockState', version: 1 },
         },
       ],
     });
-    const headers = { 'x-ld-envid': 'envKey' };
-    const requestor = {
-      requestAllData: jest.fn((cb) =>
-        cb(undefined, body, { ...headers, 'x-ld-fd-fallback': 'true' }, true, 200),
-      ),
-      invalidateETagCache: jest.fn(),
-    };
-    const dataCallback = jest.fn();
-    const processor = new PollingProcessorFDv2(
-      requestor as unknown as Requestor,
-      30,
-      new TestLogger(),
-    );
-    processor.start(dataCallback, jest.fn());
-
-    await expect(processor.next()).resolves.toMatchObject({
-      type: 'changeSet',
-      payload: { type: 'full', state: '' },
-      fdv1Fallback: true,
-    });
-    await expect(processor.next()).resolves.toMatchObject({
-      state: 'interrupted',
-      errorInfo: expect.objectContaining({
-        message: 'Received a delta or up-to-date response without a basis.',
-      }),
-      fdv1Fallback: true,
-    });
-    expect(dataCallback).toHaveBeenCalledTimes(1);
-    expect(dataCallback).toHaveBeenCalledWith(
-      false,
-      expect.objectContaining({
-        payload: expect.objectContaining({ type: 'full', state: '' }),
-        fallbackToFDv1: true,
-      }),
-    );
-    expect(requestor.invalidateETagCache).toHaveBeenCalled();
-    processor.close();
-  });
-
-  it('delivers a valid full payload after a basis-less delta in a directive response', async () => {
-    const body = JSON.stringify({
+    const directiveDeltaBody = JSON.stringify({
       events: [
         {
           event: 'server-intent',
-          data: { payloads: [{ intentCode: 'xfer-changes', id: 'mockId' }] },
-        },
-        {
-          event: 'payload-transferred',
-          data: { state: 'delta-state', version: 1 },
-        },
-        {
-          event: 'server-intent',
-          data: { payloads: [{ intentCode: 'xfer-full', id: 'mockId' }] },
+          data: { payloads: [{ intentCode: 'xfer-changes', id: 'deltaId' }] },
         },
         {
           event: 'put-object',
           data: {
             kind: 'flag',
             key: 'flagA',
-            version: 1,
-            object: { objectFieldA: 'a' },
+            version: 2,
+            object: { objectFieldA: 'b' },
           },
         },
         {
           event: 'payload-transferred',
-          data: { state: 'basis-1', version: 1 },
+          data: { state: 'basis-2', version: 2 },
         },
       ],
     });
     const headers = { 'x-ld-envid': 'envKey' };
+    let callCount = 0;
     const requestor = {
-      requestAllData: jest.fn((cb) =>
-        cb(undefined, body, { ...headers, 'x-ld-fd-fallback': 'true' }, true, 200),
-      ),
+      requestAllData: jest.fn((cb) => {
+        callCount += 1;
+        if (callCount === 1) {
+          cb(undefined, ordinaryBody, headers);
+        } else {
+          cb(undefined, directiveDeltaBody, { ...headers, 'x-ld-fd-fallback': 'true' }, true, 200);
+        }
+      }),
       invalidateETagCache: jest.fn(),
     };
-    const dataCallback = jest.fn();
     const processor = new PollingProcessorFDv2(
       requestor as unknown as Requestor,
       30,
       new TestLogger(),
     );
-    processor.start(dataCallback, jest.fn());
 
     await expect(processor.next()).resolves.toMatchObject({
       type: 'changeSet',
-      payload: { type: 'full', state: 'basis-1' },
-      fdv1Fallback: true,
+      retryReset: false,
     });
-    await expect(processor.next()).resolves.toMatchObject({
+    await expect(processor.next()).resolves.toMatchObject({ state: 'valid' });
+    const directiveDelta = processor.next();
+    await jest.advanceTimersByTimeAsync(30000);
+    await expect(directiveDelta).resolves.toMatchObject({
       state: 'interrupted',
       errorInfo: expect.objectContaining({
         message: 'Received a delta or up-to-date response without a basis.',
       }),
+      retryReset: false,
       fdv1Fallback: true,
     });
-    expect(dataCallback).toHaveBeenCalledTimes(1);
-    expect(dataCallback).toHaveBeenCalledWith(
-      true,
-      expect.objectContaining({
-        payload: expect.objectContaining({ type: 'full', state: 'basis-1' }),
-        fallbackToFDv1: true,
-      }),
-    );
     expect(requestor.invalidateETagCache).toHaveBeenCalled();
     processor.close();
   });
@@ -2280,6 +2662,7 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
     });
     const requestor = {
       requestAllData: jest.fn((cb) => cb(undefined, goodbyeBody, {})),
+      invalidateETagCache: jest.fn(),
     };
     const fdv1Create = jest.fn();
     const onSourceError = jest.fn();
@@ -2320,5 +2703,203 @@ describe('given a polling synchronizer in the FDv2 data source', () => {
 
     dataSource.stop();
     await running;
+  });
+});
+
+describe('given a polling synchronizer in the FDv2 data source with recovery', () => {
+  it('applies a valid payload and ignores a later in-band fallback goodbye', async () => {
+    const body = JSON.stringify({
+      events: [
+        {
+          event: 'server-intent',
+          data: { payloads: [{ intentCode: 'xfer-full', id: 'mockId' }] },
+        },
+        {
+          event: 'put-object',
+          data: {
+            kind: 'flag',
+            key: 'flagA',
+            version: 1,
+            object: { on: true },
+          },
+        },
+        {
+          event: 'payload-transferred',
+          data: { state: 'mockState', version: 1 },
+        },
+        { event: 'goodbye', data: { reason: 'migrate', protocolFallbackTTL: 60 } },
+      ],
+    });
+    const requestor = {
+      requestAllData: jest.fn((cb) =>
+        cb(
+          undefined,
+          body,
+          { 'x-ld-envid': 'envKey' },
+          false,
+          { fdv1Fallback: true, fdv1FallbackTtlMs: 60000 },
+          200,
+        ),
+      ),
+      invalidateETagCache: jest.fn(),
+    };
+    const processor = new PollingProcessorFDv2(
+      requestor as unknown as Requestor,
+      100000,
+      new TestLogger(),
+    );
+
+    const first = await processor.next();
+    // The payload is the first result. The later goodbye directive is ignored.
+    expect(first).toMatchObject({ type: 'changeSet' });
+    expect(first.fdv1Fallback).toBeFalsy();
+
+    const second = await processor.next();
+    processor.close();
+
+    expect(second).toMatchObject({
+      type: 'status',
+      state: 'valid',
+      fdv1Fallback: false,
+    });
+  });
+
+  it('resets the backoff after successful polls in orchestrator mode', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(0);
+    try {
+      const validBody = JSON.stringify({
+        events: [
+          {
+            event: 'server-intent',
+            data: { payloads: [{ intentCode: 'xfer-full', id: 'mockId' }] },
+          },
+          {
+            event: 'put-object',
+            data: { kind: 'flag', key: 'flagA', version: 1, object: { on: true } },
+          },
+          { event: 'payload-transferred', data: { state: 'mockState', version: 1 } },
+        ],
+      });
+      let call = 0;
+      const requestor = {
+        requestAllData: jest.fn((cb) => {
+          call += 1;
+          if (call === 2 || call === 3) {
+            cb(undefined, validBody, { 'x-ld-envid': 'envKey' }, false, undefined, 200);
+          } else {
+            cb({ status: 503, message: 'unavailable' }, undefined, {}, false, undefined, 503);
+          }
+        }),
+        invalidateETagCache: jest.fn(),
+      };
+      const processor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        0.1,
+        new TestLogger(),
+      );
+      const schedule = jest.spyOn(
+        processor as unknown as { _scheduleNextPoll: jest.Mock },
+        '_scheduleNextPoll',
+      );
+
+      // The source counts its own successes, so only the processor's retry state
+      // shows whether a reset reached the scheduler.
+      const advanceToNextPoll = async () => {
+        const pending = processor.next();
+        const settle = jest.advanceTimersByTimeAsync(0);
+        // Let the scheduled poll fire at its recorded delay.
+        const delay = schedule.mock.calls[schedule.mock.calls.length - 1][0];
+        await jest.advanceTimersByTimeAsync(Math.max(delay, 1));
+        await Promise.race([pending, settle]);
+        await pending;
+      };
+
+      await advanceToNextPoll();
+      // Jitter shortens the initial delay by up to half, and the 100 ms cadence
+      // cannot raise it, so the first failure waits at most the initial delay.
+      expect(schedule.mock.calls[0][0]).toBeLessThanOrEqual(1000);
+
+      await advanceToNextPoll();
+      expect(schedule.mock.calls[1][0]).toBeLessThanOrEqual(100);
+
+      await advanceToNextPoll();
+      expect(schedule.mock.calls[2][0]).toBeLessThanOrEqual(100);
+
+      await advanceToNextPoll();
+      // Two successful polls reset the backoff, so the next failure starts at
+      // or below the initial delay again instead of escalating past it.
+      expect(schedule.mock.calls[3][0]).toBeLessThanOrEqual(1000);
+      processor.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not pass the FDv1 synthetic selector to a recovered FDv2 source', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(0);
+    try {
+      const directive = { fdv1Fallback: true, fdv1FallbackTtlMs: 2000 };
+      const headers = { 'x-ld-envid': 'envKey' };
+      const fdv1Body = JSON.stringify({ flags: { flagA: { version: 456 } }, segments: {} });
+      const requestor = {
+        requestAllData: jest.fn((cb) =>
+          cb(undefined, fdv1Body, headers, false, { fdv1Fallback: false }),
+        ),
+        invalidateETagCache: jest.fn(),
+      };
+      const fdv1Processor = new PollingProcessorFDv2(
+        requestor as unknown as Requestor,
+        1,
+        new TestLogger(),
+        true,
+      );
+
+      let selector: string | undefined;
+      const dataCallback = jest.fn((_basis: boolean, data: any) => {
+        if (data.payload.type !== 'none') {
+          selector = data.payload.state || undefined;
+        }
+      });
+      const selectors: (string | undefined)[] = [];
+      const primaryCreate = jest.fn((selectorGetter: () => string | undefined) => {
+        selectors.push(selectorGetter());
+        return {
+          next:
+            selectors.length === 1
+              ? jest
+                  .fn()
+                  .mockResolvedValue(
+                    internal.interrupted(
+                      internal.errorInfoFromUnknown('use FDv1'),
+                      directive,
+                      'normal',
+                    ),
+                  )
+              : jest.fn(() => new Promise<internal.FDv2SourceResult>(() => {})),
+          close: jest.fn(),
+        };
+      });
+      const source = createFDv2DataSource({
+        initializerFactories: [],
+        synchronizerFactories: [{ name: 'primary', create: primaryCreate }],
+        fdv1FallbackSynchronizer: { name: 'fdv1', create: () => fdv1Processor },
+        conditions: { recoveryTimeoutMs: 2000 },
+        logger: new TestLogger(),
+        random: () => 0,
+        now: () => Date.now(),
+      });
+
+      const running = source.start(dataCallback, jest.fn(), () => selector);
+      await jest.advanceTimersByTimeAsync(2000);
+
+      expect(primaryCreate).toHaveBeenCalledTimes(2);
+      expect(selectors[1]).toBeUndefined();
+      source.stop();
+      await running;
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

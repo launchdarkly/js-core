@@ -248,11 +248,10 @@ describe('FDv2 selectorless readiness', () => {
     expect(callbacks.onError).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'Initializer response was not a full basis.' }),
     );
-    expect(callbacks.onFailed).toHaveBeenCalledWith(
-      expect.objectContaining({ message: 'Initializer response was not a full basis.' }),
-    );
+    // Recovery is pending, so initialization does not fail.
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
     await expect(client.waitForInitialization({ timeout: 1 })).rejects.toThrow(
-      'Initializer response was not a full basis.',
+      'waitForInitialization timed out after 1 seconds.',
     );
   });
 
@@ -276,7 +275,7 @@ describe('FDv2 selectorless readiness', () => {
 
     await waitFor(() => (callbacks.onReady as jest.Mock).mock.calls.length > 0);
     await waitFor(() => (callbacks.onError as jest.Mock).mock.calls.length > 0);
-    expect(callbacks.onFailed).toHaveBeenCalledTimes(1);
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
     expect(client.initialized()).toBe(true);
   });
 
@@ -308,7 +307,7 @@ describe('FDv2 selectorless readiness', () => {
           'The server directed FDv1 fallback and no FDv1 fallback synchronizer is configured.',
       }),
     );
-    expect(callbacks.onFailed).toHaveBeenCalledTimes(1);
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
   });
 
   it('reports an FDv1 failure after readiness from a selectorless basis', async () => {
@@ -341,7 +340,7 @@ describe('FDv2 selectorless readiness', () => {
     await waitFor(() => (callbacks.onError as jest.Mock).mock.calls.length > 0);
 
     expect(callbacks.onReady).toHaveBeenCalledTimes(1);
-    expect(callbacks.onFailed).toHaveBeenCalledTimes(1);
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
     expect((callbacks.onReady as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
       (callbacks.onError as jest.Mock).mock.invocationCallOrder[0],
     );
@@ -398,7 +397,7 @@ describe('FDv2 selectorless readiness', () => {
     await waitFor(() => (callbacks.onError as jest.Mock).mock.calls.length > 0);
 
     expect(callbacks.onReady).toHaveBeenCalledTimes(1);
-    expect(callbacks.onFailed).toHaveBeenCalledTimes(1);
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
     expect((callbacks.onReady as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
       (callbacks.onError as jest.Mock).mock.invocationCallOrder[0],
     );
@@ -442,20 +441,25 @@ describe('FDv2 selectorless readiness', () => {
     const initialization = client.waitForInitialization({ timeout: 10 });
     await waitFor(() => initCallbacks.length > 0);
 
-    // The basis is accepted while its store write is still pending, so startup has not failed.
+    // The basis is accepted while its store write is still pending, so the
+    // fallback error is deferred and startup has not failed.
     expect(callbacks.onError).not.toHaveBeenCalled();
     expect(callbacks.onFailed).not.toHaveBeenCalled();
 
     initCallbacks[0]();
     await initialization;
 
+    expect(callbacks.onReady).toHaveBeenCalledTimes(1);
     expect(callbacks.onError).toHaveBeenCalledWith(
       expect.objectContaining({
         message:
           'The server directed FDv1 fallback and no FDv1 fallback synchronizer is configured.',
       }),
     );
-    expect(callbacks.onFailed).toHaveBeenCalledTimes(1);
+    expect((callbacks.onReady as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+      (callbacks.onError as jest.Mock).mock.invocationCallOrder[0],
+    );
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
     expect(client.initialized()).toBe(true);
   });
 
@@ -502,7 +506,7 @@ describe('FDv2 selectorless readiness', () => {
 
     await initialization;
     expect(client.initialized()).toBe(true);
-    expect(callbacks.onFailed).toHaveBeenCalledTimes(1);
+    expect(callbacks.onFailed).not.toHaveBeenCalled();
   });
 
   it('does not become ready at initializer exhaustion from an initialized persistent store alone', async () => {

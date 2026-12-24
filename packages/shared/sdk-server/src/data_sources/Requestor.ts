@@ -1,7 +1,6 @@
 import {
   DataSourceErrorKind,
   getPollingUri,
-  internal,
   readServerDirectedDelayMs,
   LDFlagDeliveryFallbackError,
   LDHeaders,
@@ -11,6 +10,7 @@ import {
   Requests,
   Response,
   ServiceEndpoints,
+  internal,
 } from '@launchdarkly/js-sdk-common';
 
 import { LDFeatureRequestor } from '../api/subsystems';
@@ -54,7 +54,8 @@ export default class Requestor implements LDFeatureRequestor {
     options: Options,
   ): Promise<{
     res: Response;
-    body: string;
+    body?: string;
+    bodyError?: unknown;
   }> {
     const cacheEntry = this._eTagCache[requestUrl];
     const cachedETag = cacheEntry?.etag;
@@ -71,7 +72,12 @@ export default class Requestor implements LDFeatureRequestor {
     if (res.status === 304 && cacheEntry) {
       return { res, body: cacheEntry.body };
     }
-    const body = await res.text();
+    let body: string;
+    try {
+      body = await res.text();
+    } catch (bodyError) {
+      return { res, bodyError };
+    }
     if (res.status === 200) {
       // Each new payload replaces the cached entry. The basis query parameter
       // changes with each accepted payload, so older entries are obsolete and
@@ -115,15 +121,44 @@ export default class Requestor implements LDFeatureRequestor {
     this._logger?.debug(`Requestor making request to uri: ${uri}`);
 
     try {
-      const { res, body } = await this._requestWithETagCache(uri, options);
-      this._logger?.debug(`Requestor got (possibly cached) body: ${JSON.stringify(body)}`);
+      const { res, body, bodyError } = await this._requestWithETagCache(uri, options);
+      if (bodyError === undefined) {
+        this._logger?.debug(`Requestor got (possibly cached) body: ${JSON.stringify(body)}`);
+      }
 
-      // Per the FDv2 spec, x-ld-fd-fallback signals that the SDK should switch to FDv1
-      // for the remainder of the lifetime. The signal can ride along on either a successful
-      // response or an error response -- in both cases callers must apply any accompanying
+      // x-ld-fd-fallback signals that the SDK should switch to FDv1 for a
+      // bounded TTL. The signal can ride along on either a successful response
+      // or an error response -- in both cases callers must apply any accompanying
       // payload before honoring the directive.
-      const fallbackToFDv1 = res.headers.get(`x-ld-fd-fallback`) === `true`;
-      const responseHeaders = Object.fromEntries(res.headers.entries());
+      // The shared parser requires a null-returning accessor, but some header
+      // implementations (including Map-based test mocks) yield undefined for a
+      // missing header.
+      let fallbackDirective: internal.FallbackDirective = { fdv1Fallback: false };
+      let responseHeaders: Record<string, string> | undefined;
+      try {
+        fallbackDirective = internal.readFallbackDirective({
+          get: (name) => res.headers.get(name) ?? null,
+        });
+        responseHeaders = Object.fromEntries(res.headers.entries());
+      } catch (headerError) {
+        if (bodyError === undefined) {
+          throw headerError;
+        }
+        // A body-read error takes precedence over an inaccessible header record.
+        // Keep the original error and status even when metadata cannot be read.
+      }
+      const fallbackToFDv1 = fallbackDirective.fdv1Fallback;
+
+      if (bodyError !== undefined) {
+        return cb(
+          bodyError,
+          undefined,
+          responseHeaders,
+          fallbackToFDv1,
+          fallbackDirective,
+          res.status,
+        );
+      }
 
       if (res.status !== 200 && res.status !== 304) {
         const serverDirectedDelay = readServerDirectedDelayMs(res.headers);
@@ -132,7 +167,7 @@ export default class Requestor implements LDFeatureRequestor {
               DataSourceErrorKind.ErrorResponse,
               `Response header indicates to fallback to FDv1.`,
               res.status,
-              internal.readFallbackDirective(res.headers).fdv1FallbackTtlMs,
+              fallbackDirective.fdv1FallbackTtlMs,
               serverDirectedDelay,
             )
           : new LDPollingError(
@@ -142,17 +177,18 @@ export default class Requestor implements LDFeatureRequestor {
               true,
               serverDirectedDelay,
             );
-        return cb(err, undefined, responseHeaders, fallbackToFDv1, res.status);
+        return cb(err, undefined, responseHeaders, fallbackToFDv1, fallbackDirective, res.status);
       }
       return cb(
         undefined,
         res.status === 304 ? null : body,
         responseHeaders,
         fallbackToFDv1,
+        fallbackDirective,
         res.status,
       );
     } catch (err) {
-      return cb(err, undefined, undefined, false);
+      return cb(err, undefined, undefined, false, { fdv1Fallback: false }, undefined);
     }
   }
 }
