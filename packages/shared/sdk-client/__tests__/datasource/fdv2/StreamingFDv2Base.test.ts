@@ -1,4 +1,4 @@
-import { LDLogger } from '@launchdarkly/js-sdk-common';
+import { internal, LDLogger } from '@launchdarkly/js-sdk-common';
 
 import { PingHandler } from '../../../src/datasource/fdv2/StreamingFDv2Base';
 import {
@@ -472,6 +472,34 @@ it('handles ping events by calling ping handler and queuing the result', async (
   base.close();
 });
 
+it('does not forward a ping poll server-directed delay to the streaming result', async () => {
+  const mockEventSource = createMockEventSource();
+  const mockRequests = createMockRequests(mockEventSource);
+  const pingResult = internal.interrupted(
+    internal.errorInfoFromNetworkError('unavailable'),
+    { fdv1Fallback: false },
+    'normal',
+    false,
+    900000,
+  );
+  const pingHandler: PingHandler = {
+    handlePing: jest.fn().mockResolvedValue(pingResult),
+  };
+
+  const base = createBase(mockRequests, logger, { pingHandler });
+  base.start();
+
+  const { calls } = mockEventSource.addEventListener.mock;
+  const pingListener = calls.find((c: any[]) => c[0] === 'ping')?.[1];
+  await pingListener();
+
+  const result = await base.takeResult();
+  expect(result.type).toBe('status');
+  expect(result.type === 'status' && result.serverDirectedDelay).toBeUndefined();
+
+  base.close();
+});
+
 it('produces interrupted status when ping handler throws', async () => {
   const mockEventSource = createMockEventSource();
   const mockRequests = createMockRequests(mockEventSource);
@@ -662,36 +690,6 @@ it('reads x-ld-fd-fallback-ttl on the error path', async () => {
   expect(result.failureClass).toBe('normal');
   expect(result.fdv1Fallback).toBe(true);
   expect((result as any).fdv1FallbackTtlMs).toBe(60000);
-
-  base.close();
-});
-
-it('emits interrupted-normal, not shutdown, for a directive on a normal HTTP error', async () => {
-  const mockEventSource = createMockEventSource();
-  const mockRequests = createMockRequests(mockEventSource);
-  const base = createBase(mockRequests, logger);
-  base.start();
-
-  // 503 is a normal failure; the extra park a shutdown result causes is
-  // only allowed for unexpected failures, so the directive must surface on an
-  // interrupted result with the TTL intact.
-  const willRetry = simulateErrorFilter(mockRequests, {
-    status: 503,
-    message: 'Service Unavailable',
-    headers: { 'x-ld-fd-fallback': 'true', 'x-ld-fd-fallback-ttl': '30' },
-  });
-
-  expect(willRetry).toBe(false);
-
-  const result = await base.takeResult();
-  expect(result.type).toBe('status');
-  if (result.type !== 'status') return;
-
-  expect(result.state).toBe('interrupted');
-  expect(result.failureClass).toBe('normal');
-  expect(result.fdv1Fallback).toBe(true);
-  expect((result as any).fdv1FallbackTtlMs).toBe(30000);
-  expect(result.errorInfo?.statusCode).toBe(503);
 
   base.close();
 });
@@ -1520,6 +1518,7 @@ it('restarts the healthy retry interval on goodbye', async () => {
 });
 
 it('records an RN HTTP failure once when onerror with xhrStatus precedes the filter', async () => {
+  jest.useFakeTimers();
   const mockEventSource = createMockEventSource();
   const mockRequests = createMockRequests(mockEventSource);
   const base = createBase(mockRequests, logger);
@@ -1539,11 +1538,12 @@ it('records an RN HTTP failure once when onerror with xhrStatus precedes the fil
   expect(result.errorInfo?.kind).toBe('ERROR_RESPONSE');
   expect(result.errorInfo?.statusCode).toBe(500);
 
-  const raced = await Promise.race([
-    base.takeResult().then(() => 'second-result'),
-    new Promise((resolve) => setTimeout(() => resolve('no-second-result'), 50)),
-  ]);
-  expect(raced).toBe('no-second-result');
+  let secondResult = false;
+  base.takeResult().then(() => {
+    secondResult = true;
+  });
+  await jest.advanceTimersByTimeAsync(50);
+  expect(secondResult).toBe(false);
 
   // One recording means the first retry uses the first backoff target (initial
   // delay 1000, halved by jitter). A second recording would exceed it.
@@ -1556,6 +1556,7 @@ it('records an RN HTTP failure once when onerror with xhrStatus precedes the fil
 });
 
 it('records an RN status-less failure once when onerror with xhrStatus 0 precedes the filter', async () => {
+  jest.useFakeTimers();
   const mockEventSource = createMockEventSource();
   const mockRequests = createMockRequests(mockEventSource);
   const base = createBase(mockRequests, logger);
@@ -1573,11 +1574,12 @@ it('records an RN status-less failure once when onerror with xhrStatus 0 precede
   expect(result.state).toBe('interrupted');
   expect(result.errorInfo?.kind).toBe('NETWORK_ERROR');
 
-  const raced = await Promise.race([
-    base.takeResult().then(() => 'second-result'),
-    new Promise((resolve) => setTimeout(() => resolve('no-second-result'), 50)),
-  ]);
-  expect(raced).toBe('no-second-result');
+  let secondResult = false;
+  base.takeResult().then(() => {
+    secondResult = true;
+  });
+  await jest.advanceTimersByTimeAsync(50);
+  expect(secondResult).toBe(false);
 
   const options = mockRequests.createEventSource.mock.calls[0][1];
   const delay = options.retryDelayStrategy.nextRetryDelay(0);

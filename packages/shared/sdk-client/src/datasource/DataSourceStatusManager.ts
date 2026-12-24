@@ -53,12 +53,7 @@ export function createDataSourceStatusManager(
     };
   }
 
-  function updateState(requestedState: DataSourceState, isError = false) {
-    const newState =
-      requestedState === 'INTERRUPTED' && state === 'INITIALIZING' // don't go to interrupted from initializing (recoverable errors when initializing are not noteworthy)
-        ? 'INITIALIZING'
-        : requestedState;
-
+  function updateState(newState: DataSourceState, isError = false) {
     const changedState = state !== newState;
     if (changedState) {
       state = newState;
@@ -91,7 +86,12 @@ export function createDataSourceStatusManager(
         statusCode,
         time: timeStamper(),
       };
-      updateState(recoverable ? 'INTERRUPTED' : 'CLOSED', true);
+      // Recoverable errors while initializing are not noteworthy.
+      let nextState: DataSourceState = recoverable ? 'INTERRUPTED' : 'CLOSED';
+      if (recoverable && state === 'INITIALIZING') {
+        nextState = 'INITIALIZING';
+      }
+      updateState(nextState, true);
     },
 
     // TODO: SDK-702 - Implement network availability behaviors

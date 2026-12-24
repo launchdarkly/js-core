@@ -116,6 +116,7 @@ it('stops polling on unexpected shutdown', async () => {
   expect(result2.type).toBe('status');
   if (result2.type === 'status') {
     expect(result2.state).toBe('shutdown');
+    expect(result2.failureClass).toBe('unexpected');
   }
 
   // No more polls should happen
@@ -204,24 +205,6 @@ it('handles 304 responses as changeSet with type none', async () => {
     expect(result.payload.type).toBe('none');
   }
 
-  synchronizer.close();
-});
-
-it('does not schedule another poll after an unexpected failure', async () => {
-  const requestor: FDv2Requestor = {
-    poll: jest.fn().mockResolvedValue({ status: 401, headers: makeHeaders(), body: null }),
-  };
-  const synchronizer = createPollingSynchronizer(requestor, logger, () => undefined, 1000);
-
-  await jest.advanceTimersByTimeAsync(0);
-  const result = await synchronizer.next();
-  expect(result).toMatchObject({
-    state: 'shutdown',
-    failureClass: 'unexpected',
-  });
-
-  await jest.advanceTimersByTimeAsync(60000);
-  expect(requestor.poll).toHaveBeenCalledTimes(1);
   synchronizer.close();
 });
 

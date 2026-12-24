@@ -1152,6 +1152,7 @@ it('uses REPORT for the FDv1 fallback requestor when usePost is set', async () =
 
   const dsConfig = capturedDataSourceConfigs[0];
   const fdv1Slot = dsConfig.synchronizerSlots[dsConfig.synchronizerSlots.length - 1];
+  expect(fdv1Slot.factory.name).toBe('FDv1 Polling');
   // Invoke the factory to trigger requestor creation.
   fdv1Slot.factory.create(() => undefined);
 

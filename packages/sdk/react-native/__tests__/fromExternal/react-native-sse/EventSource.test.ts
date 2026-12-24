@@ -154,6 +154,48 @@ describe('EventSource', () => {
     expect(es._retryCount).toEqual(0);
   });
 
+  test('forwards a valid server retry field to the injected retry delay strategy', () => {
+    const retryDelayStrategy = {
+      nextRetryDelay: jest.fn((_nowMs: number) => 300000),
+      setGoodSince: jest.fn((_timeMs?: number) => {}),
+      setBaseDelay: jest.fn((_baseDelayMs: number) => {}),
+    };
+    const es = new EventSource<EventName>(uri, { logger, retryDelayStrategy });
+
+    // @ts-ignore - private
+    es._handleEvent('retry: 9000\n\n');
+
+    expect(retryDelayStrategy.setBaseDelay).toHaveBeenCalledWith(9000);
+  });
+
+  test('caps a server retry field at one hour', () => {
+    const retryDelayStrategy = {
+      nextRetryDelay: jest.fn((_nowMs: number) => 300000),
+      setGoodSince: jest.fn((_timeMs?: number) => {}),
+      setBaseDelay: jest.fn((_baseDelayMs: number) => {}),
+    };
+    const es = new EventSource<EventName>(uri, { logger, retryDelayStrategy });
+
+    // @ts-ignore - private
+    es._handleEvent('retry: 3600001\n\n');
+
+    expect(retryDelayStrategy.setBaseDelay).toHaveBeenCalledWith(3600000);
+  });
+
+  test('ignores a malformed server retry field', () => {
+    const retryDelayStrategy = {
+      nextRetryDelay: jest.fn((_nowMs: number) => 300000),
+      setGoodSince: jest.fn((_timeMs?: number) => {}),
+      setBaseDelay: jest.fn((_baseDelayMs: number) => {}),
+    };
+    const es = new EventSource<EventName>(uri, { logger, retryDelayStrategy });
+
+    // @ts-ignore - private
+    es._handleEvent('retry: abc\n\n');
+
+    expect(retryDelayStrategy.setBaseDelay).not.toHaveBeenCalled();
+  });
+
   test('anchors the retryDelayStrategy healthy-reset on the first received event only', () => {
     const retryDelayStrategy = {
       nextRetryDelay: jest.fn((_nowMs: number) => 300000),

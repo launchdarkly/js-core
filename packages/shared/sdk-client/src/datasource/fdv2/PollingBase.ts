@@ -49,58 +49,35 @@ function processEvents(
     logger,
   );
 
-  let earlyResult: FDv2SourceResult | undefined;
-
-  events.forEach((event) => {
-    if (earlyResult) {
-      if (event?.event === 'goodbye') {
-        const goodbyeDirective = internal.readGoodbyeFallbackDirective(event.data);
-        if (goodbyeDirective.fdv1Fallback) {
-          earlyResult = {
-            ...earlyResult,
-            fdv1Fallback: true,
-            fdv1FallbackTtlMs: goodbyeDirective.fdv1FallbackTtlMs,
-          };
-        }
-      }
-      return;
-    }
-
+  // The first result-producing event ends processing. Later events are ignored.
+  for (const event of events) {
     const action = handler.processEvent(event);
 
     switch (action.type) {
       case 'payload':
-        earlyResult = changeSet(action.payload, undefined, fallback, false, { environmentId });
-        break;
+        return changeSet(action.payload, undefined, fallback, false, { environmentId });
       case 'goodbye': {
         const goodbyeDirective = internal.readGoodbyeFallbackDirective(event.data);
         const effectiveFallback = goodbyeDirective.fdv1Fallback ? goodbyeDirective : fallback;
-        earlyResult = goodbye(action.reason, effectiveFallback);
-        break;
+        return goodbye(action.reason, effectiveFallback);
       }
       case 'serverError': {
         const errorInfo = errorInfoFromUnknown(action.reason);
         logger?.error(`Server error during polling: ${action.reason}`);
-        earlyResult = interrupted(errorInfo, fallback);
-        break;
+        return interrupted(errorInfo, fallback);
       }
       case 'error': {
         if (action.kind === 'MISSING_PAYLOAD' || action.kind === 'PROTOCOL_ERROR') {
           const errorInfo = errorInfoFromInvalidData(action.message);
           logger?.warn(`Protocol error during polling: ${action.message}`);
-          earlyResult = interrupted(errorInfo, fallback, 'normal');
-        } else {
-          logger?.warn(action.message);
+          return interrupted(errorInfo, fallback, 'normal');
         }
+        logger?.warn(action.message);
         break;
       }
       default:
         break;
     }
-  });
-
-  if (earlyResult) {
-    return earlyResult;
   }
 
   const errorInfo = errorInfoFromUnknown('Unexpected end of polling response');

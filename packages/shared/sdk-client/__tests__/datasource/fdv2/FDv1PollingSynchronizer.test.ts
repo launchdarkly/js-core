@@ -190,6 +190,7 @@ it('produces unexpected shutdown on an unrecoverable HTTP error and stops pollin
   expect(result.type).toBe('status');
   if (result.type === 'status') {
     expect(result.state).toBe('shutdown');
+    expect(result.failureClass).toBe('unexpected');
     expect(result.fdv1Fallback).toBe(false);
   }
 
@@ -350,20 +351,6 @@ it('produces a network error as interrupted when requestor throws without status
   }
 
   sync.close();
-});
-
-it('stops after an unexpected FDv1 failure', async () => {
-  const requestor: Requestor = {
-    requestPayload: jest.fn().mockRejectedValue(new LDRequestError('unauthorized', 401)),
-  };
-  const synchronizer = createFDv1PollingSynchronizer(requestor, 1000, logger);
-
-  const pending = synchronizer.next();
-  await jest.advanceTimersByTimeAsync(0);
-  expect(await pending).toMatchObject({ state: 'shutdown', failureClass: 'unexpected' });
-  await jest.advanceTimersByTimeAsync(60000);
-  expect(requestor.requestPayload).toHaveBeenCalledTimes(1);
-  synchronizer.close();
 });
 
 it('emits retryReset on the second consecutive valid FDv1 poll', async () => {

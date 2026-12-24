@@ -566,6 +566,52 @@ it('does not treat a none response without a retained basis as recovery confirma
   ds.close();
 });
 
+it('does not treat an empty selector as a retained basis for recovery confirmation', async () => {
+  let creations = 0;
+  const initializerFactory = {
+    name: 'polling initializer',
+    create: jest.fn(() => {
+      creations += 1;
+      if (creations === 1) {
+        return makeMockInitializer(
+          changeSet(makePayload({ state: 'initial' }), {
+            fdv1Fallback: true,
+            fdv1FallbackTtlMs: 1000,
+          }),
+        );
+      }
+      if (creations === 2) {
+        return makeMockInitializer(
+          changeSet(makePayload({ type: 'none' }), { fdv1Fallback: false }),
+        );
+      }
+      return makeMockInitializer(
+        changeSet(makePayload({ state: 'recovered' }), { fdv1Fallback: false }),
+      );
+    }),
+  };
+  const dataCallback = jest.fn();
+  const ds = createFDv2DataSource({
+    initializerFactories: [initializerFactory],
+    synchronizerSlots: [],
+    dataCallback,
+    statusManager: makeStatusManager(),
+    selectorGetter: () => '',
+    recoveryTimeoutMs: 1,
+    random: () => 0,
+  });
+
+  await ds.start();
+  await jest.advanceTimersByTimeAsync(1000);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(creations).toBe(2);
+
+  await jest.advanceTimersByTimeAsync(3600000);
+  expect(creations).toBe(3);
+  expect(dataCallback).toHaveBeenLastCalledWith(makePayload({ state: 'recovered' }));
+  ds.close();
+});
+
 it('replaces the pending recovery TTL when a real FDv1 poll carries a directive', async () => {
   // A repeated directive replaces the original TTL without restarting FDv1.
   // The successful poll result carries the header to the orchestrator.

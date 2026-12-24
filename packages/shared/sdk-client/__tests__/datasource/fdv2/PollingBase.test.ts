@@ -445,7 +445,7 @@ describe('given an intent with code none', () => {
     });
   });
 
-  it('preserves a trailing goodbye fallback directive on the no-basis interruption', async () => {
+  it('ignores a trailing goodbye directive after a no-basis interruption', async () => {
     const body = makeFDv2Body([
       {
         event: 'server-intent',
@@ -470,9 +470,9 @@ describe('given an intent with code none', () => {
       type: 'status',
       state: 'interrupted',
       failureClass: 'normal',
-      fdv1Fallback: true,
-      fdv1FallbackTtlMs: 60000,
+      fdv1Fallback: false,
     });
+    expect(result.fdv1FallbackTtlMs).toBeUndefined();
   });
 });
 
@@ -679,7 +679,7 @@ it('returns goodbye with the directive for a polling goodbye with protocolFallba
   expect((result as any).failureClass).toBeUndefined();
 });
 
-it('attaches a trailing goodbye directive to the preceding payload', async () => {
+it('ignores a trailing goodbye directive after a payload', async () => {
   const events = JSON.parse(makeFullPayloadBody({ flagA: { value: true } })).events;
   events.push({ event: 'goodbye', data: { reason: 'use FDv1', protocolFallbackTTL: 60 } });
   const requestor = makeRequestor({
@@ -693,9 +693,9 @@ it('attaches a trailing goodbye directive to the preceding payload', async () =>
   expect(result).toMatchObject({
     type: 'changeSet',
     payload: { type: 'full' },
-    fdv1Fallback: true,
-    fdv1FallbackTtlMs: 60000,
+    fdv1Fallback: false,
   });
+  expect(result.fdv1FallbackTtlMs).toBeUndefined();
 });
 
 it('uses the in-band TTL instead of the opening header TTL', async () => {
@@ -712,7 +712,7 @@ it('uses the in-band TTL instead of the opening header TTL', async () => {
   expect(result.fdv1FallbackTtlMs).toBe(60000);
 });
 
-it('attaches a trailing goodbye directive to a preceding server error', async () => {
+it('ignores a trailing goodbye directive after a server error', async () => {
   const requestor = makeRequestor({
     status: 200,
     headers: makeHeaders(),
@@ -727,9 +727,9 @@ it('attaches a trailing goodbye directive to a preceding server error', async ()
   expect(result).toMatchObject({
     type: 'status',
     state: 'interrupted',
-    fdv1Fallback: true,
-    fdv1FallbackTtlMs: 60000,
+    fdv1Fallback: false,
   });
+  expect(result.fdv1FallbackTtlMs).toBeUndefined();
 });
 
 it('retains a preceding payload when a trailing goodbye has no directive', async () => {

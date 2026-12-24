@@ -402,6 +402,14 @@ export function createStreamingBase(config: {
           return;
         }
 
+        // A ping poll's server-directed delay belongs to the poll, not to the
+        // streaming slot. Drop it before the result is queued as a streaming
+        // result.
+        const streamResult =
+          result.type === 'status' && result.serverDirectedDelay !== undefined
+            ? { ...result, serverDirectedDelay: undefined }
+            : result;
+
         // A poll can succeed with no fallback signal of its own even though
         // a directive was deferred at onopen; override the result in that
         // case so the deferred directive still surfaces. When the poll's own
@@ -409,13 +417,17 @@ export function createStreamingBase(config: {
         // TTL from the deferred directive if the poll didn't carry one.
         // Build a new object rather than mutating the poll's result in place.
         putWithFallback((fallback) => {
-          if (!result.fdv1Fallback && fallback.fdv1Fallback) {
-            return { ...result, fdv1Fallback: true, fdv1FallbackTtlMs: fallback.fdv1FallbackTtlMs };
+          if (!streamResult.fdv1Fallback && fallback.fdv1Fallback) {
+            return {
+              ...streamResult,
+              fdv1Fallback: true,
+              fdv1FallbackTtlMs: fallback.fdv1FallbackTtlMs,
+            };
           }
-          if (result.fdv1Fallback && result.fdv1FallbackTtlMs === undefined) {
-            return { ...result, fdv1FallbackTtlMs: fallback.fdv1FallbackTtlMs };
+          if (streamResult.fdv1Fallback && streamResult.fdv1FallbackTtlMs === undefined) {
+            return { ...streamResult, fdv1FallbackTtlMs: fallback.fdv1FallbackTtlMs };
           }
-          return result;
+          return streamResult;
         });
       } catch (err: any) {
         if (stopped) {

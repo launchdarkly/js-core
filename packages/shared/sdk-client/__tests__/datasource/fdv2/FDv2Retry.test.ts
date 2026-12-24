@@ -463,7 +463,7 @@ it('selects a source when its backoff expires between selection and the deadline
   let nowCalls = 0;
   mockMonotonicNow.mockImplementation(() => {
     nowCalls += 1;
-    return nowCalls <= 2 ? 299999 : 300000;
+    return nowCalls <= 3 ? 299999 : 300000;
   });
   const payload = makePayload({ state: 'recovered' });
   const factory = jest.fn(() =>
@@ -475,6 +475,41 @@ it('selects a source when its backoff expires between selection and the deadline
   const ds = createFDv2DataSource({
     initializerFactories: [],
     synchronizerSlots: [slot],
+    dataCallback,
+    statusManager: makeStatusManager(),
+    selectorGetter: noSelector,
+    random: () => 0,
+  });
+
+  const start = ds.start();
+  await jest.advanceTimersByTimeAsync(0);
+  await expect(start).resolves.toBeUndefined();
+  expect(factory).toHaveBeenCalledTimes(1);
+  expect(dataCallback).toHaveBeenCalledWith(payload);
+  ds.close();
+});
+
+it('selects an eligible source when another source remains parked', async () => {
+  let nowCalls = 0;
+  mockMonotonicNow.mockImplementation(() => {
+    nowCalls += 1;
+    return nowCalls <= 6 ? 299999 : 300000;
+  });
+  const payload = makePayload({ state: 'recovered' });
+  const factory = jest.fn(() =>
+    makeMockSynchronizer([changeSet(payload, { fdv1Fallback: false })]),
+  );
+  const first = createSynchronizerSlot({ name: 'first', create: factory });
+  const second = createSynchronizerSlot({
+    name: 'second',
+    create: jest.fn(() => makeMockSynchronizer([])),
+  });
+  first.parkedUntil = 300000;
+  second.parkedUntil = 600000;
+  const dataCallback = jest.fn();
+  const ds = createFDv2DataSource({
+    initializerFactories: [],
+    synchronizerSlots: [first, second],
     dataCallback,
     statusManager: makeStatusManager(),
     selectorGetter: noSelector,

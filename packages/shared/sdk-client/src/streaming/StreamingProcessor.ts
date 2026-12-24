@@ -167,7 +167,7 @@ class StreamingProcessor implements subsystem.LDStreamProcessor {
     // The data source drives reconnection timing from its own retry state via
     // the injected strategy. initialRetryDelayMillis / retryResetIntervalMillis
     // remain as the fallback for transports that do not honor an injected
-    // strategy (e.g. the browser's native EventSource).
+    // strategy.
     const retryDelayStrategy: EventSourceRetryDelayStrategy = {
       nextRetryDelay: () => this._retryState.nextDelay,
       setGoodSince: () => this._retryState.recordSuccess(),

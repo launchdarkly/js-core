@@ -120,6 +120,7 @@ it('creates a PollingInitializer for a polling initializer entry', () => {
   const factory = provider.createInitializerFactory(entry, ctx);
 
   expect(factory).toBeDefined();
+  expect(factory!.name).toBe('PollingDataSourceV2');
   const selectorGetter = () => 'some-selector';
   factory!.create(selectorGetter);
   expect(mockCreatePollingInitializer).toHaveBeenCalledWith(
@@ -137,6 +138,7 @@ it('creates a StreamingInitializer for a streaming initializer entry', () => {
   const factory = provider.createInitializerFactory(entry, ctx);
 
   expect(factory).toBeDefined();
+  expect(factory!.name).toBe('StreamingDataSourceV2');
   const selectorGetter = () => 'some-selector';
   factory!.create(selectorGetter);
   expect(mockCreateStreamingBase).toHaveBeenCalledWith(
@@ -249,6 +251,7 @@ it('creates a PollingSynchronizer factory for a polling synchronizer entry', () 
   slot!.factory.create(selectorGetter);
 
   expect(slot!.state).toBe('available');
+  expect(slot!.factory.name).toBe('PollingDataSourceV2');
   expect(slot!.factory.operatingCadenceMs).toBe(ctx.polling.intervalSeconds * 1000);
   expect(mockCreatePollingSynchronizer).toHaveBeenCalledWith(
     ctx.requestor,
@@ -268,6 +271,7 @@ it('creates a StreamingSynchronizer factory for a streaming synchronizer entry',
   slot!.factory.create(selectorGetter);
 
   expect(slot!.state).toBe('available');
+  expect(slot!.factory.name).toBe('StreamingDataSourceV2');
   expect(slot!.factory.initialReconnectDelayMs).toBe(
     ctx.streaming.initialReconnectDelaySeconds * 1000,
   );

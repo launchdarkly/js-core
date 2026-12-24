@@ -285,7 +285,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
       result: FDv2SourceResult,
     ): result is ChangeSetResult & { payload: { type: 'none' } } =>
       initialized &&
-      selectorGetter() !== undefined &&
+      !!selectorGetter() &&
       result.type === 'changeSet' &&
       result.payload.type === 'none' &&
       !initializerFactories[initializerRunIndex]?.isCache;
@@ -754,7 +754,7 @@ export function createFDv2DataSource(config: FDv2DataSourceConfig): FDv2DataSour
         }
         const earliestUnpark = sourceManager.earliestUnpark();
         const recoverySource = recoveryTimer.promise;
-        if (earliestUnpark === undefined && sourceManager.eligibleCount > 0) {
+        if (sourceManager.eligibleCount > 0) {
           // A backoff expired between selection and the deadline check.
           continue;
         }

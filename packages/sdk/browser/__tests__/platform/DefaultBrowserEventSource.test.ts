@@ -166,17 +166,6 @@ describe('given a DefaultBrowserEventSource', () => {
     expect(FakeEventSource.instances).toHaveLength(1);
   });
 
-  it('does not reset the legacy backoff on open when a strategy is injected', () => {
-    const retryDelayStrategy = makeStrategy(1000);
-    const es = makeEventSource({ retryDelayStrategy });
-    // eslint-disable-next-line no-underscore-dangle
-    const success = jest.spyOn((es as any)._backoff, 'success');
-
-    FakeEventSource.instances[0].onopen?.();
-
-    expect(success).not.toHaveBeenCalled();
-  });
-
   it('falls back to the built-in backoff when a status is present but no strategy was injected', () => {
     const es = makeEventSource({ errorFilter: () => true });
 

@@ -14,6 +14,7 @@
  */
 import {
   EventSourceRetryDelayStrategy,
+  MAX_SERVER_DIRECTED_DELAY_MS,
   monotonicNow,
 } from '@launchdarkly/js-client-sdk-common';
 
@@ -387,7 +388,6 @@ export default class EventSource<E extends string = never> {
     }
 
     let data = [];
-    let retry = 0;
     let line = '';
 
     for (let i = 0; i < parts.length; i++) {
@@ -395,10 +395,11 @@ export default class EventSource<E extends string = never> {
       if (line.indexOf('event') === 0) {
         this._eventType = line.replace(/event:?\s*/, '') as EventType<E>;
       } else if (line.indexOf('retry') === 0) {
-        retry = parseInt(line.replace(/retry:?\s*/, ''), 10);
-        if (!Number.isNaN(retry)) {
-          // GOTCHA: Ignore the server retry recommendation. Use our own custom getNextRetryDelay logic.
-          // this.pollingInterval = retry;
+        const rawRetry = line.replace(/^retry:?\s*/, '');
+        if (/^\d+$/.test(rawRetry)) {
+          // SSE retry values are in milliseconds. Cap them at one hour.
+          const retryDelay = Math.min(Number(rawRetry), MAX_SERVER_DIRECTED_DELAY_MS);
+          this._retryDelayStrategy?.setBaseDelay(retryDelay);
         }
       } else if (line.indexOf('data') === 0) {
         data.push(line.replace(/data:?\s*/, ''));
