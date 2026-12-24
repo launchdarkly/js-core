@@ -9,6 +9,7 @@ import {
   FDv2DataManagerBaseConfig,
   FDv2DataManagerControl,
 } from '../../src/datasource/FDv2DataManagerBase';
+import { IdentifySupersededError } from '../../src/datasource/IdentifySupersededError';
 import { BROWSER_TRANSITION_TABLE } from '../../src/datasource/ModeResolver';
 import { makeRequestor } from '../../src/datasource/Requestor';
 import {
@@ -253,6 +254,39 @@ it('tears down the previous data source on re-identify', async () => {
   expect(createdDataSources[0].close).toHaveBeenCalledTimes(1);
   expect(firstDebounceManager.close).toHaveBeenCalledTimes(1);
 
+  manager.close();
+});
+
+it('rejects a pending identify when a newer identify supersedes it', async () => {
+  autoResolveStart = false;
+  const manager = createFDv2DataManagerBase(makeBaseConfig());
+  const reject = jest.fn();
+  await manager.identify(jest.fn(), reject, makeContext());
+
+  manager.supersedePendingIdentify?.();
+
+  expect(reject).toHaveBeenCalledTimes(1);
+  expect(reject.mock.calls[0][0]).toBeInstanceOf(IdentifySupersededError);
+  manager.close();
+});
+
+it('does not create a data source when an identify is superseded during setup', async () => {
+  let resolveNamespace!: (value: string) => void;
+  mockNamespaceForEnvironment.mockReturnValue(
+    new Promise<string>((resolve) => {
+      resolveNamespace = resolve;
+    }),
+  );
+  const manager = createFDv2DataManagerBase(makeBaseConfig());
+  const reject = jest.fn();
+  const pending = manager.identify(jest.fn(), reject, makeContext());
+
+  manager.supersedePendingIdentify?.();
+  resolveNamespace('test-namespace');
+  await pending;
+
+  expect(reject).toHaveBeenCalledWith(expect.any(IdentifySupersededError));
+  expect(mockCreateFDv2DataSource).not.toHaveBeenCalled();
   manager.close();
 });
 

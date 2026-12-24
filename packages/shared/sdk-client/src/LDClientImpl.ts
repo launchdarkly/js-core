@@ -46,6 +46,7 @@ import {
 } from './context/createActiveContextTracker';
 import { ensureKey } from './context/ensureKey';
 import { DataManager, DataManagerFactory } from './DataManager';
+import { IdentifySupersededError } from './datasource/IdentifySupersededError';
 import type { InternalDataSystemOptions } from './datasource/LDClientDataSystemOptions';
 import { supportsCustomMethod } from './datasource/SourceFactoryProvider';
 import createDiagnosticsManager from './diagnostics/createDiagnosticsManager';
@@ -100,6 +101,7 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
   protected initializedPromise?: Promise<LDWaitForInitializationResult>;
   protected initResolve?: (result: LDWaitForInitializationResult) => void;
   protected initializeResult?: LDWaitForInitializationResult;
+  private _activeIdentifySupersede?: () => void;
 
   // NOTE: this is used to ease the transition to the new initialization pattern.
   // All client SDKs should set this to true with the exception of React Native which is
@@ -424,9 +426,25 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
       );
     }
 
+    const activeSupersedeAtStart = this._activeIdentifySupersede;
+    // A task superseded before its data-manager call settles itself when the queue runs it.
+    let superseded = false;
+    let dataManagerIdentifyStarted = false;
+    const supersede = () => {
+      if (!this.dataManager.supersedePendingIdentify) {
+        return;
+      }
+      superseded = true;
+      if (dataManagerIdentifyStarted) {
+        this.dataManager.supersedePendingIdentify();
+      }
+    };
     const callSitePromise = this._identifyQueue
       .execute(
         {
+          activate: () => {
+            this._activeIdentifySupersede = supersede;
+          },
           before: async () => {
             let context = await ensureKey(pristineContext, this.platform);
             if (this.autoEnvAttributes === AutoEnvAttributes.Enabled) {
@@ -434,6 +452,15 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
             }
             const checkedContext = Context.fromLDContext(context);
             if (checkedContext.valid) {
+              // A valid newer identify supersedes the identify that was active
+              // when this call started. An invalid context never cancels an
+              // active identify.
+              if (
+                activeSupersedeAtStart &&
+                this._activeIdentifySupersede === activeSupersedeAtStart
+              ) {
+                activeSupersedeAtStart();
+              }
               const afterIdentify = this._hookRunner.identify(context, identifyOptions?.timeout);
               return {
                 context,
@@ -447,6 +474,9 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
             };
           },
           execute: async (beforeResult) => {
+            if (superseded) {
+              throw new IdentifySupersededError();
+            }
             const { context, checkedContext } = beforeResult!;
 
             if (!checkedContext.valid) {
@@ -463,19 +493,33 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
               this._activeContextTracker.newIdentificationPromise();
             this.logger.debug(`Identifying ${JSON.stringify(checkedContext)}`);
 
+            if (this.dataManager.supersedePendingIdentify) {
+              // Do not block the queue on data-manager setup, so a newer
+              // identify can reject this identification immediately.
+              dataManagerIdentifyStarted = true;
+              this.dataManager
+                .identify(identifyResolve, identifyReject, checkedContext, identifyOptions)
+                .catch(identifyReject);
+              return identifyPromise;
+            }
+
             await this.dataManager.identify(
               identifyResolve,
               identifyReject,
               checkedContext,
               identifyOptions,
             );
-
             return identifyPromise;
           },
           after: async (res, beforeResult) => {
             if (res.status === 'complete') {
               beforeResult?.afterIdentify?.({ status: 'completed' });
             } else if (res.status === 'shed') {
+              beforeResult?.afterIdentify?.({ status: 'shed' });
+            } else if (
+              res.status === 'error' &&
+              (superseded || res.error instanceof IdentifySupersededError)
+            ) {
               beforeResult?.afterIdentify?.({ status: 'shed' });
             } else if (res.status === 'error') {
               beforeResult?.afterIdentify?.({ status: 'error' });
@@ -485,6 +529,15 @@ export default class LDClientImpl implements LDClient, LDClientIdentifyResult {
         identifyOptions?.sheddable ?? false,
       )
       .then((res) => {
+        if (this._activeIdentifySupersede === supersede) {
+          this._activeIdentifySupersede = undefined;
+        }
+        if (
+          res.status === 'error' &&
+          (superseded || res.error instanceof IdentifySupersededError)
+        ) {
+          return { status: 'shed' } as LDIdentifyShed;
+        }
         if (res.status === 'error') {
           const errorResult = { status: 'error', error: res.error } as LDIdentifyError;
           // Track initialization state for waitForInitialization
