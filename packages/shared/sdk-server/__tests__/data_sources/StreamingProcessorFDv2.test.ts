@@ -189,7 +189,7 @@ describe('given a stream processor with mock event source', () => {
       });
     };
     simulateEvents = (e: any = events) => {
-      // positions in these call arrays match order of handler attachment in payloadStreamReader
+      // positions in these call arrays match order of the stream event listener registration
       mockEventSource.addEventListener.mock.calls[0][1](e['server-intent']); // server intent listener
       mockEventSource.addEventListener.mock.calls[1][1](e['put-object']); // put listener
       mockEventSource.addEventListener.mock.calls[3][1](e['payload-transferred']); // payload transferred listener

@@ -28,13 +28,12 @@ function getEnvironmentId(headers: { get(name: string): string | null }): string
 /**
  * Processes FDv2 events using the protocol handler directly.
  *
- * A poll response collapses every protocol action into one result that
- * carries the response's fallback directive. A payload becomes a change set.
- * A goodbye keeps its reason and the effective directive. A server error
- * becomes an interruption with the server's reason.
- * PayloadProcessor dispatches a separate callback per action. It does not
- * collapse a whole response into one result, and it does not attach response
- * metadata to the payload listener.
+ * A poll response must collapse every protocol action into a single result
+ * that carries the response's fallback directive: a payload becomes a change
+ * set with the directive, a goodbye paired with the directive is a failed
+ * shutdown, and a server error is an interruption with the server's reason.
+ * The protocol handler dispatches one action at a time. This function
+ * collapses the whole response into one result.
  */
 function processEvents(
   events: internal.FDv2Event[],
