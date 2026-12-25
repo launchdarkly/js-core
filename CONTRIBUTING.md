@@ -54,7 +54,7 @@ Each package has its own testing requirements and tests should be only ran for s
 Tests cases should be written using `it` and should read as a sentence including the `it`:
 
 ```TypeScript
-it('does not load flags prior to start', async () => {/* test code */}
+it('does not load flags prior to start', async () => {/* test code */});
 ```
 
 Describe blocks should be used for common setup for a series of tests:
@@ -132,7 +132,7 @@ Bad:
 ```TypeScript
 class MyData {
   public mutable: string;
-  constructor(private readonly value: string private readonly another: string);
+  constructor(private readonly value: string, private readonly another: string) {}
 }
 ```
 
